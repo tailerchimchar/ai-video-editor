@@ -125,6 +125,7 @@ def ws(tmp_path, monkeypatch):
     for r, a in ((R1, "a1"), (R2, "a2")):
         (story / r).mkdir(parents=True)
         (story / r / "story.json").write_text(_plan(a).model_dump_json(), encoding="utf-8")
+        (story / r / "story.mp4").write_bytes(b"x")  # rendered on this machine already
     hook = JoinHook(
         mode="play", title="T", picks=[_hook_pick("A", R1, 0.0), _hook_pick("B", R2, 20.0)]
     )
@@ -456,3 +457,26 @@ def test_apply_edits_refuses_when_no_pick_resolves(ws):
         r.run()
     assert r.joins == []
     assert load_edits(STEM) is not None
+
+
+def test_apply_renders_missing_rounds_first(ws):
+    for rnd in (R1, R2):
+        (ws / "story" / rnd / "story.mp4").unlink()
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1"), EditPick(id="B", chapter_id=f"{R2}:p1")])
+    r = Rec()
+    r.run()
+    assert r.renders == [
+        {"asset_id": "a1", "round": R1, "plays": True},
+        {"asset_id": "a2", "round": R2, "plays": True},
+    ]
+    assert f"rendering {R1} (no story.mp4 on this machine)" in r.said
+    assert f"rendering {R2} (no story.mp4 on this machine)" in r.said
+    assert len(r.joins) == 1
+
+
+def test_apply_skips_render_when_story_mp4_exists(ws):
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1")])
+    r = Rec()
+    r.run()
+    assert r.renders == []
+    assert not any("no story.mp4" in s for s in r.said)

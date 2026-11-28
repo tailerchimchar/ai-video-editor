@@ -96,7 +96,7 @@ def apply_edits(
     join=None,
 ) -> Path:
     from .cli import render_round
-    from .join import _load_plan, default_out, join_stories
+    from .join import _load_plan, default_out, join_stories, story_path
 
     render = render or render_round
     join = join or join_stories
@@ -114,6 +114,12 @@ def apply_edits(
         )
 
     rounds = [g.round for g in jm.games]
+    for rnd in rounds:  # a machine that has the plan but never rendered the story
+        if not story_path(rnd).is_file():
+            say(f"rendering {rnd} (no story.mp4 on this machine)")
+            plan = _load_plan(rnd)
+            plays = True if any(c.play_id for c in plan.chapters) else None
+            render(asset_id=plan.asset_id, round=rnd, plays=plays)
     offsets = {g.round: g.offset_s for g in jm.games}
     bases = chapter_bases(jm)
     plans: dict[str, StoryPlan] = {}
