@@ -306,6 +306,7 @@ def test_repo_unset_origin_head_shows_git_stderr(tmp_path):
 class FakeRepo:
     def __init__(self, root, **kw):
         self.calls = []
+        self.paths = []
 
     def ensure_clean(self):
         self.calls.append("clean")
@@ -315,6 +316,7 @@ class FakeRepo:
 
     def commit_push(self, paths, message):
         self.calls.append(("commit", message))
+        self.paths = list(paths)
         return "abc1234"
 
 
@@ -334,6 +336,11 @@ def test_push_pulls_applies_commits_with_hostname(ws, monkeypatch):
     assert repo.calls[2] == ("commit", f"push {STEM} from TailerJ")
     assert (ds.data_dir() / "joined" / f"{STEM}.join.json").is_file()
     assert out[-1] == "pushed abc1234"
+    data = ds.data_dir()
+    rels = {p.relative_to(data).as_posix() for p in repo.paths}
+    assert f"rounds/{R1}/story.json" in rels and f"joined/{STEM}.join.json" in rels
+    assert f"assets/{S}/plays.json" in rels
+    assert all(r.split("/")[0] in ("rounds", "assets", "joined") for r in rels)
 
 
 def test_pull_writes_workspace_and_lists_files(ws):
@@ -357,3 +364,23 @@ def test_scripts_registered():
     text = Path(__file__).parents[1].joinpath("pyproject.toml").read_text()
     assert 'story-push = "ai_video_editor.story.data_sync:main_push"' in text
     assert 'story-pull = "ai_video_editor.story.data_sync:main_pull"' in text
+
+
+def test_pull_plans_after_the_fast_forward(ws):
+    ds.apply(ds.push_plan(R1))
+    shutil.rmtree(ds.data_dir() / "rounds")  # stale checkout: the round is not there yet
+    fetched = ds.data_dir()
+
+    class PullBringsRound(FakeRepo):
+        def pull_ff(self):
+            super().pull_ff()
+            _write(
+                fetched / "rounds" / R1 / "story.json",
+                json.dumps({"asset_id": S, "chapters": [], "total_s": 10.0}),
+            )
+
+    shutil.rmtree(Path(settings.workspace_dir) / "story" / R1)
+    out, repo = [], PullBringsRound(None)
+    assert ds.main_pull([R1], repo_factory=lambda root: repo, out=out.append) == 0
+    assert repo.calls == ["clean", "pull"]
+    assert (Path(settings.workspace_dir) / "story" / R1 / "story.json").is_file()

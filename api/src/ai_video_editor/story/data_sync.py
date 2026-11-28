@@ -295,13 +295,14 @@ def _main(argv, *, pushing: bool, repo_factory, out) -> int:
     try:
         repo = repo_factory(data_dir())
         repo.ensure_clean()
+        if not args.dry_run:
+            repo.pull_ff()  # plan from the pulled files, not the stale checkout
         plan = push_plan(args.target) if pushing else pull_plan(args.target)
         base = data_dir() if pushing else _workspace()
         if args.dry_run:
             for c in plan:
                 out(f"{_rel(c.dst, base)}  {_size(c)} B")
             return 0
-        repo.pull_ff()
         apply(plan)
         for c in plan:
             out(_rel(c.dst, base))
