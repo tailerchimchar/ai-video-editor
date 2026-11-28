@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     mic_stream_override: int | None = None
     mic_min_activity: float = 0.05
     database_path: Path = Path("ai_video_editor.db")
+    # The private data repo checkout (story JSON sync between machines).
+    # None = beside the code checkout: <repo root>/../ai-video-editor-data.
+    data_dir: Path | None = None
 
     # ffmpeg encoder used for compile/per-clip re-encodes. libx264 is the
     # portable CPU default (works everywhere). For NVIDIA GPUs with

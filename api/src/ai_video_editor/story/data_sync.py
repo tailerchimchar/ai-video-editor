@@ -1,0 +1,272 @@
+"""Story data sync: publish a game's story JSON to a private git repo and
+fetch it on the other machine.
+
+Pure planning (`push_plan` / `pull_plan` return `Copy` lists, `apply` writes
+them) plus a small git wrapper. Only the allowlist ever travels; asset ids
+never appear in the repo (they are swapped for the recording stem, the asset
+path's basename without its extension, which both machines share).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..config import settings
+from .join_map import JoinMap
+
+# Repo-relative patterns; nothing else is ever added to a commit.
+ALLOWLIST: tuple[str, ...] = (
+    "rounds/<round>/story.json",
+    "rounds/<round>/requests.json",
+    "assets/<stem>/plays.json",
+    "assets/<stem>/mic.json",
+    "assets/<stem>/early_confirm.json",
+    "joined/<stem>.join.json",
+    "joined/<stem>.chapters.txt",
+    "joined/<stem>.edits.json",
+)
+
+_JOINED_PREFIX = "joined_"
+_JOINED_SUFFIXES = (".join.json", ".chapters.txt", ".edits.json")
+
+
+class SyncError(Exception):
+    """A refusal; the message is the one line the CLI prints."""
+
+
+def data_dir() -> Path:
+    if settings.data_dir is not None:
+        return Path(settings.data_dir)
+    return Path(__file__).resolve().parents[4].parent / "ai-video-editor-data"
+
+
+def _basename(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def recording_stem(path: str) -> str:
+    name = _basename(path)
+    return name.rsplit(".", 1)[0] if "." in name else name
+
+
+def asset_stem(asset_id: str) -> str:
+    conn = sqlite3.connect(settings.database_path)
+    try:
+        row = conn.execute("SELECT path FROM assets WHERE id = ?", (asset_id,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    if row is None:
+        raise SyncError(f"asset {asset_id} is not in this machine's library")
+    return recording_stem(row[0])
+
+
+def local_asset_id(stem: str) -> str:
+    conn = sqlite3.connect(settings.database_path)
+    try:
+        rows = conn.execute("SELECT id, path FROM assets").fetchall()
+    except sqlite3.Error:
+        rows = []
+    finally:
+        conn.close()
+    hits = [(i, p) for i, p in rows if recording_stem(p) == stem]
+    if not hits:
+        raise SyncError(
+            f"recording {stem} is not in this machine's library: "
+            "scan the Outplayed folder or pull the VOD from Supabase first"
+        )
+    if len(hits) > 1:
+        paths = ", ".join(p for _, p in hits)
+        raise SyncError(f"recording {stem} matches {len(hits)} assets: {paths}")
+    return hits[0][0]
+
+
+@dataclass(frozen=True)
+class Copy:
+    src: Path
+    dst: Path
+    text: str | None = None  # set: write this text instead of copying src
+
+
+def _workspace() -> Path:
+    return Path(settings.workspace_dir)
+
+
+def _is_joined(target: str) -> bool:
+    return target.startswith(_JOINED_PREFIX)
+
+
+def _rounds_from_map(map_path: Path) -> list[str]:
+    if not map_path.is_file():
+        raise SyncError(f"no join map at {map_path}")
+    jm = JoinMap.model_validate_json(map_path.read_text(encoding="utf-8"))
+    return [g.round for g in jm.games]
+
+
+def rounds_of(target: str, *, repo: Path | None = None) -> tuple[list[str], str | None]:
+    """A joined stem -> (its rounds, the stem); a round name -> ([round], None).
+
+    The map is read from the workspace, or from the data repo when `repo` is given.
+    """
+    if not _is_joined(target):
+        return [target], None
+    if repo is None:
+        map_path = _workspace() / "story" / f"{target}.join.json"
+    else:
+        map_path = repo / "joined" / f"{target}.join.json"
+    return _rounds_from_map(map_path), target
+
+
+def _with_asset_id(text: str, asset_id: str) -> str:
+    data = json.loads(text)
+    data["asset_id"] = asset_id
+    return json.dumps(data, indent=2)
+
+
+def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
+    repo = repo or data_dir()
+    ws = _workspace()
+    rounds, stem = rounds_of(target)
+    copies: dict[Path, Copy] = {}
+
+    def add(c: Copy) -> None:
+        copies[c.dst] = c
+
+    for rnd in rounds:
+        story = ws / "story" / rnd / "story.json"
+        if not story.is_file():
+            raise SyncError(f"no story.json for round {rnd}")
+        asset_id = json.loads(story.read_text(encoding="utf-8")).get("asset_id", "")
+        rec = asset_stem(asset_id)
+        text = _with_asset_id(story.read_text(encoding="utf-8"), rec)
+        add(Copy(story, repo / "rounds" / rnd / "story.json", text))
+        reqs = ws / "story" / rnd / "requests.json"
+        if reqs.is_file():
+            add(Copy(reqs, repo / "rounds" / rnd / "requests.json"))
+        for src, name in (
+            (ws / "plays" / f"{asset_id}.json", "plays.json"),
+            (ws / "mic" / f"{asset_id}.json", "mic.json"),
+            (ws / "riot" / asset_id / "early_confirm.json", "early_confirm.json"),
+        ):
+            if src.is_file():
+                add(Copy(src, repo / "assets" / rec / name))
+    if stem is not None:
+        for suffix in _JOINED_SUFFIXES:
+            src = ws / "story" / f"{stem}{suffix}"
+            if src.is_file():
+                add(Copy(src, repo / "joined" / f"{stem}{suffix}"))
+    return list(copies.values())
+
+
+def _rewrite_map(text: str, ws_story: Path) -> str:
+    jm = JoinMap.model_validate_json(text)
+    jm.video = str(ws_story / _basename(jm.video))
+    for g in jm.games:
+        g.story_json = str(ws_story / g.round / "story.json")
+        if g.digest_json is not None:
+            g.digest_json = str(ws_story / g.round / _basename(g.digest_json))
+    return jm.model_dump_json(indent=2)
+
+
+def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
+    repo = repo or data_dir()
+    ws = _workspace()
+    ws_story = ws / "story"
+    rounds, stem = rounds_of(target, repo=repo)
+    copies: dict[Path, Copy] = {}
+
+    def add(c: Copy) -> None:
+        copies[c.dst] = c
+
+    for rnd in rounds:
+        story = repo / "rounds" / rnd / "story.json"
+        if not story.is_file():
+            raise SyncError(f"round {rnd} is not in the data repo")
+        text = story.read_text(encoding="utf-8")
+        rec = json.loads(text).get("asset_id", "")
+        asset_id = local_asset_id(rec)
+        add(Copy(story, ws_story / rnd / "story.json", _with_asset_id(text, asset_id)))
+        reqs = repo / "rounds" / rnd / "requests.json"
+        if reqs.is_file():
+            add(Copy(reqs, ws_story / rnd / "requests.json"))
+        for name, dst in (
+            ("plays.json", ws / "plays" / f"{asset_id}.json"),
+            ("mic.json", ws / "mic" / f"{asset_id}.json"),
+            ("early_confirm.json", ws / "riot" / asset_id / "early_confirm.json"),
+        ):
+            src = repo / "assets" / rec / name
+            if src.is_file():
+                add(Copy(src, dst))
+    if stem is not None:
+        for suffix in _JOINED_SUFFIXES:
+            src = repo / "joined" / f"{stem}{suffix}"
+            if not src.is_file():
+                continue
+            dst = ws_story / f"{stem}{suffix}"
+            if suffix == ".join.json":
+                add(Copy(src, dst, _rewrite_map(src.read_text(encoding="utf-8"), ws_story)))
+            else:
+                add(Copy(src, dst))
+    return list(copies.values())
+
+
+def apply(copies: list[Copy]) -> None:
+    for c in copies:
+        c.dst.parent.mkdir(parents=True, exist_ok=True)
+        if c.text is not None:
+            c.dst.write_text(c.text, encoding="utf-8")
+        else:
+            shutil.copyfile(c.src, c.dst)
+
+
+class DataRepo:
+    """The data repo checkout. Git via argv lists only; never force, never rebase."""
+
+    def __init__(self, root: Path, *, git: str = "git", run: Callable = subprocess.run) -> None:
+        self.root = Path(root)
+        self._git = git
+        self._run = run
+
+    def _g(self, *args: str) -> subprocess.CompletedProcess:
+        return self._run(
+            [self._git, "-C", str(self.root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def ensure_clean(self) -> None:
+        if self._g("status", "--porcelain").stdout.strip():
+            raise SyncError(f"{self.root} is not clean: commit or stash first")
+        branch = self._g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        default = self._g("symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+        default = default.removeprefix("origin/")
+        if branch != default:
+            raise SyncError(f"{self.root} is on {branch}, not {default}")
+
+    def pull_ff(self) -> None:
+        r = self._g("pull", "--ff-only")
+        if r.returncode != 0:
+            raise SyncError(f"git pull: {r.stderr.strip()}")
+
+    def commit_push(self, paths: list[Path], message: str) -> str | None:
+        rel = [Path(p).relative_to(self.root).as_posix() for p in paths]
+        r = self._g("add", "--", *rel)
+        if r.returncode != 0:
+            raise SyncError(f"git add: {r.stderr.strip()}")
+        r = self._g("commit", "-m", message)
+        if r.returncode != 0:
+            if "nothing to commit" in (r.stdout + r.stderr):
+                return None
+            raise SyncError(f"git commit: {(r.stderr or r.stdout).strip()}")
+        r = self._g("push")
+        if r.returncode != 0:
+            raise SyncError(f"git push: {r.stderr.strip()}")
+        return self._g("rev-parse", "--short", "HEAD").stdout.strip()
