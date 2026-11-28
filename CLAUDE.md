@@ -52,7 +52,12 @@ usually say what kind of video; later you should suggest the format yourself
 - **PC** (NVIDIA GPU): games, uploads raw VODs to Supabase, and narration (mic +
   camera takes and the narrated export). It also applies hook edits
   (`story-pull`, `story-join --apply-edits`) and re-renders the story for them;
-  no first cuts, no VLM passes.
+  no first cuts, no VLM passes. Update the PC from master with one command, no
+  Claude session needed: `powershell -ExecutionPolicy Bypass -File
+  C:\Users\taile\source\repos\ai-video-editor\scripts\pc-deploy.ps1` (pulls the code
+  checkout, repoints the pinned runner checkout, `uv sync`, restarts the AVE API and
+  Grok Runner tasks). Code work and test suites belong on the laptop: never run them
+  on the PC while Tailer may be gaming.
 
 ## Rules
 
