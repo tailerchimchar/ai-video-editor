@@ -176,6 +176,7 @@ def apply_edits(
         if rnd not in touched and not story_path(rnd).is_file():
             say(f"rendering {rnd} (no story.mp4 on this machine)")
             _render_plan(render, rnd, _load_plan(rnd))
+            plans[rnd] = _load_plan(rnd)  # the render rewrote story.json
     for rnd in touched:
         say(f"re-rendering {rnd} for the extended clips")
         _render_plan(render, rnd, plans[rnd])

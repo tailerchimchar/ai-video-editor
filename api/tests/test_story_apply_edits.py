@@ -498,3 +498,22 @@ def test_apply_renders_a_missing_extended_round_once(ws):
     assert [s for s in r.said if "no story.mp4" in s] == [
         f"rendering {R2} (no story.mp4 on this machine)"
     ]
+
+
+def test_apply_pre_render_reloads_the_plan(ws):
+    for rnd in (R1, R2):
+        (ws / "story" / rnd / "story.mp4").unlink()
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1"), EditPick(id="B", chapter_id=f"{R2}:p1")])
+    r = Rec()
+
+    def render(**kw):
+        r.renders.append(kw)
+        if kw["round"] == R2:  # the render shifts the chapters, as a real one can
+            plan = _plan("a2")
+            front = Chapter(title="new", start_s=20.0, end_s=40.0, kind="fight", play_id="p0")
+            plan.chapters = [front, *plan.chapters]
+            (ws / "story" / R2 / "story.json").write_text(plan.model_dump_json(), encoding="utf-8")
+
+    ae.apply_edits(STEM, say=r.said.append, render=render, join=r.join)
+    [(_, _, kw)] = r.joins
+    assert [(p.game, p.chapter, p.id) for p in kw["hook"]] == [(1, 1, "A"), (2, 2, "B")]
