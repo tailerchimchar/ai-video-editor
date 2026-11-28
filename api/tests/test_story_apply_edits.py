@@ -517,3 +517,24 @@ def test_apply_pre_render_reloads_the_plan(ws):
     ae.apply_edits(STEM, say=r.said.append, render=render, join=r.join)
     [(_, _, kw)] = r.joins
     assert [(p.game, p.chapter, p.id) for p in kw["hook"]] == [(1, 1, "A"), (2, 2, "B")]
+
+
+def test_apply_renders_a_round_with_a_stale_marker_and_removes_it(ws):
+    marker = ws / "story" / R1 / "story.stale"
+    marker.write_text("2026-11-28T00:00:00Z", encoding="utf-8")
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1"), EditPick(id="B", chapter_id=f"{R2}:p1")])
+    r = Rec()
+    r.run()
+    assert [c["round"] for c in r.renders] == [R1]
+    assert f"rendering {R1} (plan changed since the last render on this machine)" in r.said
+    assert not marker.exists()
+
+
+def test_apply_removes_the_stale_marker_of_an_extended_round(ws):
+    marker = ws / "story" / R1 / "story.stale"
+    marker.write_text("t", encoding="utf-8")
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1", at_s=0.0, start_s=15.0, end_s=10.0)])
+    r = Rec()
+    r.run()
+    assert not marker.exists()
+    assert [c["round"] for c in r.renders] == [R1]

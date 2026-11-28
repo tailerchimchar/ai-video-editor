@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import settings
@@ -60,33 +61,38 @@ def recording_stem(path: str) -> str:
     return name.rsplit(".", 1)[0] if "." in name else name
 
 
-def asset_stem(asset_id: str) -> str:
-    conn = sqlite3.connect(settings.database_path)
+def _library_rows(sql: str, params: tuple = ()) -> list[tuple]:
+    """Read-only query on the library; never creates a database file."""
+    path = Path(settings.database_path)
     try:
-        row = conn.execute("SELECT path FROM assets WHERE id = ?", (asset_id,)).fetchone()
-    except sqlite3.Error:
-        row = None
-    finally:
-        conn.close()
-    if row is None:
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            return conn.execute(sql, params).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as err:
+        raise SyncError(f"cannot read the library at {path}: {err}") from err
+
+
+def asset_stem(asset_id: str) -> str:
+    rows = _library_rows("SELECT path FROM assets WHERE id = ?", (asset_id,))
+    if not rows:
         raise SyncError(f"asset {asset_id} is not in this machine's library")
-    return recording_stem(row[0])
+    return recording_stem(rows[0][0])
 
 
 def local_asset_id(stem: str) -> str:
-    conn = sqlite3.connect(settings.database_path)
-    try:
-        rows = conn.execute("SELECT id, path FROM assets").fetchall()
-    except sqlite3.Error:
-        rows = []
-    finally:
-        conn.close()
+    rows = _library_rows("SELECT id, path FROM assets")
     hits = [(i, p) for i, p in rows if recording_stem(p) == stem]
     if not hits:
         raise SyncError(
             f"recording {stem} is not in this machine's library: "
             "scan the Outplayed folder or pull the VOD from Supabase first"
         )
+    present = [h for h in hits if Path(h[1]).exists()]
+    if len(present) == 1:  # a row whose file is gone does not count
+        return present[0][0]
+    hits = present or hits
     if len(hits) > 1:
         paths = ", ".join(p for _, p in hits)
         raise SyncError(f"recording {stem} matches {len(hits)} assets: {paths}")
@@ -98,6 +104,23 @@ class Copy:
     src: Path
     dst: Path
     text: str | None = None  # set: write this text instead of copying src
+    remove: bool = False  # set: delete dst (an applied edits file leaving the repo)
+
+
+def _same_text(a: str, b: str) -> bool:
+    try:
+        return json.loads(a) == json.loads(b)
+    except ValueError:
+        return a == b
+
+
+def _same(c: Copy) -> bool:
+    """True when dst already holds what the copy would write."""
+    if c.remove or not c.dst.is_file():
+        return False
+    if c.text is not None:
+        return _same_text(c.dst.read_text(encoding="utf-8"), c.text)
+    return c.dst.read_bytes() == c.src.read_bytes()
 
 
 def _workspace() -> Path:
@@ -148,8 +171,13 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
         story = ws / "story" / rnd / "story.json"
         if not story.is_file():
             raise SyncError(f"no story.json for round {rnd}")
-        asset_id = json.loads(story.read_text(encoding="utf-8")).get("asset_id", "")
+        data = json.loads(story.read_text(encoding="utf-8"))
+        asset_id = data.get("asset_id", "")
         rec = asset_stem(asset_id)
+        if not any(ch.get("play_id") for ch in data.get("chapters", [])):
+            raise SyncError(
+                f"round {rnd} was not cut from plays: re-render with --plays before pushing"
+            )
         text = _with_asset_id(story.read_text(encoding="utf-8"), rec)
         add(Copy(story, repo / "rounds" / rnd / "story.json", text))
         reqs = ws / "story" / rnd / "requests.json"
@@ -167,16 +195,20 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
             src = ws / "story" / f"{stem}{suffix}"
             if src.is_file():
                 add(Copy(src, repo / "joined" / f"{stem}{suffix}"))
-    return list(copies.values())
+        applied = repo / "joined" / f"{stem}.edits.json"
+        if not (ws / "story" / f"{stem}.edits.json").is_file() and applied.is_file():
+            add(Copy(applied, applied, remove=True))  # the edits were applied: drop them
+    return [c for c in copies.values() if not _same(c)]
 
 
 def _rewrite_map(text: str, ws_story: Path) -> str:
+    panel = ws_story.parent / "panel"
     jm = JoinMap.model_validate_json(text)
     jm.video = str(ws_story / _basename(jm.video))
     for g in jm.games:
         g.story_json = str(ws_story / g.round / "story.json")
-        if g.digest_json is not None:
-            g.digest_json = str(ws_story / g.round / _basename(g.digest_json))
+        digest = panel / g.round / "digest.json"
+        g.digest_json = str(digest) if digest.is_file() else None
     return jm.model_dump_json(indent=2)
 
 
@@ -197,10 +229,17 @@ def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
         text = story.read_text(encoding="utf-8")
         rec = json.loads(text).get("asset_id", "")
         asset_id = local_asset_id(rec)
-        add(Copy(story, ws_story / rnd / "story.json", _with_asset_id(text, asset_id)))
+        story_copy = Copy(story, ws_story / rnd / "story.json", _with_asset_id(text, asset_id))
+        add(story_copy)
+        changed = _differs(story_copy, ws_story / rnd / "story.mp4")
         reqs = repo / "rounds" / rnd / "requests.json"
         if reqs.is_file():
-            add(Copy(reqs, ws_story / rnd / "requests.json"))
+            reqs_copy = Copy(reqs, ws_story / rnd / "requests.json")
+            add(reqs_copy)
+            changed = changed or _differs(reqs_copy, ws_story / rnd / "story.mp4")
+        if changed:
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            add(Copy(story, ws_story / rnd / "story.stale", stamp))
         for name, dst in (
             ("plays.json", ws / "plays" / f"{asset_id}.json"),
             ("mic.json", ws / "mic" / f"{asset_id}.json"),
@@ -210,6 +249,14 @@ def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
             if src.is_file():
                 add(Copy(src, dst))
     if stem is not None:
+        local_edits = ws_story / f"{stem}.edits.json"
+        repo_edits = repo / "joined" / f"{stem}.edits.json"
+        if local_edits.is_file() and (
+            not repo_edits.is_file() or local_edits.read_bytes() != repo_edits.read_bytes()
+        ):
+            raise SyncError(
+                f"pending hook edits on this machine for {stem}: apply or discard them first"
+            )
         for suffix in _JOINED_SUFFIXES:
             src = repo / "joined" / f"{stem}{suffix}"
             if not src.is_file():
@@ -219,11 +266,21 @@ def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
                 add(Copy(src, dst, _rewrite_map(src.read_text(encoding="utf-8"), ws_story)))
             else:
                 add(Copy(src, dst))
-    return list(copies.values())
+    return [c for c in copies.values() if c.dst.name == "story.stale" or not _same(c)]
+
+
+def _differs(c: Copy, render: Path) -> bool:
+    """The repo's copy would change a local file (or fill a gap next to a render)."""
+    if not c.dst.is_file():
+        return render.is_file()
+    return not _same(c)
 
 
 def apply(copies: list[Copy]) -> None:
     for c in copies:
+        if c.remove:
+            c.dst.unlink(missing_ok=True)
+            continue
         c.dst.parent.mkdir(parents=True, exist_ok=True)
         if c.text is not None:
             c.dst.write_text(c.text, encoding="utf-8")
@@ -251,24 +308,40 @@ class DataRepo:
         """Run git; a non-zero exit is a SyncError carrying git's stderr."""
         r = self._g(*args)
         if r.returncode != 0:
-            raise SyncError(f"git {args[0]}: {r.stderr.strip()}")
+            first = next((ln for ln in r.stderr.splitlines() if ln.strip()), "")
+            raise SyncError(f"git {args[0]}: {first.strip()}")
         return r
 
     def ensure_clean(self) -> None:
         if self._ok("status", "--porcelain").stdout.strip():
             raise SyncError(f"{self.root} is not clean: commit or stash first")
-        branch = self._ok("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-        default = self._ok("symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
-        default = default.removeprefix("origin/")
+        r = self._g("rev-parse", "--abbrev-ref", "HEAD")
+        if r.returncode != 0 and "ambiguous argument 'HEAD'" in r.stderr:
+            raise SyncError(f"empty data repo at {self.root}: commit a README and push it first")
+        branch = r.stdout.strip() if r.returncode == 0 else ""
+        if not branch or branch == "HEAD":
+            raise SyncError(f"{self.root} is not on a branch: check out main")
+        up = self._g("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        if up.returncode != 0 or not up.stdout.strip():
+            raise SyncError(
+                f"{self.root}: branch {branch} has no upstream: run git push -u origin {branch}"
+            )
+        default = up.stdout.strip().removeprefix("origin/")
         if branch != default:
             raise SyncError(f"{self.root} is on {branch}, not {default}")
+
+    def fetch(self) -> None:
+        self._ok("fetch", "--quiet")
+
+    def behind(self) -> int:
+        return int(self._ok("rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
 
     def pull_ff(self) -> None:
         self._ok("pull", "--ff-only")
 
     def commit_push(self, paths: list[Path], message: str) -> str | None:
         rel = [Path(p).relative_to(self.root).as_posix() for p in paths]
-        self._ok("add", "--", *rel)
+        self._ok("add", "-A", "--", *rel)
         r = self._g("commit", "-m", message)
         if r.returncode != 0:
             if "nothing to commit" in (r.stdout + r.stderr):
@@ -295,13 +368,22 @@ def _main(argv, *, pushing: bool, repo_factory, out) -> int:
     try:
         repo = repo_factory(data_dir())
         repo.ensure_clean()
-        if not args.dry_run:
+        if args.dry_run:
+            repo.fetch()
+            behind = repo.behind()
+            if behind > 0:
+                out(
+                    f"origin is {behind} commits ahead: the real run pulls them first; "
+                    "this listing is from the local checkout"
+                )
+        else:
             repo.pull_ff()  # plan from the pulled files, not the stale checkout
         plan = push_plan(args.target) if pushing else pull_plan(args.target)
         base = data_dir() if pushing else _workspace()
         if args.dry_run:
             for c in plan:
-                out(f"{_rel(c.dst, base)}  {_size(c)} B")
+                tail = "removed" if c.remove else f"{_size(c)} B"
+                out(f"{_rel(c.dst, base)}  {tail}")
             return 0
         apply(plan)
         for c in plan:

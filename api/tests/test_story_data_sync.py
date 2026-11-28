@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -69,13 +71,19 @@ def ws(tmp_path, monkeypatch):
     _insert_asset("a1", PATH)
 
     sd = root / "story" / R1
-    _write(sd / "story.json", json.dumps({"asset_id": "a1", "chapters": [], "total_s": 10.0}))
+    _write(
+        sd / "story.json",
+        json.dumps(
+            {"asset_id": "a1", "chapters": [{"play_id": "p1", "title": "t"}], "total_s": 10.0}
+        ),
+    )
     _write(sd / "requests.json", "{}")
     _write(sd / "story.mp4", b"\x00\x01")
     _write(sd / "parts" / "x.mp4", b"\x00")
     _write(sd / "critique.md", "c")
     for name in ("transcript.json", "paraphrase-debug.json", "gaming-expert.json"):
         _write(root / "panel" / R1 / name, "{}")
+    _write(root / "panel" / R1 / "digest.json", "{}")
     _write(root / "plays" / "a1.json", "[]")
     _write(root / "plays" / "a1.prose.json", "[]")
     _write(root / "mic" / "a1.json", "[]")
@@ -95,7 +103,7 @@ def ws(tmp_path, monkeypatch):
                 story_start_s=0,
                 video_end_s=1,
                 story_json=f"C:\\laptop\\ws\\story\\{R1}\\story.json",
-                digest_json=None,
+                digest_json=f"C:\\laptop\\ws\\panel\\{R1}\\old_digest.json",
                 chapters=[],
             )
         ],
@@ -122,6 +130,8 @@ def test_push_plan_round_is_exactly_the_allowlist(ws):
         f"rounds/{R1}/requests.json",
         f"rounds/{R1}/story.json",
     ]
+    pats = [a.replace("<round>", "*").replace("<stem>", "*") for a in ds.ALLOWLIST]
+    assert all(any(fnmatch.fnmatch(d, p) for p in pats) for d in dsts)
     story = next(c for c in ds.push_plan(R1) if c.dst.name == "story.json")
     assert json.loads(story.text)["asset_id"] == S  # no uuid in the repo
     plain = next(c for c in ds.push_plan(R1) if c.dst.name == "mic.json")
@@ -154,6 +164,10 @@ def test_push_plan_refuses_missing_story_json(ws):
 
 def test_pull_plan_rewrites_asset_id_and_targets(ws):
     ds.apply(ds.push_plan(STEM))  # seed the repo from this workspace
+    f = ds.data_dir() / "rounds" / R1 / "story.json"
+    f.write_text(f.read_text().replace('"total_s": 10.0', '"total_s": 11.0'))  # a changed plan
+    shutil.rmtree(Path(settings.workspace_dir) / "plays")  # the other machine has none yet
+    shutil.rmtree(Path(settings.workspace_dir) / "riot")
     plan = ds.pull_plan(STEM)
     story = next(
         c for c in plan if c.dst == Path(settings.workspace_dir) / "story" / R1 / "story.json"
@@ -173,6 +187,8 @@ def test_pull_rewrites_map_paths(ws):
     assert (
         Path(jm.games[0].story_json) == Path(settings.workspace_dir) / "story" / R1 / "story.json"
     )
+    digest = Path(settings.workspace_dir) / "panel" / R1 / "digest.json"
+    assert Path(jm.games[0].digest_json) == digest
 
 
 def test_pull_plan_two_matches_refuses(ws):  # a Recently Deleted copy of the same recording
@@ -213,36 +229,6 @@ def test_data_dir_default_is_beside_the_repo(monkeypatch):
     )
 
 
-def test_repo_refuses_dirty_tree_and_wrong_branch(tmp_path):
-    calls = []
-
-    def run(argv, **kw):
-        calls.append(argv)
-        out = {"status": " M x\n", "rev-parse": "main\n", "symbolic-ref": "origin/main\n"}
-        return subprocess.CompletedProcess(argv, 0, stdout=out.get(argv[3], ""), stderr="")
-
-    with pytest.raises(ds.SyncError, match="not clean"):
-        ds.DataRepo(tmp_path, run=run).ensure_clean()
-    assert calls[0][:3] == ["git", "-C", str(tmp_path)]
-
-
-def test_repo_refuses_wrong_branch(tmp_path):
-    def run(argv, **kw):
-        out = {"status": "", "rev-parse": "feature\n", "symbolic-ref": "origin/main\n"}
-        return subprocess.CompletedProcess(argv, 0, stdout=out.get(argv[3], ""), stderr="")
-
-    with pytest.raises(ds.SyncError, match="is on feature, not main"):
-        ds.DataRepo(tmp_path, run=run).ensure_clean()
-
-
-def test_repo_accepts_clean_default_branch(tmp_path):
-    def run(argv, **kw):
-        out = {"status": "", "rev-parse": "main\n", "symbolic-ref": "origin/main\n"}
-        return subprocess.CompletedProcess(argv, 0, stdout=out.get(argv[3], ""), stderr="")
-
-    ds.DataRepo(tmp_path, run=run).ensure_clean()
-
-
 def test_repo_commit_push_returns_hash_and_adds_only_given_paths(tmp_path):
     calls = []
 
@@ -254,7 +240,7 @@ def test_repo_commit_push_returns_hash_and_adds_only_given_paths(tmp_path):
         [tmp_path / "rounds" / "r" / "story.json"], "push r from PC"
     )
     assert h == "abc1234"
-    assert ["add", "--", "rounds/r/story.json"] in calls
+    assert ["add", "-A", "--", "rounds/r/story.json"] in calls
     assert ["commit", "-m", "push r from PC"] in calls
     assert ["push"] in calls
 
@@ -290,23 +276,19 @@ def test_repo_not_a_git_repo_shows_git_stderr(tmp_path):
         ds.DataRepo(tmp_path, run=run).ensure_clean()
 
 
-def test_repo_unset_origin_head_shows_git_stderr(tmp_path):
-    msg = "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref"
-
-    def run(argv, **kw):
-        if argv[3] == "symbolic-ref":
-            return subprocess.CompletedProcess(argv, 128, stdout="", stderr=msg)
-        out = "main" + chr(10) if argv[3] == "rev-parse" else ""
-        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
-
-    with pytest.raises(ds.SyncError, match="is not a symbolic ref"):
-        ds.DataRepo(tmp_path, run=run).ensure_clean()
-
-
 class FakeRepo:
+    behind_n = 0
+    nothing = False
+
     def __init__(self, root, **kw):
         self.calls = []
         self.paths = []
+
+    def fetch(self):
+        self.calls.append("fetch")
+
+    def behind(self):
+        return self.behind_n
 
     def ensure_clean(self):
         self.calls.append("clean")
@@ -317,13 +299,13 @@ class FakeRepo:
     def commit_push(self, paths, message):
         self.calls.append(("commit", message))
         self.paths = list(paths)
-        return "abc1234"
+        return None if self.nothing else "abc1234"
 
 
 def test_dry_run_runs_no_git_writes(ws):
     out, repo = [], FakeRepo(None)
     rc = ds.main_push([R1, "--dry-run"], repo_factory=lambda root: repo, out=out.append)
-    assert rc == 0 and repo.calls == ["clean"]
+    assert rc == 0 and repo.calls == ["clean", "fetch"]
     assert any(f"rounds/{R1}/story.json" in line and " B" in line for line in out)
     assert not (ds.data_dir() / "rounds").exists()
 
@@ -384,3 +366,265 @@ def test_pull_plans_after_the_fast_forward(ws):
     assert ds.main_pull([R1], repo_factory=lambda root: repo, out=out.append) == 0
     assert repo.calls == ["clean", "pull"]
     assert (Path(settings.workspace_dir) / "story" / R1 / "story.json").is_file()
+
+
+# ---- fix wave -------------------------------------------------------------
+
+
+def _git_run(table, calls=None):
+    """Fake git: table maps the argv after `-C <root>` (as a tuple) to (rc, stdout, stderr)."""
+
+    def run(argv, **kw):
+        if calls is not None:
+            calls.append(tuple(argv[3:]))
+        rc, out, err = table.get(tuple(argv[3:]), (0, "", ""))
+        return subprocess.CompletedProcess(argv, rc, stdout=out, stderr=err)
+
+    return run
+
+
+HEAD = ("rev-parse", "--abbrev-ref", "HEAD")
+UP = ("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+
+
+def test_ensure_clean_refuses_dirty_tree(tmp_path):
+    run = _git_run({("status", "--porcelain"): (0, " M x\n", "")})
+    with pytest.raises(ds.SyncError, match="not clean"):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_ensure_clean_unborn_head(tmp_path):
+    err = "fatal: ambiguous argument 'HEAD': unknown revision"
+    run = _git_run({HEAD: (128, "HEAD\n", err)})
+    with pytest.raises(
+        ds.SyncError, match=r"empty data repo at .*: commit a README and push it first"
+    ):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_ensure_clean_detached_head(tmp_path):
+    run = _git_run({HEAD: (0, "HEAD\n", "")})
+    with pytest.raises(ds.SyncError, match="is not on a branch: check out main"):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_ensure_clean_no_upstream(tmp_path):
+    run = _git_run({HEAD: (0, "main\n", ""), UP: (128, "", "fatal: no upstream configured")})
+    with pytest.raises(
+        ds.SyncError, match="branch main has no upstream: run git push -u origin main"
+    ):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_ensure_clean_wrong_branch(tmp_path):
+    run = _git_run({HEAD: (0, "feature\n", ""), UP: (0, "origin/main\n", "")})
+    with pytest.raises(ds.SyncError, match="is on feature, not main"):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_ensure_clean_accepts_branch_with_upstream_and_never_calls_symbolic_ref(tmp_path):
+    calls = []
+    run = _git_run({HEAD: (0, "main\n", ""), UP: (0, "origin/main\n", "")}, calls)
+    ds.DataRepo(tmp_path, run=run).ensure_clean()
+    assert not any(c[0] == "symbolic-ref" for c in calls)
+
+
+def test_git_error_reports_only_the_first_stderr_line(tmp_path):
+    run = _git_run({("pull", "--ff-only"): (1, "", "fatal: first\nhint: second\nhint: third")})
+    with pytest.raises(ds.SyncError) as e:
+        ds.DataRepo(tmp_path, run=run).pull_ff()
+    assert str(e.value) == "git pull: fatal: first"
+
+
+def test_fetch_and_behind_argv(tmp_path):
+    calls = []
+    run = _git_run({("rev-list", "--count", "HEAD..@{u}"): (0, "3\n", "")}, calls)
+    repo = ds.DataRepo(tmp_path, run=run)
+    repo.fetch()
+    assert repo.behind() == 3
+    assert ("fetch", "--quiet") in calls
+
+
+def test_commit_push_stages_deletions_with_add_dash_a(tmp_path):
+    calls = []
+    ds.DataRepo(tmp_path, run=_git_run({}, calls)).commit_push(
+        [tmp_path / "joined" / "j.edits.json"], "m"
+    )
+    assert ("add", "-A", "--", "joined/j.edits.json") in calls
+
+
+# F2 (a) stale marker and skip-identical
+
+
+def test_pull_unchanged_plans_nothing_and_no_marker(ws):
+    ds.apply(ds.push_plan(STEM))
+    ds.apply(ds.pull_plan(STEM))  # the first pull only rewrites the laptop paths in the map
+    assert ds.pull_plan(STEM) == []
+
+
+def test_pull_changed_requests_plans_the_stale_marker(ws):
+    ds.apply(ds.push_plan(STEM))
+    (ds.data_dir() / "rounds" / R1 / "requests.json").write_text('{"requests": []}')
+    plan = ds.pull_plan(STEM)
+    dsts = {c.dst for c in plan}
+    marker = Path(settings.workspace_dir) / "story" / R1 / "story.stale"
+    assert marker in dsts
+    assert Path(settings.workspace_dir) / "story" / R1 / "story.json" not in dsts  # identical
+    ds.apply(plan)
+    assert marker.is_file()
+
+
+def test_pull_changed_story_json_plans_the_stale_marker(ws):
+    ds.apply(ds.push_plan(R1))
+    f = ds.data_dir() / "rounds" / R1 / "story.json"
+    data = json.loads(f.read_text())
+    data["total_s"] = 99.0
+    f.write_text(json.dumps(data))
+    marker = Path(settings.workspace_dir) / "story" / R1 / "story.stale"
+    assert marker in {c.dst for c in ds.pull_plan(R1)}
+
+
+def test_pull_missing_local_story_with_a_render_is_stale(ws):
+    ds.apply(ds.push_plan(R1))
+    (Path(settings.workspace_dir) / "story" / R1 / "story.json").unlink()
+    marker = Path(settings.workspace_dir) / "story" / R1 / "story.stale"
+    assert marker in {c.dst for c in ds.pull_plan(R1)}
+
+
+def test_dry_run_lists_the_stale_marker(ws):
+    ds.apply(ds.push_plan(R1))
+    (ds.data_dir() / "rounds" / R1 / "requests.json").write_text('{"x": 1}')
+    out = []
+    ds.main_pull([R1, "--dry-run"], repo_factory=lambda r: FakeRepo(None), out=out.append)
+    assert any(f"story/{R1}/story.stale" in line for line in out)
+
+
+# F2 (b) pending edits
+
+
+def test_pull_refuses_when_local_edits_differ(ws):
+    ds.apply(ds.push_plan(STEM))
+    (Path(settings.workspace_dir) / "story" / f"{STEM}.edits.json").write_text('{"new": 1}')
+    with pytest.raises(ds.SyncError, match=f"pending hook edits on this machine for {STEM}"):
+        ds.pull_plan(STEM)
+
+
+def test_pull_refuses_when_local_edits_exist_and_repo_has_none(ws):
+    ds.apply(ds.push_plan(STEM))
+    (ds.data_dir() / "joined" / f"{STEM}.edits.json").unlink()
+    with pytest.raises(ds.SyncError, match="apply or discard them first"):
+        ds.pull_plan(STEM)
+
+
+def test_pull_identical_edits_are_fine_and_not_copied(ws):
+    ds.apply(ds.push_plan(STEM))
+    assert f"{STEM}.edits.json" not in {c.dst.name for c in ds.pull_plan(STEM)}
+
+
+# F2 (c) removal of an applied edits file
+
+
+def test_push_removes_an_applied_edits_file_from_the_repo(ws):
+    ds.apply(ds.push_plan(STEM))
+    (Path(settings.workspace_dir) / "story" / f"{STEM}.edits.json").unlink()
+    plan = ds.push_plan(STEM)
+    rm = [c for c in plan if c.remove]
+    assert [c.dst for c in rm] == [ds.data_dir() / "joined" / f"{STEM}.edits.json"]
+    ds.apply(plan)
+    assert not rm[0].dst.exists()
+
+
+def test_dry_run_lists_a_removal(ws):
+    ds.apply(ds.push_plan(STEM))
+    (Path(settings.workspace_dir) / "story" / f"{STEM}.edits.json").unlink()
+    out = []
+    ds.main_push([STEM, "--dry-run"], repo_factory=lambda r: FakeRepo(None), out=out.append)
+    assert f"joined/{STEM}.edits.json  removed" in out
+
+
+# F2 (d) skip identical on push; nothing to push
+
+
+def test_push_twice_second_plan_is_empty_and_prints_nothing_to_push(ws):
+    ds.apply(ds.push_plan(STEM))
+    assert ds.push_plan(STEM) == []
+    out, repo = [], FakeRepo(None)
+    repo.nothing = True
+    assert ds.main_push([STEM], repo_factory=lambda r: repo, out=out.append) == 0
+    assert out == ["nothing to push"]
+
+
+# F3 plays-only
+
+
+def test_push_refuses_a_story_not_cut_from_plays(ws):
+    sd = Path(settings.workspace_dir) / "story" / R1
+    (sd / "story.json").write_text(
+        json.dumps({"asset_id": "a1", "chapters": [{"title": "t"}], "total_s": 1.0})
+    )
+    with pytest.raises(
+        ds.SyncError,
+        match=f"round {R1} was not cut from plays: re-render with --plays before pushing",
+    ):
+        ds.push_plan(R1)
+
+
+# F4 dry-run fetch
+
+
+def test_dry_run_fetches_does_not_pull_and_warns_when_behind(ws):
+    out, repo = [], FakeRepo(None)
+    repo.behind_n = 2
+    ds.main_push([R1, "--dry-run"], repo_factory=lambda r: repo, out=out.append)
+    assert "fetch" in repo.calls and "pull" not in repo.calls
+    assert out[0] == (
+        "origin is 2 commits ahead: the real run pulls them first; "
+        "this listing is from the local checkout"
+    )
+
+
+def test_dry_run_is_quiet_when_not_behind(ws):
+    out, repo = [], FakeRepo(None)
+    ds.main_push([R1, "--dry-run"], repo_factory=lambda r: repo, out=out.append)
+    assert not any("commits ahead" in line for line in out)
+
+
+# F5 / F6 library lookups
+
+
+def test_missing_library_is_a_sync_error_and_creates_no_file(ws, tmp_path, monkeypatch):
+    missing = tmp_path / "nope.db"
+    monkeypatch.setattr(settings, "database_path", missing)
+    with pytest.raises(ds.SyncError, match=r"cannot read the library at .*nope\.db"):
+        ds.asset_stem("a1")
+    with pytest.raises(ds.SyncError, match="cannot read the library at"):
+        ds.local_asset_id(S)
+    assert not missing.exists()
+
+
+def test_two_rows_one_file_gone_uses_the_existing_one(ws, tmp_path):
+    real = tmp_path / "vods" / f"{S}.mp4"
+    real.parent.mkdir()
+    real.write_bytes(b"x")
+    _insert_asset("a2", str(real))  # a1's path (C:\Users\x\...) does not exist here
+    assert ds.local_asset_id(S) == "a2"
+
+
+# F8
+
+
+def _property_names(node, acc):
+    if isinstance(node, dict):
+        acc.update(node.get("properties", {}))
+        for v in node.values():
+            _property_names(v, acc)
+    elif isinstance(node, list):
+        for v in node:
+            _property_names(v, acc)
+    return acc
+
+
+def test_join_map_carries_no_asset_ids(ws):
+    text = (Path(settings.workspace_dir) / "story" / f"{STEM}.join.json").read_text()
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", text)
+    assert "asset_id" not in _property_names(JoinMap.model_json_schema(), set())

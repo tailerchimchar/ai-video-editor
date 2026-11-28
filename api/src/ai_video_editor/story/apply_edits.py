@@ -173,13 +173,22 @@ def apply_edits(
             save_requests(story_dir, reqs)
             touched.append(rnd)
     for rnd in rounds:  # a machine that has the plan but never rendered the story
-        if rnd not in touched and not story_path(rnd).is_file():
+        marker = story_path(rnd).parent / "story.stale"
+        if rnd in touched:
+            continue
+        if not story_path(rnd).is_file():
             say(f"rendering {rnd} (no story.mp4 on this machine)")
-            _render_plan(render, rnd, _load_plan(rnd))
-            plans[rnd] = _load_plan(rnd)  # the render rewrote story.json
+        elif marker.is_file():
+            say(f"rendering {rnd} (plan changed since the last render on this machine)")
+        else:
+            continue
+        _render_plan(render, rnd, _load_plan(rnd))
+        marker.unlink(missing_ok=True)
+        plans[rnd] = _load_plan(rnd)  # the render rewrote story.json
     for rnd in touched:
         say(f"re-rendering {rnd} for the extended clips")
         _render_plan(render, rnd, plans[rnd])
+        (story_path(rnd).parent / "story.stale").unlink(missing_ok=True)
         plans[rnd] = _load_plan(rnd)
 
     # the re-render can shift, merge or reorder chapters: resolve again
