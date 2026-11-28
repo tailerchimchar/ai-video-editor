@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -300,3 +301,59 @@ def test_repo_unset_origin_head_shows_git_stderr(tmp_path):
 
     with pytest.raises(ds.SyncError, match="is not a symbolic ref"):
         ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+class FakeRepo:
+    def __init__(self, root, **kw):
+        self.calls = []
+
+    def ensure_clean(self):
+        self.calls.append("clean")
+
+    def pull_ff(self):
+        self.calls.append("pull")
+
+    def commit_push(self, paths, message):
+        self.calls.append(("commit", message))
+        return "abc1234"
+
+
+def test_dry_run_runs_no_git_writes(ws):
+    out, repo = [], FakeRepo(None)
+    rc = ds.main_push([R1, "--dry-run"], repo_factory=lambda root: repo, out=out.append)
+    assert rc == 0 and repo.calls == ["clean"]
+    assert any(f"rounds/{R1}/story.json" in line and " B" in line for line in out)
+    assert not (ds.data_dir() / "rounds").exists()
+
+
+def test_push_pulls_applies_commits_with_hostname(ws, monkeypatch):
+    monkeypatch.setattr(ds.socket, "gethostname", lambda: "TailerJ")
+    out, repo = [], FakeRepo(None)
+    assert ds.main_push([STEM], repo_factory=lambda root: repo, out=out.append) == 0
+    assert repo.calls[:2] == ["clean", "pull"]
+    assert repo.calls[2] == ("commit", f"push {STEM} from TailerJ")
+    assert (ds.data_dir() / "joined" / f"{STEM}.join.json").is_file()
+    assert out[-1] == "pushed abc1234"
+
+
+def test_pull_writes_workspace_and_lists_files(ws):
+    ds.apply(ds.push_plan(STEM))
+    shutil.rmtree(Path(settings.workspace_dir) / "plays")
+    out, repo = [], FakeRepo(None)
+    assert ds.main_pull([STEM], repo_factory=lambda root: repo, out=out.append) == 0
+    assert repo.calls == ["clean", "pull"]
+    assert (Path(settings.workspace_dir) / "plays" / "a1.json").is_file()
+    assert any("plays/a1.json" in line for line in out)
+
+
+def test_refusal_prints_one_line_and_exits_1(ws):
+    out = []
+    rc = ds.main_pull(["nope"], repo_factory=lambda root: FakeRepo(None), out=out.append)
+    assert rc == 1
+    assert out == ["round nope is not in the data repo"]
+
+
+def test_scripts_registered():
+    text = Path(__file__).parents[1].joinpath("pyproject.toml").read_text()
+    assert 'story-push = "ai_video_editor.story.data_sync:main_push"' in text
+    assert 'story-pull = "ai_video_editor.story.data_sync:main_pull"' in text

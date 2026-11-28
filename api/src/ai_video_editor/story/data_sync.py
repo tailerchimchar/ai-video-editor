@@ -1,6 +1,9 @@
 """Story data sync: publish a game's story JSON to a private git repo and
 fetch it on the other machine.
 
+There is deliberately no API route: sync is a CLI the owner runs (`story-push`,
+`story-pull`), so no HTTP caller can move data between machines.
+
 Pure planning (`push_plan` / `pull_plan` return `Copy` lists, `apply` writes
 them) plus a small git wrapper. Only the allowlist ever travels; asset ids
 never appear in the repo (they are swapped for the recording stem, the asset
@@ -9,8 +12,10 @@ path's basename without its extension, which both machines share).
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
+import socket
 import sqlite3
 import subprocess
 from collections.abc import Callable
@@ -271,3 +276,49 @@ class DataRepo:
             raise SyncError(f"git commit: {(r.stderr or r.stdout).strip()}")
         self._ok("push")
         return self._ok("rev-parse", "--short", "HEAD").stdout.strip()
+
+
+def _size(c: Copy) -> int:
+    return len(c.text.encode()) if c.text is not None else c.src.stat().st_size
+
+
+def _rel(path: Path, base: Path) -> str:
+    return Path(path).relative_to(base).as_posix()
+
+
+def _main(argv, *, pushing: bool, repo_factory, out) -> int:
+    name = "story-push" if pushing else "story-pull"
+    ap = argparse.ArgumentParser(prog=name, description=f"{name}: sync a story with the data repo")
+    ap.add_argument("target", help="a round name, or a joined_<series> stem")
+    ap.add_argument("--dry-run", action="store_true", help="list what would be copied")
+    args = ap.parse_args(argv)
+    try:
+        repo = repo_factory(data_dir())
+        repo.ensure_clean()
+        plan = push_plan(args.target) if pushing else pull_plan(args.target)
+        base = data_dir() if pushing else _workspace()
+        if args.dry_run:
+            for c in plan:
+                out(f"{_rel(c.dst, base)}  {_size(c)} B")
+            return 0
+        repo.pull_ff()
+        apply(plan)
+        for c in plan:
+            out(_rel(c.dst, base))
+        if pushing:
+            h = repo.commit_push(
+                [c.dst for c in plan], f"push {args.target} from {socket.gethostname()}"
+            )
+            out(f"pushed {h}" if h else "nothing to push")
+    except SyncError as e:
+        out(str(e))
+        return 1
+    return 0
+
+
+def main_push(argv: list[str] | None = None, *, repo_factory=DataRepo, out=print) -> int:
+    return _main(argv, pushing=True, repo_factory=repo_factory, out=out)
+
+
+def main_pull(argv: list[str] | None = None, *, repo_factory=DataRepo, out=print) -> int:
+    return _main(argv, pushing=False, repo_factory=repo_factory, out=out)

@@ -41,6 +41,8 @@ grokbot-note = "ai_video_editor.grokbot.note:main"
 secret-scan = "ai_video_editor.tools.secret_scan:main"
 story-render = "ai_video_editor.story.cli:main"
 story-join = "ai_video_editor.story.join:main"
+story-push = "ai_video_editor.story.data_sync:main_push"
+story-pull = "ai_video_editor.story.data_sync:main_pull"
 
 [dependency-groups]
 dev = [
