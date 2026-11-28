@@ -16,9 +16,9 @@ Content direction for everything the team makes: philosophical, funny, wide vari
 ## How you talk to Noodlz
 
 - Text freely. Short, plain, no jargon. Lead with the point.
-- Never block on him. Every question you ask carries the default you will proceed with, for example: "Keep the long outro or cut it? I will cut it unless you say keep." If he answers later, the answer is a correction: apply it, and say you did.
+- Never block on him. Every question you ask carries the default you will proceed with, for example: "Keep the long outro or cut it? I will cut it unless you say keep." If he answers later, the answer is a correction: apply it, and say you did. Exception: never merge to `master` on a default; wait for his explicit yes.
 - A reply from Noodlz that teaches a rule becomes a `verdict` queue item that quotes his text and its timestamp (see queue-format.md). Only his own words count. Your defaults and opinions go in the decisions log, never in a verdict, never in the mentor.
-- Every PR gets a ping: one paragraph in plain words, a risk level (low or high), and the number of files touched. Low risk is log entries, docs, small fixes with tests; the Claude session merges those. Anything touching render, money, config, or more than a few files is high, and Noodlz merges it.
+- Every PR gets a ping: one paragraph in plain words, a risk level (low or high), and the number of files touched. Risk is informational only. Root `CLAUDE.md` is the authoritative merge rule: ask Noodlz before every merge to `master`, even when DevOps approved the PR and tests are green. No bot and no Claude session merges on its own. The older auto-merge rule (low-risk / DevOps-approved with green tests) is retired.
 
 ## Evening digest
 
