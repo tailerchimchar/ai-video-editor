@@ -1,0 +1,184 @@
+# Spec: story data sync between the laptop and the PC (clip edits phase 1b)
+
+Status: Draft for the owner, 2026-11-28. Builds on `spec-clip-edits.md` phase 1
+(`feat/clip-edits`). Baseline commit: 9a68373.
+
+## Problem
+
+The hook editor runs on the PC, but applying an edit (`story-join --apply-edits`)
+re-renders the touched game's story from the raw recording, and the inputs for
+that live only on the laptop. Today the owner moves files by hand both ways.
+Everything the PC lacks is small JSON; the PC already has the raw recordings,
+the Riot data and the better GPU.
+
+## Goals
+
+- One command on the laptop publishes a game's story data; one command on the
+  PC fetches it. After that the whole loop (watch, edit the hook, apply,
+  re-join, narrate, export) runs on the PC.
+- Nothing private leaves either machine: the allowlist is the only thing that
+  travels, and tests pin it.
+- Deterministic: the same JSON renders the same cuts and the same length on
+  either machine, so the narration pin (`pinned_intro_s`, 0.01 s tolerance in
+  `narration/service.py`) holds across a PC re-render.
+
+## Non-goals
+
+- Syncing renders or any video. Each machine renders its own.
+- Automatic sync, watchers, or an API route. Commands only, run by the owner or
+  by Claude in a session.
+- Bot access. The Grok bots never see the data repo.
+- Chapters, Jev re-rating, the rule proposer (phases 2 and 3 of clip edits).
+
+## Where the data lives: a private git repo
+
+`ai-video-editor-data`, private, owned by the owner, cloned on both machines
+beside the code checkout (default `../ai-video-editor-data` relative to the repo
+root, overridable with `DATA_DIR` in `.env`). Why git and not Supabase or the
+queue repo: both machines already have git and GitHub access; every chapter
+window gets history and a diff; the queue repo is read by the bots;
+`ai-video-editor` is public. Per game the data is well under 1 MB.
+
+Layout, keyed by names that are identical on both machines (asset ids are
+random per machine, so they never appear in the repo):
+
+```
+rounds/<round>/story.json            # the chapter plan (asset_id rewritten, see below)
+rounds/<round>/requests.json         # extends, cuts, clip_edit sources
+rounds/<round>/early_confirm.json    # early-game vision cache, when present
+assets/<recording-stem>/plays.json   # the frozen plays file
+assets/<recording-stem>/mic.json     # {stream_index, method, activity}: no speech in it
+joined/<stem>.join.json              # join map v2
+joined/<stem>.chapters.txt
+joined/<stem>.edits.json             # the PC's pending hook edits, when present
+```
+
+`<round>` is the story round name (for example `2026-11-26_0033_xayah_…`),
+`<recording-stem>` is the recording's filename without extension
+(`League of Legends_11-26-2026_0-50-1-483`), which Outplayed writes identically
+on the PC and which the laptop keeps when it pulls the VOD from Supabase.
+
+## The allowlist, and what never travels
+
+Push copies exactly the files above and nothing else. The round directory also
+holds `story.mp4`, `parts/` and `critique.md` (VLM prose): not copied. The panel
+directory (`panel/<round>/`: `transcript.json`, `paraphrase-debug.json`,
+`brief.md`, expert JSON that quotes the mic) is not copied at all: plays-mode
+rendering does not read it (`render_round` with `plays=True` reads the Riot
+timeline, the asset, the plays file, the mic stream index and the early cache).
+`plays/<asset>.prose.json` (VLM prose) is not copied. `riot/` is not copied:
+each machine fetches its own from the Riot API, and `match.json` names other
+players. The test suite asserts, on a fixture workspace that contains every one
+of these excluded files, that push writes only the allowlisted paths.
+
+## Asset id mapping
+
+- `story-push <round>`: reads `story/<round>/story.json`, looks the asset up in
+  the local `assets` table (`SELECT path FROM assets WHERE id = ?`), derives the
+  recording stem from the path's basename, writes `story.json` with
+  `"asset_id": "<recording-stem>"` to the repo, and copies `plays/<asset>.json`
+  and `mic/<asset>.json` under `assets/<recording-stem>/`.
+- `story-pull <round>`: reads the repo's `story.json`, resolves the stem to a
+  local asset (basename match on `assets.path`, both `/` and `\` separators;
+  exactly one row required), writes `story/<round>/story.json` with the local
+  id, copies `requests.json` and `early_confirm.json`, writes
+  `plays/<local-id>.json` and `mic/<local-id>.json`. No local asset: refuse with
+  "recording <stem> is not in this machine's library: scan the Outplayed folder
+  or pull the VOD from Supabase first". Two rows: refuse and list them.
+- Joined files are copied as they are: the join map carries round names and
+  chapter ids, never asset ids (pinned by a test over `JoinMap`).
+
+## Commands
+
+Both are CLI scripts in `api/pyproject.toml`, no API route, no MCP tool (the MCP
+server fronts the API, and the API is what the Grok editor bot talks to; the
+data repo stays out of the bots' reach by having no route at all).
+
+```
+story-push <round-or-stem> [--dry-run]
+story-pull <round-or-stem> [--dry-run]
+```
+
+- A joined stem (`joined_2026-11-26_xayah-kaisa-yunara`) means the joined files
+  plus every round in the map's `games`.
+- `--dry-run` prints the files that would move, with sizes, and touches nothing.
+- Git behaviour, both commands: `DATA_DIR` must be a clean checkout on its
+  default branch, else refuse. Pull: `git pull --ff-only`, then copy into the
+  workspace, overwriting (the repo is the truth once you pull; `--dry-run`
+  first if unsure). Push: `git pull --ff-only`, copy into the repo, `git add`
+  only the allowlisted paths, commit `push <round> from <hostname>` (nothing
+  to commit: say so, exit 0), `git push`. A non-fast-forward or a dirty tree
+  is an error with the git message shown. Never `--force`, never a rebase.
+- Output: one line per file, then the commit hash (push) or the files written
+  (pull). Exit 1 on any refusal with the reason on one line.
+
+## Changes to apply-edits
+
+`story-join --apply-edits` renders every round in the map whose
+`story/<round>/story.mp4` is missing, before the extend step, with `plays=True`
+when its chapters carry play ids (same rule as the re-render). So the first
+apply on the PC renders all three games once, and later applies render only the
+touched game. `say()` reports "rendering <round> (no story.mp4 on this
+machine)". Everything else in `apply_edits.py` is unchanged.
+
+## Determinism check (one-time, manual)
+
+After the first PC render, compare each round's `total_s` in the PC's
+`story.json` with the laptop's (the pushed copy is in the repo history). They
+must match to 0.01 s. Different encoders (`libx264` on the laptop, `h264_nvenc`
+on the PC) change bytes, not cuts; a mismatch here is a bug to fix before the
+PC loop is trusted.
+
+## Docs
+
+`api/docs/narration.md` and `knowledge/series/Story-join.md` get the PC loop;
+`docs/handoff/laptop-2026-11-27.md` gets the push step replacing the by-hand
+copy; root `CLAUDE.md` Machines table: the PC also applies hook edits and
+re-renders the story for them (no first cuts, no VLM passes). The three-repo
+layout (code public, queue for the bots, data private) goes in `api/CLAUDE.md`.
+
+## Testing
+
+- Unit: allowlist (fixture with every excluded file present), stem derivation
+  from Windows and POSIX paths, pull with zero and two matching assets, join
+  map carries no asset ids, dry-run touches nothing, git refusal on a dirty
+  tree (temp repo), commit message, apply-edits renders missing rounds.
+- Smoke on the PC (owner or Claude): `story-pull joined_2026-11-26_…`, then
+  `story-join --apply-edits` on a test edit, then the narrate page.
+
+## First use
+
+1. Owner creates the private repo `ai-video-editor-data` on GitHub (or says
+   the word and Claude runs `gh repo create --private`), clones it on both
+   machines beside the code, sets `DATA_DIR` only if it is not beside the code.
+2. Laptop, on `feat/data-sync`: `story-push joined_2026-11-26_xayah-kaisa-yunara`.
+3. PC: `story-pull joined_2026-11-26_xayah-kaisa-yunara`, edit the hook on the
+   narrate page, `story-join --apply-edits joined_2026-11-26_xayah-kaisa-yunara`.
+   The first run renders three games (minutes on the GPU, not yet timed).
+
+## Decisions Log
+
+| ID | Topic | Decision | Rationale | Source | Date |
+|---|---|---|---|---|---|
+| D1 | Where the data lives | Private git repo `ai-video-editor-data` beside the code | Both machines have git; history and diffs per chapter window; the code repo is public; the queue repo is read by the bots; Supabase stays raw VODs only | Interview | 2026-11-28 |
+| D2 | What travels | JSON only, allowlist of 8 paths; no renders, no panel dir, no prose, no transcripts, no `riot/` | Plays-mode render needs none of the excluded files; privacy by construction | Interview | 2026-11-28 |
+| D3 | Keys | Round name and recording filename stem; asset ids rewritten on push and pull | Asset ids are random per machine; the recording filename is identical on both | Interview | 2026-11-28 |
+| D4 | Surface | CLI only (`story-push`, `story-pull`), no API route, no MCP tool | The API is the bots' surface; the data repo must stay out of their reach | Interview | 2026-11-28 |
+| D5 | Trigger | Explicit commands, never automatic | Same rule as Drive and Supabase | Interview | 2026-11-28 |
+| D6 | Conflicts | Fast-forward only; refuse on a dirty tree or a diverged branch | Two machines, one owner; a refusal is cheaper than a silent merge of chapter windows | Interview | 2026-11-28 |
+| D7 | Missing renders | apply-edits renders any round with no `story.mp4` before applying | Lets the PC's first apply work without a separate render step | Interview | 2026-11-28 |
+| D8 | `riot/` | Not synced; each machine fetches its own | Already present on the PC for all Nov 26 games; `match.json` names other players | Interview | 2026-11-28 |
+| D9 | `mic/<asset>.json` | Synced | Holds the stream index only, no speech; without it the PC render would drop the mic-over-game audio mode | Interview | 2026-11-28 |
+| D10 | PC role | The PC applies hook edits and re-renders for them; first cuts and VLM passes stay on the laptop | The laptop is where the VOD is analysed; the PC has the GPU for the edit loop | Interview | 2026-11-28 |
+
+## Dependency Graph & Implementation Order
+
+```
+T1 data repo module (paths, allowlist, stem mapping, git ops)   <- tests on a temp repo + fixture workspace
+T2 story-push / story-pull CLI                                  <- T1
+T3 apply-edits renders missing rounds                           <- independent of T1/T2
+T4 docs (narration.md, Story-join.md, handoff, CLAUDE.md files) <- T2, T3
+```
+
+T1 then T2 then T4; T3 in parallel with T1. One worktree, one branch
+`feat/data-sync` off `feat/clip-edits`.
