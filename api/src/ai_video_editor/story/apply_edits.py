@@ -87,6 +87,12 @@ def _rebased(
     return round(base_s - lo, 3), round(hi - base_e, 3)
 
 
+def _render_plan(render, rnd: str, plan: StoryPlan) -> None:
+    # stories cut from plays keep their play ids only when re-rendered from plays
+    plays = True if any(c.play_id for c in plan.chapters) else None
+    render(asset_id=plan.asset_id, round=rnd, plays=plays)
+
+
 def apply_edits(
     video_stem: str,
     *,
@@ -114,12 +120,6 @@ def apply_edits(
         )
 
     rounds = [g.round for g in jm.games]
-    for rnd in rounds:  # a machine that has the plan but never rendered the story
-        if not story_path(rnd).is_file():
-            say(f"rendering {rnd} (no story.mp4 on this machine)")
-            plan = _load_plan(rnd)
-            plays = True if any(c.play_id for c in plan.chapters) else None
-            render(asset_id=plan.asset_id, round=rnd, plays=plays)
     offsets = {g.round: g.offset_s for g in jm.games}
     bases = chapter_bases(jm)
     plans: dict[str, StoryPlan] = {}
@@ -172,11 +172,13 @@ def apply_edits(
         if reqs.model_dump(mode="json") != before:
             save_requests(story_dir, reqs)
             touched.append(rnd)
+    for rnd in rounds:  # a machine that has the plan but never rendered the story
+        if rnd not in touched and not story_path(rnd).is_file():
+            say(f"rendering {rnd} (no story.mp4 on this machine)")
+            _render_plan(render, rnd, _load_plan(rnd))
     for rnd in touched:
         say(f"re-rendering {rnd} for the extended clips")
-        # stories cut from plays keep their play ids only when re-rendered from plays
-        plays = True if any(c.play_id for c in plans[rnd].chapters) else None
-        render(asset_id=plans[rnd].asset_id, round=rnd, plays=plays)
+        _render_plan(render, rnd, plans[rnd])
         plans[rnd] = _load_plan(rnd)
 
     # the re-render can shift, merge or reorder chapters: resolve again

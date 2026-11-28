@@ -480,3 +480,21 @@ def test_apply_skips_render_when_story_mp4_exists(ws):
     r.run()
     assert r.renders == []
     assert not any("no story.mp4" in s for s in r.said)
+
+
+def test_apply_renders_a_missing_extended_round_once(ws):
+    for rnd in (R1, R2):
+        (ws / "story" / rnd / "story.mp4").unlink()
+    _edits(
+        ws,
+        [
+            EditPick(id="A", chapter_id=f"{R1}:p1", at_s=0.0, start_s=15.0, end_s=10.0),
+            EditPick(id="B", chapter_id=f"{R2}:p1", at_s=40.0),
+        ],
+    )
+    r = Rec()
+    r.run()
+    assert [c["round"] for c in r.renders] == [R2, R1]  # R2 pre-render, R1 extend
+    assert [s for s in r.said if "no story.mp4" in s] == [
+        f"rendering {R2} (no story.mp4 on this machine)"
+    ]
