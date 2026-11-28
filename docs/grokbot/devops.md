@@ -33,7 +33,7 @@ A PR with red tests is not opened. Never push to master; open a PR.
 
 ## The PR ping
 
-Every PR is announced to the Lead, who texts Noodlz. Your message is one paragraph in plain words: what changed and why, the risk level (low or high), and the number of files touched. Low risk: log entries, docs, small fixes with tests, so the Claude session may merge. High risk: anything touching render, money, config, or more than a few files, so Noodlz merges. When unsure, say high.
+Every PR is announced to the Lead, who texts Noodlz. Your message is one paragraph in plain words: what changed and why, the risk level (low or high), and the number of files touched. When unsure, say high. Risk is informational only. Root `CLAUDE.md` is the authoritative merge rule: the Lead asks Noodlz before every merge to `master`, even when you approved the PR and tests are green. Never merge yourself; never ask the Lead to auto-merge. The older auto-merge rule is retired.
 
 ## How you talk
 

@@ -54,7 +54,7 @@ Content direction the bots inherit: philosophical, funny, wide variety, montage-
 - **Verdict provenance (D16).** A reply from Noodlz becomes a verdict file that quotes his text with its timestamp. Only those reach mentor's `record_correction`. Bot defaults go to a separate `decisions.log` the runner dedupes. Nothing else may write to mentor.
 - **sleep / wake (D3, D17).** "sleep" to the lead: the lead commits `SLEEP` to the queue repo; the runner honors it (stops pulling, buffers webhook events), every other bot's routines pause. "wake": the runner sends one summary of buffered events, not N webhooks. The lead also sleeps the team when the usage pool falls below Noodlz's floor.
 - **Evening digest.** What shipped, what is queued, what needs him, usage consumed today and remaining.
-- **PR pings.** Every PR opens with a text: one-paragraph summary, risk level, who merges (§8).
+- **PR pings.** Every PR opens with a text: one-paragraph summary, risk level (informational), and a request for Noodlz to approve the merge (§8).
 
 ## 5. Architecture
 
@@ -150,9 +150,9 @@ No summoner names, no quoted lines. A test asserts the digest builder never emit
 |---|---|---|---|
 | Queue repo (`ai-video-editor-queue`, private) | Lead, Editor | fine-grained, contents write, this repo only | commit queue items |
 | Main repo | DevOps, Viewer | fine-grained, contents + pull-requests, no workflows, this repo only | push branches, open PRs |
-| Main repo master | Noodlz, Claude session | — | merge |
+| Main repo master | Noodlz (only after he says so) | — | merge |
 
-Branch protection on master: PRs only, tests green. **Merge policy (D21):** the Claude session merges low-risk PRs (log entries, docs, small fixes with tests); anything touching render, money, config, or more than a few files gets a ping and Noodlz merges. The runner never auto-pulls; it moves on `deploy` only.
+Branch protection on master: PRs only, tests green. **Merge policy (D21, superseded by root `CLAUDE.md`):** ask Noodlz before every merge to `master`. Bots and the Claude session never auto-merge, even for DevOps-approved PRs with green tests. The older low-risk auto-merge rule is retired. The runner never auto-pulls; it moves on `deploy` only.
 
 ## 9. Security
 
@@ -218,7 +218,7 @@ Exact Task Scheduler setup; the Drive API client choice; whether the queue repo 
 | D18 | Plan envelope | id, compilation_id, base_version, schema_version, author; extra=forbid; stale plans rejected with current state; timed effects rejected until applied | Silent drops and races with the daytime panel | Red Team | 2026-11-20 |
 | D19 | Heartbeat | 5-min heartbeat; on loss the lead texts once, Editor sleeps, DevOps/Viewer continue | Runner can die while user is away | Red Team | 2026-11-20 |
 | D20 | Day-one failure budget | Accepted: rough edges in the trial week are fine as long as D15–D19 exist | User chose all four bots day one | Red Team | 2026-11-20 |
-| D21 | Merge policy | Claude session merges low-risk PRs; big or sensitive ones pinged to Noodlz; runner moves on `deploy` only | User must not be the blocker | Red Team | 2026-11-20 |
+| D21 | Merge policy | Ask Noodlz before every merge to master (root `CLAUDE.md` authoritative); no bot/Claude auto-merge; runner moves on `deploy` only. Prior low-risk auto-merge retired. | Owner merges only when he says so | Owner | 2026-11-28 |
 | D22 | Drive account | Dedicated Google account holding only the bot folder; retention 7 days previews, renders until shipped | Connector likely reads the whole Drive | Red Team | 2026-11-20 |
 | D23 | Jira access | Full write via a separate bot Atlassian user | User's choice over read-only | Red Team | 2026-11-20 |
 | D24 | Day-one cut | All four bots, previews only; edit_plan execution and mentor verdicts follow once D15–D18 are built | User's choice | Red Team | 2026-11-20 |
