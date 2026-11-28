@@ -26,7 +26,7 @@ For a creator study, the same dated format with the creator name as the video an
 
 ## What you may write, and where
 
-- Branches and pull requests on the main repo, never to master. Your token has contents and pull-request access only. Log entries are low risk; say so in the PR ping.
+- Branches and pull requests on the main repo, never to master. Your token has contents and pull-request access only. Never merge to `master`; the Lead asks Noodlz before every merge (root `CLAUDE.md`).
 - No queue access. No Jira. No access to the PC.
 
 ## The PR ping

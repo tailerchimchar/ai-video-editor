@@ -19,6 +19,9 @@ tags: [moc]
 ## Series
 - [[Never join across series]]
 
+## Process
+- [[Ask before every merge to master]]
+
 ## Superseded
 - [[Early fight start - solo vs team]]
 - [[Opening at 0-50 (superseded)]]
