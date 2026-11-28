@@ -133,15 +133,26 @@ exporter through FastAPI dependencies so tests can swap them.
 
 - `hook_picks_get` / `hook_picks_set` / `hook_picks_reset`: read, replace, discard the hook track of a joined video.
 - `storyboard_get`: the video as games and chapters (chapter ids for picks).
-- `story_join(apply_edits="<stem>", force_edits=)`: laptop only, applies the saved hook edits.
+- `story_join(apply_edits="<stem>", force_edits=)`: applies the saved hook edits (PC after `story-pull`, or laptop).
 
 Recording is browser-only (microphone).
+
+## Applying hook edits on the PC
+
+The laptop publishes with `uv run story-push <joined-stem>` (from `api/`); the PC
+runs `uv run story-pull <joined-stem>`, edits the hook, then
+`uv run story-join --apply-edits <joined-stem>`. Only story JSON travels through
+the private `ai-video-editor-data` repo (see `story/data_sync.py`), never renders.
+`--apply-edits` renders every round in the map whose `story/<round>/story.mp4` is
+missing on this machine (`rendering <round> (no story.mp4 on this machine)`), so
+the first apply renders every game once; later applies render only touched games.
+`--dry-run` on push and pull lists the files and touches nothing.
 
 ## Hook clip edits (joined videos)
 
 Spec: `docs/specs/spec-clip-edits.md`. The owner edits the hook on the PC page;
 nothing renders there. Code: `story/hook_edits.py` (file + track maths),
-`narration/hook_service.py` (use-cases), `story/apply_edits.py` (laptop).
+`narration/hook_service.py` (use-cases), `story/apply_edits.py`.
 
 - File: `WORKSPACE/story/<stem>.edits.json`, written atomically:
   `{schema_version, video, base_digest, hook: {mode, title, picks}}`. A pick is
@@ -160,7 +171,7 @@ nothing renders there. Code: `story/hook_edits.py` (file + track maths),
   `chapter_id`, duplicate pick `id`) and for an unreadable edits file on PUT,
   GET `/hook` and GET `/storyboard`; offsets past the neighbouring chapters
   are clamped, not refused.
-- Laptop: `story-join --apply-edits <stem>` (MCP `story_join(apply_edits=)`).
+- `story-join --apply-edits <stem>` (MCP `story_join(apply_edits=)`).
   Refuses a changed map unless `--force-edits`, and refuses the join flags
   (`--out`, `--title`, `--hook*`, `--outro`, `--music*`, `--subscribe-after`;
   the HTTP route 422s on `rounds`/`hook`/`title`/... with `apply_edits`). One

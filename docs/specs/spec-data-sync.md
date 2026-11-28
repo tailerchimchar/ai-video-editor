@@ -1,6 +1,6 @@
 # Spec: story data sync between the laptop and the PC (clip edits phase 1b)
 
-Status: Draft for the owner, 2026-11-28. Builds on `spec-clip-edits.md` phase 1
+Status: Built 2026-11-28 on feat/data-sync. Builds on `spec-clip-edits.md` phase 1
 (`feat/clip-edits`). Baseline commit: 9a68373.
 
 ## Problem
@@ -45,8 +45,8 @@ random per machine, so they never appear in the repo):
 ```
 rounds/<round>/story.json            # the chapter plan (asset_id rewritten, see below)
 rounds/<round>/requests.json         # extends, cuts, clip_edit sources
-rounds/<round>/early_confirm.json    # early-game vision cache, when present
 assets/<recording-stem>/plays.json   # the frozen plays file
+assets/<recording-stem>/early_confirm.json  # early-game vision cache, when present (on disk: riot/<asset>/)
 assets/<recording-stem>/mic.json     # {stream_index, method, activity}: no speech in it
 joined/<stem>.join.json              # join map v2
 joined/<stem>.chapters.txt
@@ -82,11 +82,13 @@ of these excluded files, that push writes only the allowlisted paths.
   local asset (basename match on `assets.path`, both `/` and `\` separators;
   exactly one row required), writes `story/<round>/story.json` with the local
   id, copies `requests.json` and `early_confirm.json`, writes
-  `plays/<local-id>.json` and `mic/<local-id>.json`. No local asset: refuse with
+  `plays/<local-id>.json` and `mic/<local-id>.json`, and `riot/<local-id>/early_confirm.json`. No local asset: refuse with
   "recording <stem> is not in this machine's library: scan the Outplayed folder
   or pull the VOD from Supabase first". Two rows: refuse and list them.
-- Joined files are copied as they are: the join map carries round names and
-  chapter ids, never asset ids (pinned by a test over `JoinMap`).
+- Joined files are copied as they are on push: the join map carries round names and
+  chapter ids, never asset ids (pinned by a test over `JoinMap`). On pull the
+  map's `video`, `games[].story_json` and `games[].digest_json` are rewritten to
+  this machine's workspace paths, so the map points at files that exist here.
 
 ## Commands
 
@@ -170,6 +172,7 @@ layout (code public, queue for the bots, data private) goes in `api/CLAUDE.md`.
 | D8 | `riot/` | Not synced; each machine fetches its own | Already present on the PC for all Nov 26 games; `match.json` names other players | Interview | 2026-11-28 |
 | D9 | `mic/<asset>.json` | Synced | Holds the stream index only, no speech; without it the PC render would drop the mic-over-game audio mode | Interview | 2026-11-28 |
 | D10 | PC role | The PC applies hook edits and re-renders for them; first cuts and VLM passes stay on the laptop | The laptop is where the VOD is analysed; the PC has the GPU for the edit loop | Interview | 2026-11-28 |
+| D11 | Early cache and map paths | early_confirm.json keyed by asset under assets/<stem>/; pull rewrites the join map's video/story_json/digest_json to the local workspace | that is where cli.py reads the cache; the map must point at files that exist on this machine | Interview | 2026-11-28 |
 
 ## Dependency Graph & Implementation Order
 

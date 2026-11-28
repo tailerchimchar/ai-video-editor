@@ -32,6 +32,7 @@ usually say what kind of video; later you should suggest the format yourself
 | System | Job |
 |---|---|
 | Supabase | Raw VODs only |
+| ai-video-editor-data (private git) | Story JSON synced between laptop and PC; never video, transcripts or prose |
 | Google Drive | Shorts, edited and trimmed videos, mainly for the Grok editor bot |
 | FastAPI (`api/`) | Backend: APIs, MCP server (`mcp/`), rate limits, retries, backoff. Local now, maybe Railway later |
 | Web (`web/`) | Frontend: videos, compilations, narration recording |
@@ -49,7 +50,9 @@ usually say what kind of video; later you should suggest the format yourself
 - **Laptop** (16 GB RAM, no NVIDIA GPU): coding, editing, rendering. Run heavy jobs
   one at a time with a memory audit; set `FFMPEG_VIDEO_CODEC=libx264`.
 - **PC** (NVIDIA GPU): games, uploads raw VODs to Supabase, and narration (mic +
-  camera takes and the narrated export). No editing or trimming renders there.
+  camera takes and the narrated export). It also applies hook edits
+  (`story-pull`, `story-join --apply-edits`) and re-renders the story for them;
+  no first cuts, no VLM passes.
 
 ## Rules
 

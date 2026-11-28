@@ -19,6 +19,14 @@ them (lists go stale). Entry points: `main.py` (app + routers), `config.py`
 `grokbot/` (Drive + bots), `decisions/` (Jev), `vlm/`, `registry.py` (the
 editing arsenal, generates `.claude/skills/editing-expert/arsenal.md`).
 
+## Three repos
+
+Code is public (`ai-video-editor`). The queue repo is for the bots. The data repo
+`ai-video-editor-data` is private and holds story JSON synced between the laptop
+and the PC (`story-push`, `story-pull`); it sits beside the code checkout, or set
+`DATA_DIR`. The allowlist of what may travel lives in `story/data_sync.py`. No
+API route and no MCP tool touch it, and the bots never see it.
+
 ## Candidate sources
 
 | Source | Signal | Cost | Quality |
@@ -128,8 +136,8 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
     outro (`--hook-mode play` = montage hook, played through); narrate at
     `/narrate/joined/<stem>`. The owner edits the hook on that PC page (trim,
     extend, move, split, delete; saved to `WORKSPACE/story/<stem>.edits.json`,
-    copied to the laptop by hand), then `story-join --apply-edits <stem>`
-    re-joins from it (`docs/narration.md`, Hook clip edits). How and why:
+    applied on the PC), then `story-join --apply-edits <stem>`
+    re-joins from it on the PC (`docs/narration.md`, Hook clip edits). How and why:
     `knowledge/series/Story-join.md`.
 7. Owner watches the story; fixes are recorded with `mentor_record_correction`.
 8. Drive, only when the owner asks: `grokbot-publish-round <round> --game league --asset-id <id>
