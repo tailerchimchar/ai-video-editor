@@ -136,7 +136,7 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
     outro (`--hook-mode play` = montage hook, played through); narrate at
     `/narrate/joined/<stem>`. The owner edits the hook on that PC page (trim,
     extend, move, split, delete; saved to `WORKSPACE/story/<stem>.edits.json`,
-    applied on the PC), then `story-join --apply-edits <stem>`
+    applied on the PC; `story-pull <stem>` first, `story-push <stem>` after), then `story-join --apply-edits <stem>`
     re-joins from it on the PC (`docs/narration.md`, Hook clip edits). How and why:
     `knowledge/series/Story-join.md`.
 7. Owner watches the story; fixes are recorded with `mentor_record_correction`.

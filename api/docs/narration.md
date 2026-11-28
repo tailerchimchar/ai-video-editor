@@ -141,17 +141,21 @@ Recording is browser-only (microphone).
 
 The laptop publishes with `uv run story-push <joined-stem>` (from `api/`); the PC
 runs `uv run story-pull <joined-stem>`, edits the hook, then
-`uv run story-join --apply-edits <joined-stem>`. Only story JSON travels through
+`uv run story-join --apply-edits <joined-stem>`, then `uv run story-push <joined-stem>`
+so the repo holds the applied state. Only story JSON travels through
 the private `ai-video-editor-data` repo (see `story/data_sync.py`), never renders.
 `--apply-edits` renders every round in the map whose `story/<round>/story.mp4` is
 missing on this machine (`rendering <round> (no story.mp4 on this machine)`), so
 the first apply renders every game once; later applies render only touched games.
+A pull that changes a round's plan writes `story/<round>/story.stale`, which makes
+the next apply re-render that round. `story-pull` refuses while unapplied local
+edits differ from the repo's.
 `--dry-run` on push and pull lists the files and touches nothing.
 
 ## Hook clip edits (joined videos)
 
 Spec: `docs/specs/spec-clip-edits.md`. The owner edits the hook on the PC page;
-nothing renders there. Code: `story/hook_edits.py` (file + track maths),
+the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.py` (file + track maths),
 `narration/hook_service.py` (use-cases), `story/apply_edits.py`.
 
 - File: `WORKSPACE/story/<stem>.edits.json`, written atomically:
@@ -164,10 +168,10 @@ nothing renders there. Code: `story/hook_edits.py` (file + track maths),
   windows.
 - Track rules: extend eats empty space first, then pushes later clips; trim
   and delete leave empty space; overlaps are pushed later. Empty space is an
-  editor thing: the laptop joins the clips back to back in `at_s` order.
+  editor thing: the join (either machine) puts the clips back to back in `at_s` order.
 - Errors: 404 no hook data (needs a v2 join map with a `hook` block), 409 when
-  the map changed since the edits (`stale_edits`; discard with DELETE, or the
-  laptop passes `--force-edits`), 422 for bad picks on PUT (unknown
+  the map changed since the edits (`stale_edits`; discard with DELETE, or
+  `--force-edits` is passed on apply), 422 for bad picks on PUT (unknown
   `chapter_id`, duplicate pick `id`) and for an unreadable edits file on PUT,
   GET `/hook` and GET `/storyboard`; offsets past the neighbouring chapters
   are clamped, not refused.

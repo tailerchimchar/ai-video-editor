@@ -13,7 +13,7 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - **Hook (owner 2026-11-27):** the video opens cold on its best plays, cut just before the outcome: the frame freezes, blurs, and a teaser pops ("2v3?"). The opening line ("Want to know the trick to laning?") pops over the first clip. First pick: Yunara's 2v3, then Kai'sa's 4v4. `story-join --hook GAME:CHAPTER[:TEXT] --hook-title "..."`. Owner 2026-11-27 later decided the opening should instead be a montage of the best plays played through their outcomes (`--hook-mode play`: no freeze, opening line only, no op.gg card); `tease` stays the default. The hook is the intro; there is no separate intro.
   - **Picks for this video** (game:chapter, checked against the join map): Yunara 2v3 = `3:2`, Kai'sa 4v4 top = `2:2`, Xayah 2v2 = `1:2`, Yunara 3v2 objective fight at Horde (the dive setup, 8:01) = `3:5`. Command: `story-join <xayah round> <kaisa round> <yunara round> --hook 3:2 --hook 2:2 --hook 1:2 --hook 3:5 --hook-mode play --hook-title "Want to know the trick to laning?" --outro`.
 - **Outro (owner 2026-11-27):** 8 s end card: the last frame blurred, "thanks for watching", the like & subscribe animation large and centred, over the owner's music (`WORKSPACE/music/outro.*`, the owner supplies it; TheFatRat's "Monody" is the wish, licence to be checked by the owner; never to Drive). `--outro`.
-- **Narrating it:** `/narrate/joined/<joined file stem>` (camera + voice, same page as single stories). The final renders happen on the laptop; the owner records narration on the PC from Drive.
+- **Narrating it:** `/narrate/joined/<joined file stem>` (camera + voice, same page as single stories). Renders and joins run on either machine (the PC applies hook edits itself); the owner records narration on the PC. After `--apply-edits` on the PC, run `story-push <stem>` so the repo holds the applied state.
 - **Outplayed "Alt Tabbed" endings:** the owner tabs out at VICTORY, so the last 1-2 s of a story can show Outplayed's "video capture paused" screen. Trim it with a `trim` request (end) on the last chapter (Xayah, Yunara).
 [[Zeri 8-7-12 (2026-11-23)]] is retired: the owner won't use it.
 
@@ -22,6 +22,6 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - Delete: "if I delete a clip, just leave an empty space there ... if I extend, push the other clips".
 - Extend: "if I extend into the empty space it should enter it ... like an actual rendering software video model". So extend eats empty space first, then pushes.
 - Undo and split: "ctrl + z ... ctrl + s for splitting a clip ... so if I split a clip, I can delete one of the splits".
-- Empty space is only an editor thing: the laptop joins the clips back to back in track order.
+- Empty space is only an editor thing: the join (either machine) puts the clips back to back in track order.
 - The PC loop: the laptop runs `story-push <stem>`, the PC runs `story-pull <stem>`, edits the hook, applies and re-joins itself (the first apply renders every game once). Owner: "if it's in a json we can push it somewhere and you can pull it, no?" So only story JSON travels through a private data repo; renders never travel.
 - A video joined before this feature needs a re-join on the laptop before the page shows the hook lane.

@@ -111,17 +111,36 @@ story-pull <round-or-stem> [--dry-run]
   only the allowlisted paths, commit `push <round> from <hostname>` (nothing
   to commit: say so, exit 0), `git push`. A non-fast-forward or a dirty tree
   is an error with the git message shown. Never `--force`, never a rebase.
+- Pull never overwrites pending work: if `story/<stem>.edits.json` exists and
+  differs from the repo's copy (or the repo has none), pull refuses with
+  "pending hook edits on this machine for <stem>: apply or discard them first".
+- Files whose content is already identical on the destination are skipped, so
+  `--dry-run` shows only what will change. When pull changes a round's
+  `story.json` or `requests.json`, it also writes `story/<round>/story.stale`
+  (one UTC time line); the next `--apply-edits` re-renders that round and removes
+  the marker. Renders are never deleted.
+- Push removes `joined/<stem>.edits.json` from the repo when the local edits file
+  is gone (applied), so a later pull does not bring it back; `--dry-run` shows
+  `joined/<stem>.edits.json  removed`.
+- Push refuses a round that was not cut from plays (no chapter has a `play_id`):
+  "round <round> was not cut from plays: re-render with --plays before pushing".
+- `--dry-run` runs `git fetch` and, when origin is ahead, first prints "origin is N
+  commits ahead: the real run pulls them first; this listing is from the local
+  checkout". It never pulls.
 - Output: one line per file, then the commit hash (push) or the files written
   (pull). Exit 1 on any refusal with the reason on one line.
 
 ## Changes to apply-edits
 
 `story-join --apply-edits` renders every round in the map whose
-`story/<round>/story.mp4` is missing, before the extend step, with `plays=True`
-when its chapters carry play ids (same rule as the re-render). So the first
-apply on the PC renders all three games once, and later applies render only the
-touched game. `say()` reports "rendering <round> (no story.mp4 on this
-machine)". Everything else in `apply_edits.py` is unchanged.
+`story/<round>/story.mp4` is missing, after the extend step, for rounds it does
+not re-render anyway, in map order; a `story.stale` marker from pull counts as
+missing. It uses `plays=True` when the round's chapters carry play ids (same rule
+as the re-render). So the first apply on the PC renders all three games once, and
+later applies render only the touched game. `say()` reports "rendering <round>
+(no story.mp4 on this machine)" or, for a marker, "rendering <round> (plan
+changed since the last render on this machine)"; the marker is removed after
+the render. Everything else in `apply_edits.py` is unchanged.
 
 ## Determinism check (one-time, manual)
 
@@ -130,6 +149,10 @@ After the first PC render, compare each round's `total_s` in the PC's
 must match to 0.01 s. Different encoders (`libx264` on the laptop, `h264_nvenc`
 on the PC) change bytes, not cuts; a mismatch here is a bug to fix before the
 PC loop is trusted.
+
+The PC's `PLAY_CONFIRM_BACKEND` and model must equal the laptop's: the early-game
+cache key carries the backend, so a different one misses the pushed cache and the
+PC runs a vision pass.
 
 ## Docs
 
@@ -153,10 +176,14 @@ layout (code public, queue for the bots, data private) goes in `api/CLAUDE.md`.
 1. Owner creates the private repo `ai-video-editor-data` on GitHub (or says
    the word and Claude runs `gh repo create --private`), clones it on both
    machines beside the code, sets `DATA_DIR` only if it is not beside the code.
+   Commit a README and push it before the first `story-push` (a clone of an empty
+   repo has no upstream: `git push -u origin main`).
 2. Laptop, on `feat/data-sync`: `story-push joined_2026-11-26_xayah-kaisa-yunara`.
 3. PC: `story-pull joined_2026-11-26_xayah-kaisa-yunara`, edit the hook on the
    narrate page, `story-join --apply-edits joined_2026-11-26_xayah-kaisa-yunara`.
-   The first run renders three games (minutes on the GPU, not yet timed).
+   The first run renders three games (minutes on the GPU, not yet timed). Then the
+   PC runs `story-push <stem>` so the repo holds the applied state (the edits file
+   is removed from it).
 
 ## Decisions Log
 
@@ -173,6 +200,12 @@ layout (code public, queue for the bots, data private) goes in `api/CLAUDE.md`.
 | D9 | `mic/<asset>.json` | Synced | Holds the stream index only, no speech; without it the PC render would drop the mic-over-game audio mode | Interview | 2026-11-28 |
 | D10 | PC role | The PC applies hook edits and re-renders for them; first cuts and VLM passes stay on the laptop | The laptop is where the VOD is analysed; the PC has the GPU for the edit loop | Interview | 2026-11-28 |
 | D11 | Early cache and map paths | early_confirm.json keyed by asset under assets/<stem>/; pull rewrites the join map's video/story_json/digest_json to the local workspace | that is where cli.py reads the cache; the map must point at files that exist on this machine | Interview | 2026-11-28 |
+| D12 | Pre-render placement | After the extend step, for rounds it does not re-render anyway, in map order; a `story.stale` marker counts as missing | The extend step may already render a round; no double render | Final review | 2026-11-28 |
+| D13 | Stale renders | Pull writes `story/<round>/story.stale` when the plan changed; renders are never deleted | A later pull must not leave a render that no longer matches the plan, and deleting video is destructive | Final review | 2026-11-28 |
+| D14 | Pending edits | Pull refuses over unapplied local edits; push removes an applied edits file from the repo | Neither machine silently reverts the other's edits | Final review | 2026-11-28 |
+| D15 | Plays-only push | Push refuses a story with no `play_id` chapter | Only plays-cut stories re-render identically on the other machine | Final review | 2026-11-28 |
+| D16 | Dry-run freshness | `--dry-run` fetches and prints a notice when origin is ahead | The listing must not look current when it is from a stale checkout | Final review | 2026-11-28 |
+| D17 | VLM backend | The PC uses the same `PLAY_CONFIRM_BACKEND` and model as the laptop; documented, not enforced | The early cache key carries the backend | Final review | 2026-11-28 |
 
 ## Dependency Graph & Implementation Order
 
