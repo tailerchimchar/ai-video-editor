@@ -277,3 +277,26 @@ def test_repo_pull_ff_failure_shows_git_stderr(tmp_path):
 
     with pytest.raises(ds.SyncError, match="git pull: fatal: Not possible to fast-forward"):
         ds.DataRepo(tmp_path, run=run).pull_ff()
+
+
+def test_repo_not_a_git_repo_shows_git_stderr(tmp_path):
+    def run(argv, **kw):
+        return subprocess.CompletedProcess(
+            argv, 128, stdout="", stderr="fatal: not a git repository"
+        )
+
+    with pytest.raises(ds.SyncError, match="fatal: not a git repository"):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()
+
+
+def test_repo_unset_origin_head_shows_git_stderr(tmp_path):
+    msg = "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref"
+
+    def run(argv, **kw):
+        if argv[3] == "symbolic-ref":
+            return subprocess.CompletedProcess(argv, 128, stdout="", stderr=msg)
+        out = "main" + chr(10) if argv[3] == "rev-parse" else ""
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    with pytest.raises(ds.SyncError, match="is not a symbolic ref"):
+        ds.DataRepo(tmp_path, run=run).ensure_clean()

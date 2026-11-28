@@ -242,31 +242,32 @@ class DataRepo:
             check=False,
         )
 
+    def _ok(self, *args: str) -> subprocess.CompletedProcess:
+        """Run git; a non-zero exit is a SyncError carrying git's stderr."""
+        r = self._g(*args)
+        if r.returncode != 0:
+            raise SyncError(f"git {args[0]}: {r.stderr.strip()}")
+        return r
+
     def ensure_clean(self) -> None:
-        if self._g("status", "--porcelain").stdout.strip():
+        if self._ok("status", "--porcelain").stdout.strip():
             raise SyncError(f"{self.root} is not clean: commit or stash first")
-        branch = self._g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-        default = self._g("symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
+        branch = self._ok("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        default = self._ok("symbolic-ref", "--short", "refs/remotes/origin/HEAD").stdout.strip()
         default = default.removeprefix("origin/")
         if branch != default:
             raise SyncError(f"{self.root} is on {branch}, not {default}")
 
     def pull_ff(self) -> None:
-        r = self._g("pull", "--ff-only")
-        if r.returncode != 0:
-            raise SyncError(f"git pull: {r.stderr.strip()}")
+        self._ok("pull", "--ff-only")
 
     def commit_push(self, paths: list[Path], message: str) -> str | None:
         rel = [Path(p).relative_to(self.root).as_posix() for p in paths]
-        r = self._g("add", "--", *rel)
-        if r.returncode != 0:
-            raise SyncError(f"git add: {r.stderr.strip()}")
+        self._ok("add", "--", *rel)
         r = self._g("commit", "-m", message)
         if r.returncode != 0:
             if "nothing to commit" in (r.stdout + r.stderr):
                 return None
             raise SyncError(f"git commit: {(r.stderr or r.stdout).strip()}")
-        r = self._g("push")
-        if r.returncode != 0:
-            raise SyncError(f"git push: {r.stderr.strip()}")
-        return self._g("rev-parse", "--short", "HEAD").stdout.strip()
+        self._ok("push")
+        return self._ok("rev-parse", "--short", "HEAD").stdout.strip()
