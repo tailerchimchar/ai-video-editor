@@ -18,6 +18,23 @@ class TargetRef(BaseModel):
     key: str = Field(..., pattern=KEY_PATTERN)
 
 
+class TakeAnchor(BaseModel):
+    """Where a take starts in the footage, so a re-join can relock it
+    (joined videos with a v3 map; `narration/anchors.py`).
+
+    `chapter_id`: the chapter id, or the hook pick id when `hook`.
+    `offset_s`: seconds into that chapter (or hook piece) in video time.
+    `round`: the game's round. `rec_s`: the recording second of the anchor
+    point (None for hook anchors), used when the chapter was split, trimmed
+    or got a new id."""
+
+    chapter_id: str
+    offset_s: float
+    hook: bool = False
+    round: str | None = None
+    rec_s: float | None = None
+
+
 class Take(BaseModel):
     """One recorded take, pinned to the video second it started at."""
 
@@ -31,6 +48,7 @@ class Take(BaseModel):
     offset_s: float = Field(default=0.0, ge=-3.0, le=3.0)  # nudge vs start_s
     gain: float = Field(default=1.0, gt=0.0, le=4.0)
     muted: bool = False
+    anchor: TakeAnchor | None = None  # where `start_s` sits in the footage (joined v3)
 
     @property
     def end_s(self) -> float:

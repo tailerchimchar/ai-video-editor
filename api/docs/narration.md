@@ -13,7 +13,8 @@ All times are video seconds. `{kind}/{key}` names the video (`story/<round>`,
 - **Take**: `id`, `start_s`, `duration_s`, `media` (file in `takes/`),
   `has_camera`, `created_at`; v2: `media_in_s` (where in the recording it
   plays from), `offset_s` (nudge, -3..3), `gain` (0..4], `muted`. Effective
-  start = `start_s + offset_s`. Minimum length 0.3 s.
+  start = `start_s + offset_s`. Minimum length 0.3 s. `anchor` (joined
+  videos with a v3 map, else null): see Take anchors.
 - **AudioMix**: `narration_gain` (1.0), `duck_threshold` (0.02), `duck_ratio`
   (8, 1..20), `duck_attack_ms` (20), `duck_release_ms` (400), `game_gain`
   (1.0, 0..2).
@@ -26,7 +27,8 @@ All times are video seconds. `{kind}/{key}` names the video (`story/<round>`,
   video's intro length when the first take was recorded or at the last relock).
 - `SessionView` (every session route returns it): `session`, `video_url`,
   `game`, `stale`, `camera_px`, `default_camera_px`, `export_url`,
-  `narration_url`, `suggested_shift_s`, `markers`. `video_url` ends in
+  `narration_url`, `suggested_shift_s`, `markers`, `over_removed` (take ids
+  whose anchor no longer resolves in the current map). `video_url` ends in
   `?v=<size>-<mtime_ns>` (the current fingerprint), so a re-join that rewrites
   the mp4 under the same name changes the URL and the browser fetches the new
   render instead of its cached copy.
@@ -108,7 +110,41 @@ dropped. Each piece is overlaid only while it lasts, corners rounded if
 `POST /relock` accepts the video as it is now: new fingerprint, new
 `pinned_intro_s`. With `shift_s`, every take `start_s` and every region moves
 by it first (clamped at 0; regions ending before 0 are dropped). The page
-offers `suggested_shift_s` when a re-render lengthened the intro.
+offers `suggested_shift_s` when a re-render lengthened the intro. On a joined
+video with a v3 map, anchored takes ignore `shift_s` and go to their anchor
+instead (Take anchors); regions and takes without an anchor still take the
+uniform shift. Story rounds and v1/v2 maps: uniform shift only, as before.
+
+## Take anchors (joined videos, v3 map)
+
+Spec: `docs/specs/spec-clip-edits-phase2.md` §4.8. Code: `narration/anchors.py`
+(pure), `service.py` (backfill, relock). Each take remembers the footage its
+`start_s` sits on, so a re-join that moves, splits, trims or drops chapters
+relocks every take onto its own footage.
+
+- `TakeAnchor`: `{chapter_id, offset_s, hook, round, rec_s}`. A chapter
+  anchor: `chapter_id` = the chapter's map id, `offset_s` = seconds after its
+  `video_start_s`, `rec_s` = the recording second of that point
+  (`rec_start_s + offset_s`). A hook anchor (`hook: true`): `chapter_id` =
+  the hook pick id, `offset_s` into its piece, `rec_s` null. A take over a
+  card, a swipe, the outro or past the end has no anchor (`null`).
+- When: a new take (and a take moved, split or trimmed by a punch-in) is
+  anchored on the current map. Loading a session backfills takes without an
+  anchor from the current map, saved once, only when the session is not
+  stale (an old video's takes would anchor to the wrong footage).
+- Relock places each anchored take (other fields kept) at, first match wins:
+  hook: the pick with that id at the same offset (inside its piece); chapter:
+  the chapter with that id at `rec_s - rec_start_s` (the same footage even if
+  its start moved) → the chapter of the same round whose recording window
+  holds `rec_s` (a split piece, or a chapter whose id changed because its
+  start was trimmed) → none. A placed take is re-anchored on the new map.
+- `over_removed`: anchored takes that resolve nowhere (chapter dropped, or
+  that footage trimmed away; also a hook pick removed). They keep their
+  `start_s` and old anchor, so they stay flagged until moved (PATCH
+  `start_s` re-anchors), re-recorded or deleted. The view computes it on
+  every read, so before a relock it previews what the re-join removed.
+- A dropped chapter whose footage a neighbour now covers (extended into it)
+  resolves to the neighbour by `rec_s`: the footage is still in the video.
 
 ## Targets (`narration/targets.py`)
 

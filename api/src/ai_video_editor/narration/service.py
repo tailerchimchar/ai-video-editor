@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pydantic import BaseModel
 
 from ..config import settings
-from . import targets
+from . import anchors, targets
 from .edits import (
     TakeTooShortError,
     apply_edit,
@@ -65,17 +65,55 @@ class SessionView(BaseModel):
     # Shift that would re-align takes after the intro length changed.
     suggested_shift_s: float | None = None
     markers: list[Marker] = []  # chapters/games/inserts + owner cues, by time
+    # Ids of takes whose anchor no longer resolves in the current join map
+    # (their chapter was dropped or that footage trimmed away): drawn red.
+    over_removed: list[str] = []
 
 
 def _current_fingerprint(ref: TargetRef, target: NarrationTarget) -> str:
     return targets.fingerprint(target.video_path(ref.key))
 
 
+def _anchor_map(ref: TargetRef, target: NarrationTarget):
+    """The target's join map when it supports take anchors (v3), else None.
+    Targets without `join_map` (or story rounds) never anchor."""
+    getter = getattr(target, "join_map", None)
+    jm = getter(ref.key) if getter is not None else None
+    return jm if anchors.anchors_supported(jm) else None
+
+
+def _reanchor(takes: list[Take], jm, before: list[Take] | None = None) -> list[Take]:
+    """Give a take an anchor from `jm` when it has none or, given `before`,
+    when it is new or its `start_s` moved (a move, punch-in trim or split)."""
+    old = {t.id: t for t in before or []}
+    out = []
+    for t in takes:
+        prior = old.get(t.id)
+        moved = before is not None and (prior is None or abs(prior.start_s - t.start_s) > 1e-6)
+        if t.anchor is None or moved:
+            t = t.model_copy(update={"anchor": anchors.anchor_at(jm, t.start_s)})
+        out.append(t)
+    return out
+
+
+def _anchor_changed(
+    ref: TargetRef, target: NarrationTarget, session: NarrationSession, before: list[Take]
+) -> None:
+    """After a take change: (re)anchor the new and moved takes against the
+    current map, only while the takes line up with it (not stale)."""
+    if is_stale(ref, target, session):
+        return
+    jm = _anchor_map(ref, target)
+    if jm is not None:
+        session.takes = _reanchor(session.takes, jm, before)
+
+
 def load_or_create(
     ref: TargetRef, target: NarrationTarget, store: NarrationStore
 ) -> NarrationSession:
     """The saved session; the first call saves an empty one pinned to the
-    video as it is now."""
+    video as it is now. On a joined video with a v3 map, takes without an
+    anchor get one from the current map (only while not stale; saved once)."""
     session = store.load(ref)
     if session is None:
         session = NarrationSession(
@@ -84,6 +122,13 @@ def load_or_create(
             video_fingerprint=_current_fingerprint(ref, target),
         )
         store.save(session)
+    elif any(t.anchor is None for t in session.takes) and not is_stale(ref, target, session):
+        jm = _anchor_map(ref, target)
+        if jm is not None:
+            takes = _reanchor(session.takes, jm)
+            if takes != session.takes:
+                session.takes = takes
+                store.save(session)
     return session
 
 
@@ -150,7 +195,19 @@ def build_view(
         narration_url=_narration_url(ref, target, store),
         suggested_shift_s=_suggested_shift(ref, target, session),
         markers=sorted(target.markers(ref.key) + load_cues(store, ref), key=lambda m: m.at_s),
+        over_removed=_over_removed(ref, target, session),
     )
+
+
+def _over_removed(ref: TargetRef, target: NarrationTarget, session: NarrationSession) -> list[str]:
+    """Takes whose anchor does not resolve in the current map. Before a
+    relock this previews which takes the re-join removed."""
+    if not any(t.anchor for t in session.takes):
+        return []
+    jm = _anchor_map(ref, target)
+    if jm is None:
+        return []
+    return [t.id for t in session.takes if t.anchor and anchors.resolve(t.anchor, jm) is None]
 
 
 def add_take(
@@ -186,9 +243,10 @@ def add_take(
         session.takes = punch_in(before, take, new_id=lambda: uuid.uuid4().hex[:12])
     else:
         session.takes = [*before, take]
+    _anchor_changed(ref, target, session, before)
     store.save(session)
     _delete_orphans(ref, store, before, session.takes)
-    return take
+    return next(t for t in session.takes if t.id == take_id)
 
 
 def _delete_orphans(
@@ -242,7 +300,9 @@ def edit_take(
     edited = apply_edit(session.takes[idx], edit)
     if edited.start_effective_s < 0:
         raise ValueError("offset would start the take before 0:00")
+    before = list(session.takes)
     session.takes[idx] = edited
+    _anchor_changed(ref, target, session, before)
     store.save(session)
     return session
 
@@ -253,7 +313,9 @@ def split_take(
     session = load_or_create(ref, target, store)
     idx = _find(session, take_id)
     first, second = split_take_pure(session.takes[idx], at_s, new_id=uuid.uuid4().hex[:12])
+    before = list(session.takes)
     session.takes[idx : idx + 1] = [first, second]
+    _anchor_changed(ref, target, session, before)
     store.save(session)
     return session
 
@@ -296,10 +358,34 @@ def set_camera_regions(
 def relock(
     ref: TargetRef, target: NarrationTarget, store: NarrationStore, shift_s: float = 0.0
 ) -> NarrationSession:
-    """Keep the takes (moved by `shift_s`) and pin them to the video as it is now."""
+    """Keep the takes and pin them to the video as it is now.
+
+    Regions and takes without an anchor move by `shift_s` (the uniform
+    shift). On a joined video with a v3 map, an anchored take goes to its
+    anchor's second in the current map instead and is re-anchored there; a
+    take whose anchor no longer resolves keeps its `start_s` and its old
+    anchor (the view lists it in `over_removed`). Afterwards takes without an
+    anchor get one from the current map."""
     session = load_or_create(ref, target, store)
+    original = {t.id: t for t in session.takes}
     if shift_s != 0:
         session = shift_session(session, shift_s)
+    jm = _anchor_map(ref, target)
+    if jm is not None:
+        takes = []
+        for t in session.takes:
+            if t.anchor is None:
+                takes.append(t)
+                continue
+            at = anchors.resolve(t.anchor, jm)
+            if at is None:  # over removed: stays where it was, unshifted
+                takes.append(original[t.id])
+                continue
+            start = max(0.0, at, -t.offset_s)
+            takes.append(
+                t.model_copy(update={"start_s": start, "anchor": anchors.anchor_at(jm, start)})
+            )
+        session.takes = _reanchor(takes, jm)
     session.video_fingerprint = _current_fingerprint(ref, target)
     session.pinned_intro_s = target.intro_s(ref.key)
     store.save(session)
