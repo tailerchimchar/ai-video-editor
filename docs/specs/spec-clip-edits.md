@@ -147,7 +147,7 @@ The edits file holds chapter ids and seconds; the map's hook block holds champio
 
 ## 8. Later phases
 
-- **Phase 2, chapters:** chapter edges (one managed `extend`/`trim` per chapter, replaced each apply), "skip this chapter" (`drop`), non-play ids, takes remap by (clip, offset), the 409 rebase path.
+- **Phase 2, chapters** (specified: `spec-clip-edits-phase2.md`): chapter edges (one managed `extend`/`trim` per chapter, replaced each apply), "skip this chapter" (`drop`), non-play ids, takes remap by (clip, offset), the 409 rebase path.
 - **Phase 3, "AI for determinism":** Jev `ScoreQuestion`s for impressiveness and relevance from the facts the map carries (PC side, the owner's wish: "PC should use Jev too"); a templated description; a deterministic rule proposer from the net edits (the playground already shows one: three hook clips ending later propose `HOOK_PLAY_TAIL_S 2.0 → 4.0`). Accepting a rule stays a chat decision: vault note plus constant, one commit.
 
 ## Decisions Log
