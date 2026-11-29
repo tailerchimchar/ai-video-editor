@@ -58,7 +58,7 @@ def set_hook_picks(
 ) -> HookView:
     jm = _map(target, key)
     assert jm.hook is not None
-    digest = base_digest(jm.hook)
+    digest = base_digest(jm.hook, jm)
     existing = load_edits(key)
     if existing is not None and existing.base_digest != digest:
         raise StaleEdits("the laptop re-joined since these changes: discard or re-apply them")

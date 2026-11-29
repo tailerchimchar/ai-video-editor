@@ -145,7 +145,7 @@ def ws(tmp_path, monkeypatch):
 def _edits(root: Path, picks: list[EditPick], digest: str | None = None) -> HookEdits:
     e = HookEdits(
         video=STEM,
-        base_digest=digest or base_digest(_map(root).hook),
+        base_digest=digest or base_digest(_map(root).hook, _map(root)),
         hook=EditHook(picks=picks, mode="play", title="T"),
     )
     save_edits(e)
@@ -175,7 +175,7 @@ def test_apply_edits_refuses_stale_digest(ws):
     with pytest.raises(StoryRenderError) as e:
         r.run()
     assert "sha256:old" in str(e.value)
-    assert base_digest(_map(ws).hook) in str(e.value)
+    assert base_digest(_map(ws).hook, _map(ws)) in str(e.value)
     assert r.joins == []
     r.run(force=True)
     assert len(r.joins) == 1

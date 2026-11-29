@@ -127,7 +127,8 @@ def test_storyboard_404_for_v1_map(client, joined_map_v1):
 
 
 def test_digest_helper_matches():
-    assert base_digest(_jm().hook).startswith("sha256:")
+    jm = _jm()
+    assert base_digest(jm.hook, jm).startswith("sha256:")
 
 
 def test_corrupt_edits_file_is_422_on_get_hook_and_storyboard(client, joined_map):

@@ -112,7 +112,7 @@ def apply_edits(
     edits = load_edits(video_stem)
     if edits is None:
         raise StoryRenderError("no edits file")
-    digest = base_digest(jm.hook)
+    digest = base_digest(jm.hook, jm)
     if edits.base_digest != digest and not force:
         raise StoryRenderError(
             f"edits were made on {edits.base_digest}, the map is {digest}; "
