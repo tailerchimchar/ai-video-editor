@@ -169,8 +169,8 @@ add the entry to the profile so downstream tools pick it up.
 ```python
 from ai_video_editor.profiles import load_profile, region_box, sound_path
 
-profile = load_profile(asset["game"])      # falls back to 'default'
-box = region_box("league", "minimap")      # Region | None
+profile = load_profile(asset["game"])  # falls back to 'default'
+box = region_box("league", "minimap")  # Region | None
 wav = sound_path("league", "first_blood")  # Path | None (None if file missing)
 ```
 

@@ -67,7 +67,9 @@ Work through each item in order. Skip items that don't apply to the user's codeb
 **Before:**
 ```python
 # Python
-langfuse.update_current_trace(name="trace-name", user_id="user-123", session_id="session-abc", tags=["tag1"])
+langfuse.update_current_trace(
+    name="trace-name", user_id="user-123", session_id="session-abc", tags=["tag1"]
+)
 ```
 ```typescript
 // JS/TS
@@ -79,7 +81,9 @@ updateActiveTrace({ name: "trace-name", userId: "user-123", sessionId: "session-
 # Python
 from langfuse import propagate_attributes
 
-with propagate_attributes(trace_name="trace-name", user_id="user-123", session_id="session-abc", tags=["tag1"]):
+with propagate_attributes(
+    trace_name="trace-name", user_id="user-123", session_id="session-abc", tags=["tag1"]
+):
     result = call_llm("hello")
 ```
 ```typescript
@@ -121,6 +125,7 @@ for item in dataset.items:
 def my_task(*, item, **kwargs):
     return my_llm(item.input)
 
+
 dataset.run_experiment(name="my-run", task=my_task)
 ```
 
@@ -145,8 +150,7 @@ from langfuse.span_filter import is_default_export_span
 
 langfuse = Langfuse(
     should_export_span=lambda span: (
-        is_default_export_span(span)
-        or span.instrumentation_scope.name.startswith("my_framework")
+        is_default_export_span(span) or span.instrumentation_scope.name.startswith("my_framework")
     )
 )
 ```

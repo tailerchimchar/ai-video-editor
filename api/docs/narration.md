@@ -26,7 +26,10 @@ All times are video seconds. `{kind}/{key}` names the video (`story/<round>`,
   video's intro length when the first take was recorded or at the last relock).
 - `SessionView` (every session route returns it): `session`, `video_url`,
   `game`, `stale`, `camera_px`, `default_camera_px`, `export_url`,
-  `narration_url`, `suggested_shift_s`, `markers`.
+  `narration_url`, `suggested_shift_s`, `markers`. `video_url` ends in
+  `?v=<size>-<mtime_ns>` (the current fingerprint), so a re-join that rewrites
+  the mp4 under the same name changes the URL and the browser fetches the new
+  render instead of its cached copy.
 
 Stale = the video file's fingerprint (size + mtime_ns) differs from
 `session.video_fingerprint`. `suggested_shift_s` = current `intro_s` minus

@@ -3,6 +3,7 @@ injectable dependencies (target registry, store, exporter)."""
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -108,7 +109,8 @@ def test_first_get_creates_session(client, video):
     assert body["session"]["target"] == {"kind": "fake", "key": "r1"}
     assert body["session"]["takes"] == []
     assert body["export_url"] is None
-    assert body["video_url"] == "/workspace/fake/r1/video.mp4"
+    fp = body["session"]["video_fingerprint"]
+    assert body["video_url"] == f"/workspace/fake/r1/video.mp4?v={fp}"
     assert body["game"] == "league"
     assert body["stale"] is False
     assert body["session"]["video_fingerprint"]
@@ -436,3 +438,14 @@ def test_delete_take_keeps_shared_media(client, video):
     assert media.exists()
     client.delete(f"{BASE}/takes/{second}")
     assert not media.exists()
+
+
+def test_video_url_version_changes_when_the_video_is_replaced(client, video):
+    """A re-join rewrites the mp4 under the same name; the URL must change so
+    Chrome does not play its cached copy of the old render."""
+    first = client.get(BASE).json()["video_url"]
+    st = video.stat()
+    video.write_bytes(video.read_bytes() + b"x")
+    os.utime(video, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    second = client.get(BASE).json()["video_url"]
+    assert first.split("?")[0] == second.split("?")[0] and first != second

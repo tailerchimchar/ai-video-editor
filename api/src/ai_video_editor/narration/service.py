@@ -140,7 +140,8 @@ def build_view(
     game = target.game(ref.key)
     return SessionView(
         session=session,
-        video_url=target.video_url(ref.key),
+        # versioned like narrated.mp4: a re-join rewrites the file under the same name
+        video_url=f"{target.video_url(ref.key)}?v={_current_fingerprint(ref, target)}",
         game=game,
         stale=is_stale(ref, target, session),
         camera_px=camera_box(session.camera, game, w, h),
