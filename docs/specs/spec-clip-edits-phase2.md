@@ -6,6 +6,14 @@ the laptop (owner rule: code work and tests belong there). Decisions marked
 word each before Task 1 starts. Phase 1 is `spec-clip-edits.md` (D1–D33); the
 numbering continues here.
 
+Built 2026-11-29 on `feat/clip-edits-phase2` (plan
+`docs/plans/2026-11-29-clip-edits-phase2.md`). The owner left D35 to us ("do
+what enterprises do"): kept as written. Departures from this spec, all in the
+plan's "Controller rulings": apply uses one managed `cut` request per chapter
+instead of trim + add_chapter (R1), MCP tools `chapter_edits_get/set` and
+`edits_rebase` were added (R2), and the digest covers chapters only for v3 maps
+(R3).
+
 ## 1. Problem
 
 Phase 1 let the owner split, trim, extend, move and delete the **hook** clips on
