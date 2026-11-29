@@ -20,6 +20,7 @@
     GET    /narration/{kind}/{key}/chapters         body chapters + edits (v2 map: read only)
     PUT    /narration/{kind}/{key}/chapters         save the chapter edits (the PC applies them)
     DELETE /narration/{kind}/{key}/chapters         discard the chapter edits (hook edits stay)
+    POST   /narration/{kind}/{key}/edits/rebase     carry stale edits over to the current join
     GET    /narration/{kind}/{key}/storyboard       games and chapters, with what the hook uses
 
 HTTP only (DIP): the target comes from the registry, the store and the
@@ -476,6 +477,16 @@ async def delete_chapters(ref: RefDep, target: TargetDep) -> ChaptersView:
     except hook_service.StaleEdits as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/{kind}/{key}/edits/rebase", response_model=hook_service.RebaseResult)
+async def rebase_edits(ref: RefDep, target: TargetDep) -> hook_service.RebaseResult:
+    try:
+        return hook_service.rebase(target, ref.key)
+    except (hook_service.HookUnavailable, hook_service.NoEdits) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:  # an unreadable edits file
         raise HTTPException(422, str(exc)) from exc
 
 

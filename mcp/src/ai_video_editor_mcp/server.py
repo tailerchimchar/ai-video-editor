@@ -2785,11 +2785,28 @@ def chapter_edits_set(key: str, chapters: dict) -> dict:
     view shows the clamped values. Nothing renders here: the PC applies it with
     `story-join --apply-edits <key>`. 404 = no join map, 409 = re-joined since
     (reset the hook with `hook_picks_reset`), 422 = a bad entry (the message
-    names it) or an old join. Returns the chapters view."""
+    names it) or an old join (on a 409, `edits_rebase` keeps what still
+    resolves). Returns the chapters view."""
     with _client() as c:
         return _narration_result(
             c.put(_narration_url("joined", key, "/chapters"), json={"chapters": chapters})
         )
+
+
+@mcp.tool()
+def edits_rebase(key: str) -> dict:
+    """Carry a joined video's saved edits over to its current join, the way
+    out of a 409 ("the video was re-joined since these changes") without
+    losing everything. Keeps every hook pick whose chapter is still in the
+    video and every chapter edit whose id (or the chapter a split piece was
+    cut from) still resolves, clamps them by the same rules a save uses, and
+    saves the file against the new join. Nothing is merged silently: `dropped`
+    lists each edit left out as `{"kind": "hook"|"chapter", "id", "round",
+    "reason"}`. Nothing renders here. 404 = no join map or no edits file,
+    422 = an unreadable edits file. Returns `{hook, chapters, dropped}` (the
+    hook view, the chapters view and the list)."""
+    with _client() as c:
+        return _narration_result(c.post(_narration_url("joined", key, "/edits/rebase")))
 
 
 @mcp.tool()

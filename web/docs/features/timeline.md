@@ -51,6 +51,11 @@ game       ▁▂▃▅▆▅▃▂▁▂▃▅ with dips under the takes, [25%]
   The edit then shows at once (optimistic) and rolls back if the API refuses.
 - Gain, mute, split at the playhead, nudge reset and delete live in the
   **take** panel on the right (`TakeInspector`).
+- A take in `SessionView.over_removed` (its anchor resolves nowhere after a
+  re-join: chapter dropped or that footage trimmed away) is drawn red, with
+  "this take is over footage the re-join removed: move, re-record or delete
+  it" in its tooltip and in the take panel (`lib/takeEdits.ts`
+  `OVER_REMOVED_NOTE`, `overRemovedIds`).
 - While recording the lanes ignore the pointer.
 
 ## Hook lane (joined videos with a v2 map)
@@ -117,6 +122,12 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
   "renders on apply: no recording over footage the video does not have yet".
 - **Read only (v2 map)**: the markers lane stays as it was and the header says
   "chapters: re-join on master to edit chapters".
+- **Stale (409)**: the error line under the timeline offers **rebase** and
+  **discard**. Rebase (`hooks/useEditsRebase.ts`, `POST .../edits/rebase`)
+  keeps the hook clips and chapter changes whose chapters still resolve,
+  refreshes the hook and chapters views from the answer, records one history
+  step and shows "rebased: N kept, M left out" with the left-out list behind a
+  toggle.
 
 ## Game-audio regions
 
@@ -162,7 +173,7 @@ for "split at playhead".
 | `MarkersLane.tsx`    | two marker rows, merged labels (`MarkerRow`, `groups` reused by the CHAPTERS lane)                  |
 | `ChaptersLane.tsx`   | chapter pieces, edge drags with lock, ticks, hatched ranges, drop / split keys, sub-marker row      |
 | `TakesLane.tsx`      | take blocks, waveform envelopes per recording                                                       |
-| `TakeBlock.tsx`      | one take: canvas waveform (visible part only), nudge / trim drag                                    |
+| `TakeBlock.tsx`      | one take: canvas waveform (visible part only), nudge / trim drag, red when `over_removed`           |
 | `GameAudioLane.tsx`  | canvas peaks as mixed, regions and their drags, Delete key                                          |
 | `HookLane.tsx`       | hook clips on the track, edge / body drags, split, delete                                           |
 | `HookPreviewLine.tsx` | intro / video-length / playhead line under the timeline (the drop ghost lives in `HookLane`)      |

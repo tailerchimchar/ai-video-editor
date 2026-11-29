@@ -23,6 +23,7 @@ import { useAudioLevel } from "@/hooks/useAudioLevel";
 import { useBodyPreview } from "@/hooks/useBodyPreview";
 import { useChapterEdits } from "@/hooks/useChapterEdits";
 import { useEditHistory } from "@/hooks/useEditHistory";
+import { droppedLabel, rebaseSummary, useEditsRebase } from "@/hooks/useEditsRebase";
 import { useFrameStrip } from "@/hooks/useFrameStrip";
 import { useHookPicks } from "@/hooks/useHookPicks";
 import { useJob } from "@/hooks/useJob";
@@ -41,8 +42,8 @@ import { bodyLayout, NOTE_RENDERS_ON_APPLY } from "@/lib/chapterEdits";
 import { travel } from "@/lib/editHistory";
 import { layout, toClips, type TrackClip } from "@/lib/hookTrack";
 import { clampRegions } from "@/lib/regions";
-import { effectiveStart } from "@/lib/takeEdits";
-import type { TargetRef } from "@/types/narration";
+import { effectiveStart, overRemovedIds } from "@/lib/takeEdits";
+import type { RebaseResult, TargetRef } from "@/types/narration";
 
 /**
  * `/narrate/:kind/:key` — record voice (and optionally camera) takes over
@@ -66,6 +67,11 @@ export function NarrationPage() {
 function NarrationWorkspace({ target }: { target: TargetRef }) {
   const narration = useNarrationSession(target);
   const view = narration.session.data;
+  const overRemovedList = view?.over_removed;
+  const overRemoved = useMemo(
+    () => overRemovedIds({ over_removed: overRemovedList ?? [] }),
+    [overRemovedList],
+  );
 
   // Media input
   const [cameraOn, setCameraOn] = useState(false);
@@ -116,6 +122,8 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   const [selectedHookId, setSelectedHookId] = useState<string | null>(null);
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
   const [hookNote, setHookNote] = useState<string | null>(null);
+  const editsRebase = useEditsRebase(target);
+  const [rebased, setRebased] = useState<RebaseResult | null>(null);
   // The body as it will render (ripple) and how the player walks it.
   const bodyLay = useMemo(
     () => (chaptersView && durationS > 0 ? bodyLayout(chaptersView, durationS) : null),
@@ -171,8 +179,25 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
       const chapters = chapterEdits.view ? await chapterEdits.discardChapters() : {};
       history.recordBoth({ picks, chapters });
       setHookNote(null);
+      setRebased(null);
     } catch {
       // the error line shows it (the hooks' mutation errors)
+    }
+  }
+  /**
+   * Rebase on 409 (spec §4.9): keep the edits whose chapters still resolve
+   * in the current join, list the rest; one undo step.
+   */
+  async function rebaseAll() {
+    try {
+      const res = await editsRebase.rebase();
+      const picks = hookPicks.adoptView(res.hook);
+      const chapters = chapterEdits.adoptView(res.chapters);
+      history.recordBoth({ picks, chapters });
+      setHookNote(null);
+      setRebased(res);
+    } catch {
+      // the error line shows it (editsRebase.error)
     }
   }
   // Regions never reach past the video's end (a shift-relock or a shorter
@@ -317,6 +342,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             onSeek={seek}
             takes={session.takes}
             selectedTakeId={selectedTakeId}
+            overRemovedTakeIds={overRemoved}
             onSelectTake={selectTake}
             onTakeEdit={(takeId, edit) => narration.editTake.mutate({ takeId, edit })}
             buffers={buffers}
@@ -363,9 +389,19 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             }
           />
           {editError && <p className="font-mono text-xs text-danger">{editError}</p>}
-          {(hookPicks.error || chapterEdits.error || hookNote) && (
+          {(hookPicks.error || chapterEdits.error || hookNote || editsRebase.error) && (
             <p className="flex items-center gap-2 font-mono text-xs text-danger">
-              {hookPicks.error ?? chapterEdits.error ?? hookNote}
+              {editsRebase.error ?? hookPicks.error ?? chapterEdits.error ?? hookNote}
+              {(hookPicks.stale || chapterEdits.stale) && (
+                <Button
+                  size="sm"
+                  disabled={editsRebase.rebasing}
+                  title="keep the changes whose chapters are still in the video, list the rest"
+                  onClick={() => void rebaseAll()}
+                >
+                  rebase
+                </Button>
+              )}
               {(hookPicks.stale ||
                 hookPicks.broken ||
                 chapterEdits.stale ||
@@ -376,6 +412,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               )}
             </p>
           )}
+          {rebased && <RebaseNote result={rebased} onClose={() => setRebased(null)} />}
         </div>
 
         <aside className="space-y-6 lg:col-span-4">
@@ -439,6 +476,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             <TakeInspector
               key={selectedTake.id}
               take={selectedTake}
+              overRemoved={overRemoved.has(selectedTake.id)}
               video={video}
               busy={busy || narration.splitTake.isPending || narration.removeTake.isPending}
               onEdit={(edit) => narration.editTake.mutate({ takeId: selectedTake.id, edit })}
@@ -490,5 +528,29 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
         </aside>
       </div>
     </PageShell>
+  );
+}
+
+/** "rebased: N kept, M left out", with the left-out list behind a toggle. */
+function RebaseNote({ result, onClose }: { result: RebaseResult; onClose: () => void }) {
+  const { text, dropped } = rebaseSummary(result);
+  return (
+    <div className="flex items-start gap-2 font-mono text-xs text-text-muted">
+      {dropped.length ? (
+        <details>
+          <summary className="cursor-pointer">{text}</summary>
+          <ul className="mt-1 space-y-0.5 pl-4">
+            {dropped.map((d) => (
+              <li key={`${d.kind}:${d.round ?? ""}:${d.id}`}>{droppedLabel(d)}</li>
+            ))}
+          </ul>
+        </details>
+      ) : (
+        <span>{text}</span>
+      )}
+      <Button size="sm" variant="ghost" onClick={onClose}>
+        ok
+      </Button>
+    </div>
   );
 }

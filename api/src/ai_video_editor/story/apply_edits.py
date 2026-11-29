@@ -34,9 +34,14 @@ from pathlib import Path
 
 from ..config import settings
 from .bookends import HookPick, hook_window_rec
-from .chapter_edits import NOTE_READ_ONLY, NOTE_REMOVE_FROM_HOOK, ChapterPiece, pieces
-from .chapter_edits import _cid as _map_chapter_id
-from .chapter_edits import _window as _map_window
+from .chapter_edits import (
+    NOTE_READ_ONLY,
+    NOTE_REMOVE_FROM_HOOK,
+    ChapterPiece,
+    map_chapter_id,
+    map_chapter_window,
+    pieces,
+)
 from .hook_edits import (
     ChapterBase,
     EditPick,
@@ -194,7 +199,7 @@ def _chapter_cuts(
     replace: dict[tuple[int, int], list[Window]] = {}
     new: list[Cut] = []
     for c in g.chapters:
-        cid, cur = _map_chapter_id(g, c), _map_window(g, c)
+        cid, cur = map_chapter_id(g, c), map_chapter_window(g, c)
         wanted = [(p.rec_start_s, p.rec_end_s) for p in ps if p.parent_id == cid and not p.dropped]
         if _same_windows(wanted, [cur]):
             continue
@@ -380,7 +385,7 @@ def apply_edits(
 
     # the re-render can shift, merge, split or reorder chapters: resolve again
     split_of = {
-        _map_chapter_id(g, c): c.split_from for g in jm.games for c in g.chapters if c.split_from
+        map_chapter_id(g, c): c.split_from for g in jm.games for c in g.chapters if c.split_from
     }
     final: list[tuple[EditPick, str, int]] = []
     for p, b in resolved:

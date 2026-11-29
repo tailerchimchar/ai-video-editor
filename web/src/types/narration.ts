@@ -13,6 +13,20 @@ export interface TargetRef {
   key: string;
 }
 
+/**
+ * Where a take starts in the footage, so a re-join can relock it (joined
+ * videos with a v3 map). `chapter_id` is the chapter id, or the hook pick id
+ * when `hook`; `offset_s` is seconds into that chapter (video time); `rec_s`
+ * is the recording second of the anchor point (null for hook anchors).
+ */
+export interface TakeAnchor {
+  chapter_id: string;
+  offset_s: number;
+  hook: boolean;
+  round: string | null;
+  rec_s: number | null;
+}
+
 /** One recorded take, pinned to the video second it started at. */
 export interface Take {
   id: string;
@@ -30,6 +44,8 @@ export interface Take {
   /** Take gain, (0, 4]. */
   gain: number;
   muted: boolean;
+  /** Where `start_s` sits in the footage (joined v3 maps), else null. */
+  anchor: TakeAnchor | null;
 }
 
 /** A partial edit of a take (all fields optional). */
@@ -151,6 +167,8 @@ export interface SessionView {
   export_url: string | null;
   suggested_shift_s: number | null;
   markers: Marker[];
+  /** Ids of takes over footage the re-join removed (drawn red until moved, re-recorded or deleted). */
+  over_removed: string[];
 }
 
 export interface UploadTakeArgs {
@@ -375,4 +393,22 @@ export interface ChaptersView {
 /** PUT /chapters body: round → chapter edits (replaces every round). */
 export interface ChaptersBody {
   chapters: Record<string, EditChapter[]>;
+}
+
+/** An edit `POST /edits/rebase` left out, and why. */
+export interface DroppedEdit {
+  kind: "hook" | "chapter";
+  id: string;
+  /** The chapter edit's round (null for a hook pick). */
+  round: string | null;
+  reason: string;
+}
+
+/** POST /edits/rebase — the edits carried over to the current join. */
+export interface RebaseResult {
+  hook: HookView;
+  chapters: ChaptersView;
+  /** Hook picks + chapter entries carried over. */
+  kept: number;
+  dropped: DroppedEdit[];
 }

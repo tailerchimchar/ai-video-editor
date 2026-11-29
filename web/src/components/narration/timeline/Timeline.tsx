@@ -38,6 +38,8 @@ interface TimelineProps {
 
   takes: Take[];
   selectedTakeId: string | null;
+  /** Take ids over footage the re-join removed: drawn red. */
+  overRemovedTakeIds: ReadonlySet<string>;
   onSelectTake: (takeId: string | null) => void;
   onTakeEdit: (takeId: string, edit: TakeEdit) => void;
   buffers: Map<string, AudioBuffer>;
@@ -335,6 +337,7 @@ export function Timeline(props: TimelineProps) {
                 view={view}
                 takes={props.takes}
                 selectedId={props.selectedTakeId}
+                overRemoved={props.overRemovedTakeIds}
                 buffers={props.buffers}
                 waveforms={props.waveforms}
                 onSelect={props.onSelectTake}

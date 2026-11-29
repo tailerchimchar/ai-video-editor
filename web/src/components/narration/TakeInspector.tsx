@@ -2,13 +2,15 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useDebouncedDraft } from "@/hooks/useDebouncedDraft";
 import { usePlayhead } from "@/hooks/usePlayhead";
-import { MIN_TAKE_S, effectiveEnd, effectiveStart } from "@/lib/takeEdits";
+import { MIN_TAKE_S, OVER_REMOVED_NOTE, effectiveEnd, effectiveStart } from "@/lib/takeEdits";
 import { mmss } from "@/lib/time";
 import type { Take, TakeEdit } from "@/types/narration";
 import { SliderRow } from "./SliderRow";
 
 interface TakeInspectorProps {
   take: Take;
+  /** Over footage the re-join removed (`SessionView.over_removed`). */
+  overRemoved?: boolean;
   /** The playhead is read here (every frame while playing), not in the page. */
   video: HTMLVideoElement | null;
   onEdit: (edit: TakeEdit) => void;
@@ -33,6 +35,7 @@ const decibels = (gain: number) => {
  */
 export function TakeInspector({
   take,
+  overRemoved = false,
   video,
   onEdit,
   onPlay,
@@ -65,6 +68,8 @@ export function TakeInspector({
           {take.muted && <Badge tone="muted">muted</Badge>}
         </span>
       </header>
+
+      {overRemoved && <p className="text-xs text-danger">{OVER_REMOVED_NOTE}</p>}
 
       <SliderRow
         label="gain"

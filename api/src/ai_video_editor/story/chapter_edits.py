@@ -130,13 +130,16 @@ def _require_editable(jm: JoinMap) -> None:
         raise ValueError(NOTE_READ_ONLY)
 
 
-def _window(g: JoinGame, c: JoinChapter) -> tuple[float, float]:
+def map_chapter_window(g: JoinGame, c: JoinChapter) -> tuple[float, float]:
+    """The map chapter's recording window (its game window + the game offset
+    when the map has no recording window)."""
     rs = c.rec_start_s if c.rec_start_s is not None else round(c.game_start_s + g.offset_s, 3)
     re_ = c.rec_end_s if c.rec_end_s is not None else round(c.game_end_s + g.offset_s, 3)
     return rs, re_
 
 
-def _cid(g: JoinGame, c: JoinChapter) -> str:
+def map_chapter_id(g: JoinGame, c: JoinChapter) -> str:
+    """The map chapter's id (computed for a map without one)."""
     return c.id or chapter_id_of(g, c)
 
 
@@ -217,7 +220,7 @@ def _game_pieces(
     jm: JoinMap, gi: int, entries: list[EditChapter], picks: list[_Pick]
 ) -> list[ChapterPiece]:
     g = jm.games[gi]
-    roots = {_cid(g, c): (c, *_window(g, c)) for c in g.chapters}
+    roots = {map_chapter_id(g, c): (c, *map_chapter_window(g, c)) for c in g.chapters}
     root_ids = set(roots)
     by_id = {e.id: e for e in entries}
     # per root: [(piece id, base start, entry or None)]
@@ -236,7 +239,7 @@ def _game_pieces(
         rs, re_ = roots[root][1], roots[root][2]
         if rs < e.rec_split_s < re_:
             parts[root].append((e.id, e.rec_split_s, e))
-    first, last = _cid(g, g.chapters[0]), _cid(g, g.chapters[-1])
+    first, last = map_chapter_id(g, g.chapters[0]), map_chapter_id(g, g.chapters[-1])
     out: list[ChapterPiece] = []
     for cid, (c, rs, re_) in roots.items():
         sibs = sorted(parts[cid], key=lambda t: t[1])
@@ -416,7 +419,7 @@ def _normalised(
         entries = chapters.get(g.round, [])
         if not entries:
             continue
-        roots = {_cid(g, c) for c in g.chapters}
+        roots = {map_chapter_id(g, c) for c in g.chapters}
         order = {p.id: n for n, p in enumerate(_game_pieces(jm, gi, entries, picks))}
         kept = [
             e
@@ -547,7 +550,7 @@ def validate_chapters(
         if rnd not in rounds:
             raise ValueError(f"unknown round: {rnd}")
         g = rounds[rnd]
-        roots = {_cid(g, c): _window(g, c) for c in g.chapters}
+        roots = {map_chapter_id(g, c): map_chapter_window(g, c) for c in g.chapters}
         seen: set[str] = set()
         by_id = {e.id: e for e in entries}
         for e in entries:
@@ -639,6 +642,8 @@ __all__ = [
     "clamp_chapter",
     "drop_chapter",
     "limits",
+    "map_chapter_id",
+    "map_chapter_window",
     "pieces",
     "restore_chapter",
     "split_chapter",

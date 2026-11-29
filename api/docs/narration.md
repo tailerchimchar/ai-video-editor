@@ -62,6 +62,7 @@ Unknown kind or key: 404; bad characters in kind/key: 422 (all routes).
 | GET `/chapters` | | ChaptersView: per game the chapter pieces with the saved edits applied, limits, protection, `in_hook`, `gained`; `change_count` (a split counts once); a v2 map gives `editable: false` and `note` | 404 as `/hook`, 422 unreadable edits file |
 | PUT `/chapters` | `{chapters: {round: [EditChapter...]}}` (whole part) | ChaptersView (values clamped); keeps the hook part | 404, 409 stale, 422 bad entry (the message names the id or the rule) or a v2 map (`note`) |
 | DELETE `/chapters` | | ChaptersView (chapter edits discarded; hook edits stay) | 404, 409 stale |
+| POST `/edits/rebase` | | `{hook: HookView, chapters: ChaptersView, kept, dropped: [{kind: "hook"\|"chapter", id, round, reason}]}`: the edits file carried over to the current join (see Chapter edits, Rebase) | 404 no hook data or "no edits file", 422 unreadable edits file |
 | GET `/storyboard` | | games and chapters (`id`, kind, game-clock window, `video_start_s`, kill/death times, `in_hook`, `has_hook_window`, `hook_len_s`) plus the hook view and `chapters` (the ChaptersView) | 404, 422 unreadable edits file |
 | POST `/export` | `{force}` (optional) | `{job_id}` (job type `narration_export`) | 422 no takes or all takes muted (muted takes are left out of the export), 409 stale unless forced |
 
@@ -175,6 +176,7 @@ exporter through FastAPI dependencies so tests can swap them.
 
 - `hook_picks_get` / `hook_picks_set` / `hook_picks_reset`: read, replace, discard the hook track of a joined video.
 - `chapter_edits_get` / `chapter_edits_set`: read and replace the body chapter edits of a joined video (`{}` discards them).
+- `edits_rebase`: after a 409, carry the saved hook and chapter edits over to the current join; returns what was left out.
 - `storyboard_get`: the video as games and chapters (chapter ids for picks).
 - `story_join(apply_edits="<stem>", force_edits=)`: applies the saved hook edits (PC after `story-pull`, or laptop).
 
@@ -213,8 +215,8 @@ the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.
   and delete leave empty space; overlaps are pushed later. Empty space is an
   editor thing: the join (either machine) puts the clips back to back in `at_s` order.
 - Errors: 404 no hook data (needs a v2 join map with a `hook` block), 409 when
-  the map changed since the edits (`stale_edits`; discard with DELETE, or
-  `--force-edits` is passed on apply), 422 for bad picks on PUT (unknown
+  the map changed since the edits (`stale_edits`; discard with DELETE, rebase
+  with POST `/edits/rebase`, or `--force-edits` is passed on apply), 422 for bad picks on PUT (unknown
   `chapter_id`, duplicate pick `id`) and for an unreadable edits file on PUT,
   GET `/hook` and GET `/storyboard`; offsets past the neighbouring chapters
   are clamped, not refused.
@@ -292,3 +294,18 @@ rules, mirrored in `web/src/lib/chapterEdits.ts`, both tested against
     first have no play id, so their ids are `<round>:<kind>@<start>` (unique by
     start) and they carry `split_from`; a hook pick of a split chapter follows
     the piece that holds its start.
+  - Touching pieces split one chapter's kills and deaths: an event exactly on
+    the split point belongs to the later piece only (each piece owns
+    `[start, end)`, the last one `[start, end]`).
+- Rebase (spec §4.9, `story/rebase_edits.py`): POST `/edits/rebase` (MCP
+  `edits_rebase`) answers the 409 after a re-join for another reason. It keeps
+  every hook pick whose `chapter_id` still has a base window and every chapter
+  entry whose id is still a map chapter, or whose `split_from` chain reaches one
+  with `rec_split_s` inside it; a piece cut from a left-out piece goes too. What
+  is kept is clamped by the save rules one entry at a time, so an entry today's
+  rules refuse (a drop the hook now uses, a split too close to an edge) is left
+  out alone with the rule as its reason. The file is written against the
+  current `base_digest` (removed when nothing differs from the render). No
+  silent merge: `dropped` lists each left-out edit with its reason, `kept`
+  counts the picks and chapter entries carried over. A v2 map keeps the hook
+  and leaves out every chapter entry ("re-join on master to edit chapters").

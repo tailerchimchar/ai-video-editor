@@ -98,6 +98,14 @@ export function useHookPicks(target: TargetRef, history: NarrationHistory) {
     return toClips(await discard.mutateAsync());
   }
 
+  /** Take a view the server sent elsewhere (a rebase): shown, errors cleared; the track for the history. */
+  function adoptView(next: HookView): TrackClip[] {
+    onSaved(next);
+    save.reset();
+    discard.reset();
+    return toClips(next);
+  }
+
   const { error, stale, broken } = hookErrorState(
     hook.error,
     save.error ?? discard.error,
@@ -114,6 +122,7 @@ export function useHookPicks(target: TargetRef, history: NarrationHistory) {
     setPicks,
     saveStep,
     discardPicks,
+    adoptView,
     saving: save.isPending || discard.isPending,
     error,
     /** The error is the 409: the answer is to discard all (the page's `discardAll`). */

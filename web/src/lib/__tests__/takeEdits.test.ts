@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Take } from "@/types/narration";
 import {
+  OVER_REMOVED_NOTE,
   effectiveEnd,
   effectiveStart,
   nudge,
+  overRemovedIds,
   punchIn,
   splitAt,
   trimHead,
@@ -21,6 +23,7 @@ const take = (id: string, start: number, dur: number, extra: Partial<Take> = {})
   offset_s: 0,
   gain: 1,
   muted: false,
+  anchor: null,
   ...extra,
 });
 
@@ -110,5 +113,19 @@ describe("takeEdits", () => {
     const out = punchIn([A], take("N", 10, 5), newId);
     expect(out.find((t) => t.id === "A")).toEqual(A);
     expect(out).toHaveLength(2);
+  });
+});
+
+describe("overRemovedIds", () => {
+  it("is the view's over_removed ids as a set (empty without a view)", () => {
+    expect(overRemovedIds(undefined).size).toBe(0);
+    const ids = overRemovedIds({ over_removed: ["A", "B"] });
+    expect(ids.has("A") && ids.has("B") && !ids.has("C")).toBe(true);
+  });
+
+  it("names what to do", () => {
+    expect(OVER_REMOVED_NOTE).toBe(
+      "this take is over footage the re-join removed: move, re-record or delete it",
+    );
   });
 });

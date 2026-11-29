@@ -410,6 +410,23 @@ def test_cut_split_keeps_two_touching_chapters():
     assert plan.total_s == 100.0
 
 
+def test_cut_event_on_the_split_point_lands_in_one_piece():
+    # a kill exactly where two pieces touch belongs to the later piece only;
+    # the last piece keeps an event on its own end
+    ch = _ch(100.0, 200.0, kill_times_s=[150.0, 200.0], death_times_s=[150.0])
+    req = Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(200.0))])
+    a, b = _apply(_plan([ch]), [req])[0].chapters
+    assert a.kill_times_s == [] and a.death_times_s == []
+    assert b.kill_times_s == [150.0, 200.0] and b.death_times_s == [150.0]
+
+
+def test_cut_event_on_a_piece_end_stays_when_the_next_piece_does_not_touch():
+    ch = _ch(100.0, 200.0, kill_times_s=[150.0])
+    req = Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(160.0), _g(200.0))])
+    a, b = _apply(_plan([ch]), [req])[0].chapters
+    assert a.kill_times_s == [150.0] and b.kill_times_s == []
+
+
 def test_cut_three_pieces_number_their_titles():
     req = Cut(
         at=_g(150.0),

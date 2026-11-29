@@ -128,7 +128,8 @@ class Cut(_Timed):
     order: the first piece keeps the chapter's title, kind and play; later
     ones get no play, `split_from` and the title "<title> · <n>". An empty
     list drops the chapter. Footage outside the old chapter is added (its
-    kills and deaths filled from the timeline)."""
+    kills and deaths filled from the timeline). A kill or death exactly where
+    two pieces touch belongs to the later piece only."""
 
     kind: Literal["cut"] = "cut"
     windows: list[tuple[Clock, Clock]] = []
@@ -317,6 +318,18 @@ def _piece(c: Chapter, start: float, end: float, n: int, r: Cut, timeline: RiotT
     return piece
 
 
+def _without_events_at(c: Chapter, t: float) -> Chapter:
+    """The chapter without kills / deaths at exactly `t` (its end, where the
+    next piece of a split starts: each piece owns [start, end), the last one
+    [start, end])."""
+    return c.model_copy(
+        update={
+            "kill_times_s": [x for x in c.kill_times_s if x != t],
+            "death_times_s": [x for x in c.death_times_s if x != t],
+        }
+    )
+
+
 def _apply_cuts(chapters, cuts, timeline, clamp, warnings) -> list[Chapter]:
     targets: dict[int, Cut] = {}
     for r in cuts:
@@ -343,6 +356,10 @@ def _apply_cuts(chapters, cuts, timeline, clamp, warnings) -> list[Chapter]:
                 warnings.append(f"{_label(r)}: window {a}..{b} is empty after clamping")
                 continue
             n += 1
+            if prev_end is not None and start == prev_end:
+                # touching pieces: the later one owns the split point's events
+                pi, prev = out[-1]
+                out[-1] = (pi, _without_events_at(prev, start))
             out.append((i, _piece(c, start, end, n, r, timeline)))
             prev_end = end
     final: list[Chapter] = []

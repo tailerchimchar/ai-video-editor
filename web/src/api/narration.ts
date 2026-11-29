@@ -19,6 +19,7 @@ import type {
   HookView,
   Marker,
   Peaks,
+  RebaseResult,
   SessionView,
   Storyboard,
   TakeEdit,
@@ -174,6 +175,14 @@ export function putChapters(target: TargetRef, body: ChaptersBody): Promise<Chap
 /** DELETE /chapters — discard the chapter edits (the hook edits stay). */
 export function resetChapters(target: TargetRef): Promise<ChaptersView> {
   return request<ChaptersView>(`${basePath(target)}/chapters`, { method: "DELETE" });
+}
+
+/**
+ * POST /edits/rebase — carry stale edits over to the current join: keeps
+ * what still resolves, lists the rest. 404 = no map or no edits file.
+ */
+export function rebaseEdits(target: TargetRef): Promise<RebaseResult> {
+  return request<RebaseResult>(`${basePath(target)}/edits/rebase`, { method: "POST" });
 }
 
 /** GET /storyboard — games and chapters of a joined video, with what the hook uses. */

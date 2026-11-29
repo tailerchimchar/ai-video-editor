@@ -13,6 +13,7 @@ const take = (id: string, start: number, dur: number, extra: Partial<Take> = {})
   offset_s: 0,
   gain: 1,
   muted: false,
+  anchor: null,
   ...extra,
 });
 

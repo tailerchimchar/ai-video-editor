@@ -4,10 +4,23 @@
  * effective span is shifted by its `offset_s`.
  */
 
-import type { Take, TakeEdit } from "@/types/narration";
+import type { SessionView, Take, TakeEdit } from "@/types/narration";
 
 export const MIN_TAKE_S = 0.3;
 const MAX_OFFSET_S = 3;
+
+/** Shown on (and over) a take the re-join left without footage under it. */
+export const OVER_REMOVED_NOTE =
+  "this take is over footage the re-join removed: move, re-record or delete it";
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** The view's `over_removed` take ids as a set (empty without a view). */
+export function overRemovedIds(
+  view: Pick<SessionView, "over_removed"> | undefined,
+): ReadonlySet<string> {
+  return view?.over_removed?.length ? new Set(view.over_removed) : NO_IDS;
+}
 
 export const effectiveStart = (t: Take): number => t.start_s + t.offset_s;
 export const effectiveEnd = (t: Take): number => t.start_s + t.offset_s + t.duration_s;

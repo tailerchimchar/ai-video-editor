@@ -188,6 +188,13 @@ export function useChapterEdits(
     saveStep: (chapters: ChapterEdits, back: () => void) =>
       save.mutate(chapters, { onError: back }),
     /** DELETE /chapters; resolves to the chapters part after it (no history step). */
+    /** Take a view the server sent elsewhere (a rebase): shown, errors cleared; its chapters part. */
+    adoptView: (next: ChaptersView): ChapterEdits => {
+      onSaved(next);
+      save.reset();
+      discard.reset();
+      return editsOfView(next);
+    },
     discardChapters: async (): Promise<ChapterEdits> => editsOfView(await discard.mutateAsync()),
     saving: save.isPending || discard.isPending,
     error,

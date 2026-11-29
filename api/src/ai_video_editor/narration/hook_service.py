@@ -30,6 +30,7 @@ from ..story.hook_edits import (
     validate_picks,
 )
 from ..story.join_map import JoinMap
+from ..story.rebase_edits import DroppedEdit, rebase_edits
 from .targets import NarrationTarget
 
 
@@ -39,6 +40,10 @@ class HookUnavailable(LookupError):  # noqa: N818
 
 class StaleEdits(RuntimeError):  # noqa: N818
     """An edits file made against base windows a re-join has since replaced."""
+
+
+class NoEdits(LookupError):  # noqa: N818
+    """There is no edits file to rebase."""
 
 
 ERR_PICK_DROPPED = "that chapter is dropped: restore it first"
@@ -125,6 +130,32 @@ def reset_hook(target: NarrationTarget, key: str) -> HookView:
     if existing is not None:
         store_edits(jm, key, fresh_edits(jm, key).hook, existing.chapters)
     return hook_view(jm, key, load_edits(key))
+
+
+class RebaseResult(BaseModel):
+    hook: HookView
+    chapters: ChaptersView
+    kept: int  # hook picks + chapter entries carried over
+    dropped: list[DroppedEdit]  # the edits left out, with why
+
+
+def rebase(target: NarrationTarget, key: str) -> RebaseResult:
+    """Carry the edits file over to the current join (spec §4.9): keep what
+    still resolves, clamp it, write it against the current digest and list
+    the rest. NoEdits when there is no file; ValueError when it is unreadable."""
+    jm = require_map(target, key)
+    existing = load_edits(key)
+    if existing is None:
+        raise NoEdits("no edits file")
+    new, dropped = rebase_edits(jm, existing)
+    store_edits(jm, key, new.hook, new.chapters)
+    edits = load_edits(key)
+    return RebaseResult(
+        hook=hook_view(jm, key, edits),
+        chapters=chapters_view(jm, key, edits),
+        kept=len(new.hook.picks) + sum(len(v) for v in new.chapters.values()),
+        dropped=dropped,
+    )
 
 
 class StoryboardChapter(BaseModel):

@@ -382,6 +382,20 @@ def test_chapter_edits_set_puts_the_chapters_and_get_reads_them():
     assert seen == [("PUT", path, {"chapters": chapters}), ("GET", path, None)]
 
 
+def test_edits_rebase_posts_to_the_rebase_route():
+    seen: list[tuple] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"hook": {}, "chapters": {}, "dropped": []})
+
+    with _patch_client(handler):
+        out = server.edits_rebase("j1")
+
+    assert seen == [("POST", "/api/v1/narration/joined/j1/edits/rebase")]
+    assert out["dropped"] == []
+
+
 def test_hook_picks_get_reset_and_storyboard_routes():
     seen: list[tuple] = []
 

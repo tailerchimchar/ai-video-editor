@@ -82,7 +82,11 @@ The **hook** lane is a track of clips. Nothing renders on the PC: edits save to
 - If the hook data cannot be read (a corrupt edits file), the error shows
   under the timeline with **discard**. When the video was re-joined since the
   changes were saved (409) the line says "the video was re-joined since these
-  changes: discard or rebase" (rebase comes later).
+  changes: discard or rebase" with **rebase** next to **discard**: rebase keeps
+  every hook clip and chapter change whose chapter is still in the video
+  (`POST .../edits/rebase`), saves them against the new join and says
+  "rebased: N kept, M left out"; click it to see what was left out and why.
+  The rebase is one undo step (hook and chapters together).
 - Markers and the frame strip slide by `(track_end - n * 0.5) - rendered_intro`
   so an unchanged hook sits exactly on the rendered video. A joined video
   rendered before this feature shows markers only (no hook lane) until the
@@ -121,6 +125,13 @@ When the API knows how much longer the video got before the games (a new
 hook), **shift takes by Δ s and relock** moves every take and region by that
 much and relocks. **relock takes** keeps them where they are, **delete all
 takes** starts over. Export is refused until you pick one.
+
+On a joined video whose chapters were edited and re-joined, each take
+remembers the chapter it starts over and relocks onto the same footage. A
+take whose footage the re-join removed (its chapter dropped or trimmed away)
+is drawn **red** with "this take is over footage the re-join removed: move,
+re-record or delete it" (its tooltip and the take panel) until you move it,
+record over it or delete it.
 
 ## Editor suggestions (story videos only)
 

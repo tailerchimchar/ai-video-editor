@@ -197,3 +197,66 @@ def test_put_hook_refuses_a_pick_of_a_dropped_chapter(client, v3_map):
     assert r.status_code == 422
     assert r.json()["detail"] == "that chapter is dropped: restore it first"
     assert [p["id"] for p in _file(v3_map)["hook"]["picks"]] == ["hk000001"]  # unchanged
+
+
+# -- rebase on 409 (spec §4.9, edge 18) -------------------------------------
+
+
+def _write_stale(d: Path, chapters: dict, picks: list | None = None) -> None:
+    stale = {
+        "schema_version": 2,
+        "video": "joined_t",
+        "base_digest": "sha256:000000000000",
+        "hook": {"mode": "play", "title": None, "picks": picks or [RENDERED_PICK]},
+        "chapters": chapters,
+    }
+    (d / "joined_t.edits.json").write_text(json.dumps(stale), encoding="utf-8")
+
+
+def test_rebase_keeps_surviving_edits_and_lists_the_rest(client, v3_map):
+    gone = {"id": "hk000002", "chapter_id": "r9:gone", "at_s": 30.0}
+    _write_stale(
+        v3_map,
+        {
+            "r1": [{"id": "r1:p01", "end_s": -2}],
+            "r2": [{"id": "r2:nope", "start_s": 1}],
+            "r9": [{"id": "r9:x"}],
+        },
+        picks=[RENDERED_PICK, gone],
+    )
+    r = client.post(BASE + "/edits/rebase")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["hook"]["stale_edits"] is False and body["chapters"]["stale_edits"] is False
+    assert body["chapters"]["change_count"] == 1
+    assert body["kept"] == 2  # the rendered pick + the r1:p01 trim
+    assert [(d["kind"], d["id"]) for d in body["dropped"]] == [
+        ("hook", "hk000002"),
+        ("chapter", "r2:nope"),
+        ("chapter", "r9:x"),
+    ]
+    f = _file(v3_map)
+    assert f["base_digest"] == body["hook"]["base_digest"]
+    assert f["chapters"] == {"r1": [{**f["chapters"]["r1"][0], "end_s": -2.0}]}
+    assert [p["id"] for p in f["hook"]["picks"]] == ["hk000001"]
+    # the file is fresh: a normal save works again
+    r = client.put(BASE + "/chapters", json={"chapters": {"r1": [{"id": "r1:p01", "end_s": -3}]}})
+    assert r.status_code == 200
+
+
+def test_rebase_with_nothing_left_deletes_the_file(client, v3_map):
+    _write_stale(v3_map, {"r1": [{"id": "r1:gone"}]})
+    r = client.post(BASE + "/edits/rebase")
+    assert r.status_code == 200 and r.json()["chapters"]["dirty"] is False
+    assert not (v3_map / "joined_t.edits.json").exists()
+
+
+def test_rebase_404_without_an_edits_file(client, v3_map):
+    r = client.post(BASE + "/edits/rebase")
+    assert r.status_code == 404 and r.json()["detail"] == "no edits file"
+
+
+def test_rebase_404_without_a_map(client):
+    _story()
+    r = client.post(BASE + "/edits/rebase")
+    assert r.status_code == 404 and r.json()["detail"] == "no hook data for this video"
