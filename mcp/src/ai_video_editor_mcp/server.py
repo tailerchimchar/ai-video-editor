@@ -2746,11 +2746,59 @@ def hook_picks_reset(key: str) -> dict:
 
 
 @mcp.tool()
+def chapter_edits_get(key: str) -> dict:
+    """Read the body chapters of a joined video with their saved edits (`key` =
+    the joined stem). Per game (`round`): its `pieces` in story order, each with
+    `id`, `parent_id` (the map chapter; a split piece's id differs), `title`,
+    `start_s` / `end_s` (the saved offsets), `dropped`, `split_from`,
+    `rec_start_s` / `rec_end_s` (the recording window it will play),
+    `limit_lo_rec_s` / `limit_hi_rec_s` (how far its edges may go),
+    `protect_start` / `protect_end` (an edge that may only move outward),
+    `in_hook` (a hook clip uses it), `pending` (differs from what is rendered)
+    and `gained` (extended footage that renders on apply). `change_count` =
+    chapters with a change (a split counts once); `editable: false` with
+    `note` "re-join on master to edit chapters" for an old (v2) join;
+    `stale_edits` when the join changed since the edits were saved."""
+    with _client() as c:
+        return _narration_result(c.get(_narration_url("joined", key, "/chapters")))
+
+
+@mcp.tool()
+def chapter_edits_set(key: str, chapters: dict) -> dict:
+    """Replace the body chapter edits of a joined video. `chapters` maps a
+    round to its whole list of changed chapters; a chapter left out is
+    unchanged, `{}` discards every chapter edit (the hook edits always stay).
+    An entry: `{"id": "<chapter id>", "start_s": 0, "end_s": 0}` where the
+    offsets are net from the chapter's window in the join (seconds; `start_s`
+    > 0 starts earlier, `end_s` > 0 ends later, negative trims). Drop a chapter
+    with `{"id": ..., "dropped": true}` (no offsets with it). Split a chapter:
+    keep its entry with `end_s` trimmed to the split point and add the right
+    piece `{"id": "<new 8-hex id>", "split_from": "<piece it was cut from>",
+    "rec_split_s": <recording second of the cut>, "start_s": 0, "end_s": 0}`
+    (each piece >= 2 s; a piece can be split again the same way). Rules, all
+    clamped server side: per game the opening keeps its start and the ending
+    keeps its end (they move outward only and are never dropped; after a split
+    the outer piece keeps that), edges stop 0.5 s before the next kept chapter
+    and at the recording's ends ("no more footage"), and a chapter a hook clip
+    uses cannot be trimmed into it, split inside it or dropped ("remove it from
+    the hook first"). Use `chapter_edits_get` for ids and limits; the returned
+    view shows the clamped values. Nothing renders here: the PC applies it with
+    `story-join --apply-edits <key>`. 404 = no join map, 409 = re-joined since
+    (reset the hook with `hook_picks_reset`), 422 = a bad entry (the message
+    names it) or an old join. Returns the chapters view."""
+    with _client() as c:
+        return _narration_result(
+            c.put(_narration_url("joined", key, "/chapters"), json={"chapters": chapters})
+        )
+
+
+@mcp.tool()
 def storyboard_get(key: str) -> dict:
     """The joined video as games and chapters: per chapter its `id` (use it as
     a pick's `chapter_id`), title, kind, game-clock window, `video_start_s`,
     kill/death times, `in_hook` (used by the current hook picks) and
-    `has_hook_window` (can be a pick). Also the current hook view."""
+    `has_hook_window` (can be a pick). Also the current hook view and the
+    chapters view (`chapters`, as `chapter_edits_get`)."""
     with _client() as c:
         return _narration_result(c.get(_narration_url("joined", key, "/storyboard")))
 

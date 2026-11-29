@@ -16,7 +16,10 @@
     POST   /narration/{kind}/{key}/export           background job -> narrated.mp4
     GET    /narration/{kind}/{key}/hook             the hook track (edits if any, else rendered)
     PUT    /narration/{kind}/{key}/hook             save the hook picks (laptop applies them)
-    DELETE /narration/{kind}/{key}/hook             discard the saved hook edits
+    DELETE /narration/{kind}/{key}/hook             discard the hook edits (chapter edits stay)
+    GET    /narration/{kind}/{key}/chapters         body chapters + edits (v2 map: read only)
+    PUT    /narration/{kind}/{key}/chapters         save the chapter edits (the PC applies them)
+    DELETE /narration/{kind}/{key}/chapters         discard the chapter edits (hook edits stay)
     GET    /narration/{kind}/{key}/storyboard       games and chapters, with what the hook uses
 
 HTTP only (DIP): the target comes from the registry, the store and the
@@ -43,7 +46,7 @@ from ..database import get_db
 from ..edits import _run_ffmpeg
 from ..jobs import finish_job
 from ..models import RankResponse
-from ..narration import hook_service, service, strips, targets
+from ..narration import chapter_service, hook_service, service, strips, targets
 from ..narration.edits import OverlapError, TakeTooShortError
 from ..narration.export import export_narration, probe_frame_size
 from ..narration.models import (
@@ -63,7 +66,8 @@ from ..narration.models import (
 from ..narration.service import SessionView
 from ..narration.store import NarrationStore, store_for
 from ..narration.targets import NarrationTarget
-from ..story.hook_edits import EditPick, HookView
+from ..story.chapter_edits import ChaptersView
+from ..story.hook_edits import EditChapter, EditPick, HookView
 
 router = APIRouter(tags=["narration"], prefix="/narration")
 
@@ -433,6 +437,46 @@ async def delete_hook(ref: RefDep, target: TargetDep) -> HookView:
         return hook_service.reset_hook(target, ref.key)
     except hook_service.HookUnavailable as exc:
         raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:  # an unreadable edits file
+        raise HTTPException(422, str(exc)) from exc
+
+
+class ChaptersBody(BaseModel):
+    chapters: dict[str, list[EditChapter]]  # round -> chapter edits
+
+
+@router.get("/{kind}/{key}/chapters", response_model=ChaptersView)
+async def get_chapters(ref: RefDep, target: TargetDep) -> ChaptersView:
+    try:
+        return chapter_service.get_chapters(target, ref.key)
+    except hook_service.HookUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:  # an unreadable edits file
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{kind}/{key}/chapters", response_model=ChaptersView)
+async def put_chapters(body: ChaptersBody, ref: RefDep, target: TargetDep) -> ChaptersView:
+    try:
+        return chapter_service.set_chapters(target, ref.key, body.chapters)
+    except hook_service.HookUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except hook_service.StaleEdits as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/{kind}/{key}/chapters", response_model=ChaptersView)
+async def delete_chapters(ref: RefDep, target: TargetDep) -> ChaptersView:
+    try:
+        return chapter_service.reset_chapters(target, ref.key)
+    except hook_service.HookUnavailable as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except hook_service.StaleEdits as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/{kind}/{key}/storyboard", response_model=hook_service.Storyboard)

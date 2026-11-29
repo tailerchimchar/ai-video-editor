@@ -118,7 +118,7 @@ class ChaptersView(BaseModel):
     stale_edits: bool
     base_digest: str
     edits_digest: str | None
-    change_count: int  # pieces that differ from the rendered map
+    change_count: int  # map chapters (by parent_id) with a pending piece: a split counts once
 
 
 def editable(jm: JoinMap) -> bool:
@@ -581,7 +581,10 @@ def validate_chapters(
             for _pid, cid, a, b in picks:
                 if cid == root and a + _EPS < e.rec_split_s < b - _EPS:
                     raise ValueError(NOTE_HOOK_SPANS)
-        for pid in [p.id for p in ctx.ps]:
+        # the pieces the edits moved yield first, so an extend never trims an
+        # untouched neighbour (sorted is stable: chronological within each group)
+        moved_first = sorted(ctx.ps, key=lambda q: not (q.start_s or q.end_s))
+        for pid in [p.id for p in moved_first]:
             i = _find(ctx.ps, pid)
             p = ctx.ps[i]
             if p.dropped:
@@ -614,7 +617,7 @@ def chapters_view(jm: JoinMap, video_stem: str, edits: HookEdits | None) -> Chap
         )
         for g in jm.games
     ]
-    changes = sum(p.pending for gm in games for p in gm.pieces)
+    changes = len({(gm.round, p.parent_id) for gm in games for p in gm.pieces if p.pending})
     return ChaptersView(
         games=games,
         editable=editable(jm),

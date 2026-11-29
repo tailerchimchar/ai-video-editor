@@ -363,6 +363,25 @@ def test_hook_picks_set_puts_the_list():
     assert seen[1] == ("PUT", path, {"picks": picks, "mode": "tease", "title": "T"})
 
 
+def test_chapter_edits_set_puts_the_chapters_and_get_reads_them():
+    import json as _json
+
+    seen: list[tuple] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _json.loads(request.content) if request.content else None
+        seen.append((request.method, request.url.path, body))
+        return httpx.Response(200, json={"games": []})
+
+    chapters = {"r1": [{"id": "r1:p01", "start_s": 2.0}]}
+    with _patch_client(handler):
+        server.chapter_edits_set("j1", chapters)
+        server.chapter_edits_get("j1")
+
+    path = "/api/v1/narration/joined/j1/chapters"
+    assert seen == [("PUT", path, {"chapters": chapters}), ("GET", path, None)]
+
+
 def test_hook_picks_get_reset_and_storyboard_routes():
     seen: list[tuple] = []
 

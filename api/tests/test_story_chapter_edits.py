@@ -347,3 +347,8 @@ def test_view_skips_pieces_a_stale_file_names():
         "r1:close@400.0",
     ]
     assert v.change_count == 0
+
+
+def test_validate_chapters_an_extend_earlier_never_trims_the_untouched_neighbour():
+    out = ce.validate_chapters(_map(), {"r1": [EditChapter(id="r1:p01", start_s=100)]})
+    assert out == {"r1": [EditChapter(id="r1:p01", start_s=39.5)]}  # 0.5 s after the opening

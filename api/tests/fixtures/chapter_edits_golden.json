@@ -221,7 +221,7 @@
           ]
         },
         "view": {
-          "change_count": 2,
+          "change_count": 1,
           "pieces": {
             "r1": [
               {"id": "r1:early@50.0", "protect_start": true, "protect_end": false},
