@@ -36,7 +36,7 @@ def _ch(title, start, end, kills=(), deaths=(), broll=()) -> Chapter:
     )
 
 
-def _map(subscribe=None, hook=None):
+def _map(subscribe=None, hook=None, rec_durations_s=None):
     p1 = _plan(_ch("The opening", 60, 160, kills=[100]), _ch("Fight", 300, 330, deaths=[310]))
     item = BRollInsert(item_id=3070, mic_start_s=400, mic_end_s=404, src_start_s=400, src_end_s=404)
     p2 = _plan(_ch("The opening", 20, 120, broll=[item]))
@@ -54,6 +54,7 @@ def _map(subscribe=None, hook=None):
         digest_jsons=[Path("a/digest.json"), None],
         subscribe=subscribe,
         hook=hook,
+        rec_durations_s=rec_durations_s,
     )
 
 
@@ -181,7 +182,7 @@ def test_map_v2_carries_hook_block_and_event_times():
         chapter_rec_end_s=330.0,
     )
     jm = _map(hook=JoinHook(mode="play", title="t", picks=[pick]))
-    assert jm.schema_version == 2 and jm.hook.picks[0].chapter_id == "r1:p01"
+    assert jm.schema_version == 3 and jm.hook.picks[0].chapter_id == "r1:p01"
     assert len(jm.hook.picks[0].id) == 8
     assert jm.games[0].chapters[0].kill_times_s == [110.0]  # rec 100 - offset -10
     assert jm.games[0].chapters[1].death_times_s == [320.0]
@@ -275,3 +276,114 @@ def test_old_maps_without_the_new_fields_still_parse():
                 c.pop(k)
     old = JoinMap.model_validate(raw)
     assert old.games[0].offset_s == 0.0 and old.games[0].chapters[0].play_id is None
+
+
+def _pick() -> JoinHookPick:
+    return JoinHookPick(
+        id="a1b2c3d4",
+        chapter_id="r1:p01",
+        round="r1",
+        chapter_index=1,
+        rec_start_s=300.0,
+        rec_end_s=312.0,
+        offset_s=-10.0,
+        at_s=0.0,
+        video_start_s=0.0,
+        video_end_s=12.0,
+        chapter_rec_start_s=300.0,
+        chapter_rec_end_s=330.0,
+    )
+
+
+def _assert_v3_chapters(jm: JoinMap, plans: list[StoryPlan], card: float) -> None:
+    from ai_video_editor.story.hook_edits import chapter_id_of
+
+    for g, plan in zip(jm.games, plans, strict=True):
+        for n, (c, pc) in enumerate(zip(g.chapters, plan.chapters, strict=True)):
+            assert c.id == chapter_id_of(g, c)
+            assert (c.rec_start_s, c.rec_end_s) == (pc.start_s, pc.end_s)
+            assert c.split_from is None
+            assert c.video_start_s <= c.video_end_s <= g.video_end_s
+            if n + 1 < len(g.chapters):
+                assert c.video_end_s == round(g.chapters[n + 1].video_start_s - card, 2)
+            else:
+                assert c.video_end_s == g.video_end_s
+
+
+def test_map_v3_chapters_carry_ids_recording_windows_and_video_ends():
+    jm = _map(hook=JoinHook(picks=[_pick()]), rec_durations_s=[1800.0, None])
+    assert jm.schema_version == 3
+    p1 = _plan(_ch("The opening", 60, 160, kills=[100]), _ch("Fight", 300, 330, deaths=[310]))
+    p2 = _plan(_ch("The opening", 20, 120))
+    _assert_v3_chapters(jm, [p1, p2], 0.0)
+    assert [c.id for c in jm.games[0].chapters] == ["r1:lane@60.0", "r1:lane@300.0"]
+    assert [c.video_end_s for c in jm.games[0].chapters] == [102.5, 132.5]
+    assert [g.rec_duration_s for g in jm.games] == [1800.0, None]
+    assert JoinMap.model_validate_json(jm.model_dump_json()) == jm
+
+
+def test_map_v3_video_end_stops_before_the_next_card():
+    plan = StoryPlan(
+        chapters=[_ch("a", 60, 160), _ch("b", 300, 330).model_copy(update={"play_id": "p01"})],
+        total_s=0.0,
+        mic_stream=None,
+        audio="mixed",
+        cards=True,
+    )
+    jm = build_join_map(
+        video=Path("j.mp4"),
+        title="t",
+        rounds=["r1"],
+        labels=["X"],
+        plans=[plan],
+        offsets_s=[-10.0],
+        story_durations_s=[135.0],
+        card_s=0.0,
+        story_card_s=2.5,
+        story_jsons=[Path("a/story.json")],
+        digest_jsons=[None],
+        hook=JoinHook(),
+    )
+    _assert_v3_chapters(jm, [plan], 2.5)
+    a, b = jm.games[0].chapters
+    assert (a.video_start_s, a.video_end_s, b.video_start_s) == (2.5, 102.5, 105.0)
+    assert b.id == "r1:p01" and b.video_end_s == 135.0
+    assert jm.games[0].rec_duration_s is None
+
+
+def test_map_v3_chapter_carries_split_from():
+    piece = Chapter(title="x", start_s=310.0, end_s=330.0, kind="fight", split_from="r1:p01")
+    assert Chapter.model_validate_json(piece.model_dump_json()).split_from == "r1:p01"
+    assert _ch("y", 0, 10).split_from is None
+    plan = _plan(_ch("a", 60, 160), piece)
+    jm = build_join_map(
+        video=Path("j.mp4"),
+        title="t",
+        rounds=["r1"],
+        labels=["X"],
+        plans=[plan],
+        offsets_s=[0.0],
+        story_durations_s=[120.0],
+        card_s=0.0,
+        story_card_s=0.0,
+        story_jsons=[Path("a/story.json")],
+        digest_jsons=[None],
+        hook=JoinHook(),
+    )
+    a, b = jm.games[0].chapters
+    assert (a.split_from, b.split_from) == (None, "r1:p01")
+    assert b.id == "r1:fight@310.0"
+
+
+def test_v2_maps_without_the_v3_fields_still_parse():
+    raw = _map(hook=JoinHook(picks=[_pick()]), rec_durations_s=[1800.0, 1500.0]).model_dump()
+    raw["schema_version"] = 2
+    for g in raw["games"]:
+        g.pop("rec_duration_s")
+        for c in g["chapters"]:
+            for k in ("id", "rec_start_s", "rec_end_s", "video_end_s", "split_from"):
+                c.pop(k)
+    old = JoinMap.model_validate(raw)
+    assert old.schema_version == 2 and old.games[0].rec_duration_s is None
+    c = old.games[0].chapters[0]
+    assert (c.id, c.rec_start_s, c.rec_end_s, c.video_end_s, c.split_from) == (None,) * 5

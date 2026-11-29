@@ -113,6 +113,8 @@ class Chapter(BaseModel):
     # Recording-second ranges where the owner's mic is muted (owner request:
     # off-game talk he will narrate over later). Game audio keeps playing.
     mic_mutes: list[tuple[float, float]] = []
+    # Id of the chapter this piece was split from (owner chapter edit), else None.
+    split_from: str | None = None
 
 
 class StoryPlan(BaseModel):

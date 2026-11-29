@@ -193,6 +193,11 @@ the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.
   edits file is deleted after. The new map is v2: `hook` block (base windows
   in recording seconds, events, `at_s`, folded offsets) and `hook_rec_*` on
   every chapter with kills or deaths that is long enough for a hook, so
-  chapters can be added to the hook later.
+  chapters can be added to the hook later. Joins with a hook now write v3:
+  each chapter also carries its `id` (as `chapter_id_of`), its recording
+  window `rec_start_s` / `rec_end_s`, `video_end_s` (where its footage ends
+  in the mp4, before the next chapter's card) and `split_from`, and each game
+  `rec_duration_s` (the source recording's length, null when the VOD is not on
+  the machine that joined). v2 maps still load (the new fields are null).
 - A join map from before this feature has no hook block: the page shows
   markers only until the laptop re-joins on this branch.

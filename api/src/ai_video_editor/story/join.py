@@ -419,6 +419,22 @@ def _offset(plan: StoryPlan) -> float:
     return tl.offset_s if tl is not None else 0.0
 
 
+def _rec_duration(plan: StoryPlan) -> float | None:
+    """Length of the game's source recording (the asset's file), for the
+    join map's `rec_duration_s`; None when it cannot be found or probed
+    (e.g. the VOD is not on this machine). Never raises."""
+    from ..narration.strips import probe_duration
+    from .cli import asset_path
+
+    try:
+        src = asset_path(plan.asset_id) if plan.asset_id else None
+        if not src or not Path(src).is_file():
+            return None
+        return round(probe_duration(Path(src)), 2)
+    except Exception:  # optional metadata, never fatal
+        return None
+
+
 def _load_plan(round_name: str) -> StoryPlan:
     return StoryPlan.model_validate_json(
         (story_path(round_name).parent / "story.json").read_text(encoding="utf-8")
@@ -560,7 +576,9 @@ def write_join_files(
     hook: JoinHook | None = None,
     options: JoinOptions | None = None,
 ) -> Path:
-    """`<out>.join.json` and `<out>.chapters.txt` next to the joined mp4."""
+    """`<out>.join.json` and `<out>.chapters.txt` next to the joined mp4.
+    Each game's recording length comes from its plan's asset (None when the
+    source is not on this machine)."""
     plans = [_load_plan(r) for r in rounds]
     digests = [Path(settings.workspace_dir) / "panel" / r / "digest.json" for r in rounds]
     jm = build_join_map(
@@ -582,6 +600,7 @@ def write_join_files(
         hook=hook,
         options=options,
         hook_mode=hook.mode if hook else "tease",
+        rec_durations_s=[_rec_duration(p) for p in plans],
     )
     map_path = out.with_suffix(".join.json")
     map_path.write_text(jm.model_dump_json(indent=2), encoding="utf-8")
