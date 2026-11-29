@@ -54,6 +54,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# api/ on sys.path so tests can share helpers via `from tests.<module> import ...`
+pythonpath = ["."]
 asyncio_mode = "auto"
 markers = [
   "real_ffmpeg: runs the real ffmpeg binary (skipped when it is not on PATH)",
