@@ -2706,7 +2706,7 @@ def hook_picks_get(key: str) -> dict:
     it sits on the hook track, seconds), `start_s` / `end_s` (owner offsets from
     the rendered window: + starts earlier / ends later), its length and the
     recording window it plays. `dirty` is true when the saved edits differ from
-    what is rendered; `stale_edits` when the laptop re-joined since. Returns the
+    what is rendered; `stale_edits` when the video was re-joined since. Returns the
     hook view."""
     with _client() as c:
         return _narration_result(c.get(_narration_url("joined", key, "/hook")))
@@ -2728,7 +2728,7 @@ def hook_picks_set(
     laptop applies. Use `storyboard_get` for the chapter ids. `mode` / `title`
     keep the saved values when omitted. Nothing is rendered here: the laptop
     applies it with `story-join --apply-edits <key>` (the returned
-    `laptop_command`). 404 = no hook data, 409 = the laptop re-joined (reset
+    `laptop_command`). 404 = no hook data, 409 = the video was re-joined (reset
     first), 422 = bad picks or an unreadable edits file. Returns the hook view."""
     body = {"picks": picks, "mode": mode, "title": title}
     body = {k: v for k, v in body.items() if v is not None}
@@ -2739,7 +2739,7 @@ def hook_picks_set(
 @mcp.tool()
 def hook_picks_reset(key: str) -> dict:
     """Discard the saved hook edits of a joined video; the track goes back to
-    what is rendered. Also the way out of a 409 after the laptop re-joined.
+    what is rendered. Also the way out of a 409 after the video was re-joined.
     Returns the hook view."""
     with _client() as c:
         return _narration_result(c.delete(_narration_url("joined", key, "/hook")))

@@ -55,7 +55,7 @@ Unknown kind or key: 404; bad characters in kind/key: 422 (all routes).
 | PUT `/camera-regions` | list of CameraRegion (replaces all) | SessionView | 422 overlap |
 | POST `/relock` | `{shift_s}` (optional, default 0) | SessionView | |
 | GET `/hook` | | HookView: the hook track (saved edits if any, else what is rendered); each pick carries `rendered_rec_start_s` / `rendered_rec_end_s` (what the mp4 shows, null for a new piece) | 404 no hook data (not a joined video, or a map older than v2), 422 unreadable edits file |
-| PUT `/hook` | `{picks, mode?, title?}` (whole list) | HookView | 404, 409 stale (laptop re-joined since), 422 bad picks or an unreadable edits file |
+| PUT `/hook` | `{picks, mode?, title?}` (whole list) | HookView | 404, 409 stale (re-joined since: "discard or rebase"), 422 bad picks or an unreadable edits file |
 | DELETE `/hook` | | HookView (hook back to rendered; chapter edits stay, the file goes when nothing is left; a stale or unreadable file is removed whole) | 404 |
 | GET `/chapters` | | ChaptersView: per game the chapter pieces with the saved edits applied, limits, protection, `in_hook`, `gained`; `change_count` (a split counts once); a v2 map gives `editable: false` and `note` | 404 as `/hook`, 422 unreadable edits file |
 | PUT `/chapters` | `{chapters: {round: [EditChapter...]}}` (whole part) | ChaptersView (values clamped); keeps the hook part | 404, 409 stale, 422 bad entry (the message names the id or the rule) or a v2 map (`note`) |
@@ -232,5 +232,27 @@ rules, mirrored in `web/src/lib/chapterEdits.ts`, both tested against
   id and recording window (a v2 map keeps the hook-only digest, so old edits
   files are not stale). On a v2 map the view is read only: "re-join on master
   to edit chapters".
-- Applied on the PC with `story-join --apply-edits <stem>` (described with the
-  apply step when it lands).
+- Applied with `story-join --apply-edits <stem>` (`story/apply_edits.py`), on the
+  PC after `story-pull`:
+  - Refused before any render: chapter edits on a v2 map ("re-join on master to
+    edit chapters"), a round the map lacks, a dropped chapter a hook pick uses
+    ("remove it from the hook first"; PUT `/hook` refuses such a pick too: "that
+    chapter is dropped: restore it first"). Digest mismatch: as for the hook.
+  - Each changed chapter becomes ONE managed request in its round's
+    `requests.json`: `{"kind": "cut", "at": <game clock inside the chapter>,
+    "windows": [[start, end], ...], "split_from": <chapter id>, "source":
+    "clip_edit"}`, "the chapter at `at` becomes exactly these windows" (the kept
+    pieces, chronological; all dropped = `[]` = the chapter goes). Cuts run last
+    in `apply_requests`, after effects; touching pieces stay separate chapters,
+    footage outside the old chapter gets its kills and deaths from the timeline,
+    a window that runs into another chapter stops 0.5 s short (with a warning).
+  - Managed per planner chapter: a chapter an earlier apply already cut (the
+    map shows its pieces) gets that Cut's windows rewritten, never a second
+    Cut; a chapter that matches the map gets nothing. So applying unchanged
+    (re-folded) edits writes nothing and renders nothing. A hook clip that runs
+    past a cut piece widens that window instead of adding an `Extend`.
+  - Every touched round re-renders once, then the join writes a v3 map with the
+    offsets folded in and the edits file is deleted. Split pieces after the
+    first have no play id, so their ids are `<round>:<kind>@<start>` (unique by
+    start) and they carry `split_from`; a hook pick of a split chapter follows
+    the piece that holds its start.

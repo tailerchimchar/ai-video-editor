@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from ..story.chapter_edits import ChaptersView, chapters_view
+from ..story.chapter_edits import ChaptersView, chapters_view, pieces
 from ..story.hook_edits import (
     EditChapter,
     EditHook,
@@ -38,7 +38,10 @@ class HookUnavailable(LookupError):  # noqa: N818
 
 
 class StaleEdits(RuntimeError):  # noqa: N818
-    """An edits file made against base windows the laptop has since replaced."""
+    """An edits file made against base windows a re-join has since replaced."""
+
+
+ERR_PICK_DROPPED = "that chapter is dropped: restore it first"
 
 
 def require_map(target: NarrationTarget, key: str) -> JoinMap:
@@ -54,7 +57,7 @@ def current_edits(jm: JoinMap, key: str) -> HookEdits | None:
     assert jm.hook is not None
     existing = load_edits(key)
     if existing is not None and existing.base_digest != base_digest(jm.hook, jm):
-        raise StaleEdits("the laptop re-joined since these changes: discard or re-apply them")
+        raise StaleEdits("the video was re-joined since these changes: discard or rebase")
     return existing
 
 
@@ -101,6 +104,10 @@ def set_hook_picks(
         chapters=chapters,
     )
     new.hook.picks = validate_picks(jm, picks, edits=new)
+    if chapters and any(
+        p.dropped and p.in_hook for gm in pieces(jm, new).values() for p in gm
+    ):  # a hook clip is cut from its chapter's footage
+        raise ValueError(ERR_PICK_DROPPED)
     store_edits(jm, key, new.hook, chapters)
     return hook_view(jm, key, load_edits(key))
 

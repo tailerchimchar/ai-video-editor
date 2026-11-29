@@ -118,7 +118,8 @@ def test_put_stale_edits_409(client, v3_map):
     }
     (v3_map / "joined_t.edits.json").write_text(json.dumps(stale), encoding="utf-8")
     r = client.put(BASE + "/chapters", json={"chapters": {"r1": [{"id": "r1:p01", "end_s": -2}]}})
-    assert r.status_code == 409 and "re-joined" in r.json()["detail"]
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the video was re-joined since these changes: discard or rebase"
     assert client.get(BASE + "/chapters").json()["stale_edits"] is True
 
 
@@ -184,3 +185,15 @@ def test_storyboard_carries_the_chapters_view(client, v3_map):
     sb = client.get(BASE + "/storyboard").json()
     assert sb["chapters"]["editable"] is True and sb["chapters"]["change_count"] == 1
     assert _piece(sb["chapters"], "r1", "r1:p01")["end_s"] == -2.0
+
+
+def test_put_hook_refuses_a_pick_of_a_dropped_chapter(client, v3_map):
+    r = client.put(
+        BASE + "/chapters", json={"chapters": {"r1": [{"id": "r1:p01", "dropped": True}]}}
+    )
+    assert r.status_code == 200
+    pick = {"id": "hk000002", "chapter_id": "r1:p01", "at_s": 30.0}
+    r = client.put(BASE + "/hook", json={"picks": [RENDERED_PICK, pick]})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "that chapter is dropped: restore it first"
+    assert [p["id"] for p in _file(v3_map)["hook"]["picks"]] == ["hk000001"]  # unchanged

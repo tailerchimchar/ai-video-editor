@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from ai_video_editor.config import settings
+from ai_video_editor.league.riot_timeline import RiotTimeline, TimelineEvent
 from ai_video_editor.story import apply_edits as ae
 from ai_video_editor.story.hook_edits import (
+    EditChapter,
     EditHook,
     EditPick,
     HookEdits,
@@ -17,6 +19,7 @@ from ai_video_editor.story.hook_edits import (
     load_edits,
     save_edits,
 )
+from ai_video_editor.story.join import _load_plan
 from ai_video_editor.story.join_map import (
     JoinChapter,
     JoinGame,
@@ -24,10 +27,19 @@ from ai_video_editor.story.join_map import (
     JoinHookPick,
     JoinMap,
     JoinOptions,
+    chapter_id,
 )
 from ai_video_editor.story.planner import Chapter, StoryPlan
 from ai_video_editor.story.render import StoryRenderError
-from ai_video_editor.story.requests import Drop, Extend, StoryRequests, load_requests, save_requests
+from ai_video_editor.story.requests import (
+    Cut,
+    Drop,
+    Extend,
+    StoryRequests,
+    apply_requests,
+    load_requests,
+    save_requests,
+)
 
 R1 = "2026-11-23_2056_zeri_8-7-12"
 R2 = "2026-11-24_1010_jhin_3-1-9"
@@ -537,4 +549,217 @@ def test_apply_removes_the_stale_marker_of_an_extended_round(ws):
     r = Rec()
     r.run()
     assert not marker.exists()
+    assert [c["round"] for c in r.renders] == [R1]
+
+
+# ---- phase 2: body chapter edits (v3 map) -> managed Cut requests ----------
+
+RAW = {R1: _plan("a1"), R2: _plan("a2")}  # what the planner makes before requests
+
+
+def _tl() -> RiotTimeline:
+    evs = [TimelineEvent("kill", t - OFF, t, [], {}) for t in (116.0, 123.0)]
+    return RiotTimeline("NA1_1", "high", OFF, None, evs, [])
+
+
+def _v3_game(rnd: str, plan: StoryPlan) -> JoinGame:
+    g = _game(rnd)
+    g.rec_duration_s = 1000.0
+    g.chapters = [
+        JoinChapter(
+            title=c.title,
+            kind=c.kind,
+            video_start_s=0,
+            game_start_s=round(c.start_s - OFF, 1),
+            game_end_s=round(c.end_s - OFF, 1),
+            kills=len(c.kill_times_s),
+            deaths=len(c.death_times_s),
+            kill_times_s=[round(t - OFF, 1) for t in c.kill_times_s],
+            play_id=c.play_id,
+            id=chapter_id(rnd, c),
+            rec_start_s=c.start_s,
+            rec_end_s=c.end_s,
+            split_from=c.split_from,
+        )
+        for c in plan.chapters
+    ]
+    return g
+
+
+def _rejoin(root: Path) -> None:
+    """What a re-join writes: a v3 map of the current plans (offsets folded)."""
+    jm = _map(root)
+    jm.schema_version = 3
+    jm.games = [_v3_game(g.round, _load_plan(g.round)) for g in jm.games]
+    (root / "story" / f"{STEM}.join.json").write_text(jm.model_dump_json(), encoding="utf-8")
+
+
+@pytest.fixture
+def ws3(ws):
+    _rejoin(ws)
+    return ws
+
+
+def _cedits(root: Path, chapters: dict, picks: list[EditPick] | None = None) -> HookEdits:
+    e = HookEdits(
+        video=STEM,
+        base_digest=base_digest(_map(root).hook, _map(root)),
+        hook=EditHook(
+            picks=picks if picks is not None else [EditPick(id="A", chapter_id=f"{R1}:p1")],
+            mode="play",
+            title="T",
+        ),
+        chapters=chapters,
+    )
+    save_edits(e)
+    return e
+
+
+def _real_render(root: Path, r: Rec):
+    """A render fake that does what story-render does: the raw plan with the
+    round's requests applied."""
+
+    def render(**kw):
+        r.renders.append(kw)
+        rnd = kw["round"]
+        plan, _ = apply_requests(RAW[rnd], load_requests(root / "story" / rnd), _tl())
+        (root / "story" / rnd / "story.json").write_text(plan.model_dump_json(), encoding="utf-8")
+
+    return render
+
+
+def _run(root: Path, r: Rec):
+    return ae.apply_edits(STEM, say=r.said.append, render=_real_render(root, r), join=r.join)
+
+
+SPLIT_P2 = {
+    R1: [
+        EditChapter(id=f"{R1}:p2", end_s=-15.0),
+        EditChapter(id="abcd1234", split_from=f"{R1}:p2", rec_split_s=215.0),
+    ]
+}
+
+
+def test_apply_writes_one_cut_per_changed_chapter_and_renders_once(ws3):
+    _cedits(ws3, SPLIT_P2)
+    r = Rec()
+    _run(ws3, r)
+    [cut] = load_requests(ws3 / "story" / R1).requests
+    assert isinstance(cut, Cut) and cut.source == "clip_edit"
+    assert cut.at == 205.0  # game clock of p2's midpoint (215 - 10)
+    assert cut.windows == [(190.0, 205.0), (205.0, 220.0)]
+    assert cut.split_from == f"{R1}:p2"
+    assert load_requests(ws3 / "story" / R2).requests == []
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    plan = _load_plan(R1)
+    assert [(c.title, c.start_s, c.end_s, c.play_id) for c in plan.chapters[1:]] == [
+        ("b", 200.0, 215.0, "p2"),
+        ("b · 2", 215.0, 230.0, None),
+    ]
+    assert not edits_path(STEM).exists()
+    [(_, _, kw)] = r.joins
+    assert [(p.game, p.chapter, p.id) for p in kw["hook"]] == [(1, 1, "A")]
+
+
+def test_apply_replaces_the_cut_on_the_next_run(ws3):
+    _cedits(ws3, SPLIT_P2)
+    _run(ws3, Rec())
+    _rejoin(ws3)
+    # on the re-joined map the left piece is "R1:p2" (200..215): drop it
+    _cedits(ws3, {R1: [EditChapter(id=f"{R1}:p2", dropped=True)]})
+    r = Rec()
+    _run(ws3, r)
+    [cut] = load_requests(ws3 / "story" / R1).requests
+    assert cut.at == 205.0 and cut.windows == [(205.0, 220.0)]  # composed, never stacked
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert [(c.start_s, c.end_s) for c in _load_plan(R1).chapters] == [
+        (100.0, 130.0),
+        (215.0, 230.0),
+    ]
+
+
+def test_apply_twice_writes_nothing_and_renders_nothing(ws3, monkeypatch):
+    _cedits(ws3, SPLIT_P2)
+    _run(ws3, Rec())
+    _rejoin(ws3)
+    saved: list = []
+    real = ae.save_requests
+    monkeypatch.setattr(ae, "save_requests", lambda d, q: saved.append(d) or real(d, q))
+    # the same edits, re-folded: nothing differs from the map (a no-op entry included)
+    _cedits(ws3, {R1: [EditChapter(id=f"{R1}:p2")]})
+    r = Rec()
+    _run(ws3, r)
+    assert saved == [] and r.renders == []
+    assert len(r.joins) == 1
+
+
+def test_apply_refuses_a_dropped_chapter_the_hook_uses_before_any_render(ws3):
+    _cedits(ws3, {R1: [EditChapter(id=f"{R1}:p1", dropped=True)]})
+    r = Rec()
+    with pytest.raises(StoryRenderError, match="remove it from the hook first"):
+        _run(ws3, r)
+    assert r.renders == [] and r.joins == []
+    assert load_requests(ws3 / "story" / R1).requests == []
+    assert load_edits(STEM) is not None
+
+
+def test_apply_refuses_an_unknown_round(ws3):
+    _cedits(ws3, {"2026-01-01_0000_nobody_0-0-0": [EditChapter(id="x:p1", dropped=True)]})
+    r = Rec()
+    with pytest.raises(StoryRenderError, match="2026-01-01_0000_nobody_0-0-0"):
+        _run(ws3, r)
+    assert r.renders == []
+
+
+def test_apply_refuses_chapter_edits_on_a_v2_map(ws):
+    _cedits(ws, SPLIT_P2)
+    with pytest.raises(StoryRenderError, match="re-join on master to edit chapters"):
+        _run(ws, Rec())
+
+
+def test_apply_hook_pick_follows_the_piece_that_holds_its_start(ws3):
+    # split p1 at 108: the pick (111..125) is in the right piece
+    _cedits(
+        ws3,
+        {
+            R1: [
+                EditChapter(id=f"{R1}:p1", end_s=-22.0),
+                EditChapter(id="right001", split_from=f"{R1}:p1", rec_split_s=108.0),
+            ]
+        },
+    )
+    r = Rec()
+    _run(ws3, r)
+    [cut] = load_requests(ws3 / "story" / R1).requests
+    assert cut.windows == [(90.0, 98.0), (98.0, 120.0)]
+    [(_, _, kw)] = r.joins
+    [pick] = kw["hook"]
+    assert (pick.game, pick.chapter, pick.id) == (1, 2, "A")
+
+
+def test_apply_widens_the_cut_piece_for_a_hook_extend(ws3):
+    _cedits(
+        ws3,
+        {
+            R1: [
+                EditChapter(id=f"{R1}:p1", end_s=-22.0),
+                EditChapter(id="right001", split_from=f"{R1}:p1", rec_split_s=108.0),
+            ]
+        },
+        picks=[EditPick(id="A", chapter_id=f"{R1}:p1", end_s=10.0)],  # 111..135
+    )
+    r = Rec()
+    _run(ws3, r)
+    reqs = load_requests(ws3 / "story" / R1).requests
+    assert [type(x).__name__ for x in reqs] == ["Cut"]  # no Extend: the cut covers it
+    assert reqs[0].windows == [(90.0, 98.0), (98.0, 125.0)]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+
+
+def test_apply_hook_extend_and_chapter_cut_in_one_round(ws3):
+    _cedits(ws3, SPLIT_P2, picks=[EditPick(id="A", chapter_id=f"{R1}:p1", start_s=15.0)])
+    r = Rec()
+    _run(ws3, r)
+    kinds = sorted(type(x).__name__ for x in load_requests(ws3 / "story" / R1).requests)
+    assert kinds == ["Cut", "Extend"]
     assert [c["round"] for c in r.renders] == [R1]

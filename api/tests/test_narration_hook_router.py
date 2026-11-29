@@ -95,7 +95,8 @@ def test_put_stale_edits_409_and_delete_clears(client, joined_map):
     (joined_map / "joined_t.edits.json").write_text(json.dumps(stale), encoding="utf-8")
     body = {"picks": [{"chapter_id": "r1:p00"}]}
     r = client.put(BASE + "/hook", json=body)
-    assert r.status_code == 409 and "re-joined" in r.json()["detail"]
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the video was re-joined since these changes: discard or rebase"
     r = client.delete(BASE + "/hook")
     assert r.status_code == 200 and r.json()["dirty"] is False
     assert not (joined_map / "joined_t.edits.json").exists()
