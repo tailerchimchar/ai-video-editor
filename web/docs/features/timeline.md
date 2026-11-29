@@ -20,6 +20,7 @@ game       ▁▂▃▅▆▅▃▂▁▂▃▅ with dips under the takes, [25%]
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
 | ruler   | a labelled tick every 1–300 s (≥ 80 px apart), minor ticks between                                                                                                                                                                   | click or drag = seek / scrub                        |
 | frames  | one video frame per `every_s`; zoomed out only every n-th frame, zoomed in a frame repeats across its span                                                                                                                           | click = seek                                        |
+| chapters | joined videos with a v3 map, in place of the markers lane: one block per chapter piece as it will render (see [CHAPTERS lane](#chapters-lane-joined-videos-with-a-v3-map)); under the blocks one row of game starts, inserts and cues | click a block = select + seek; drag an edge = trim / extend |
 | markers | top row: game starts (accent, plus a hairline through every lane), chapters, inserts (dashed); bottom row: cues. Markers at the same second merge into one label; a label is cut where the next one starts, full text in the tooltip | click a marker = seek to it; click elsewhere = seek |
 | takes   | one block per take at its effective start (`start_s + offset_s`): waveform, blue border, green border = has camera, grey = muted, white outline = selected                                                                           | see below                                           |
 | game    | the video's own audio as the mix will play it: faint = original, solid = after game level, regions and the duck dip; blue band = a take is speaking; amber = level regions                                                           | see below                                           |
@@ -62,10 +63,60 @@ Rules (maths in `lib/hookTrack.ts`): an edge drag trims or extends (extend eats
 empty space, then pushes later clips; edge handles sit inside the clip); a body
 drag moves, snapping to neighbours and dropping before/after a clip by half;
 Delete / Backspace deletes and leaves space; Ctrl+S splits at the playhead
-(pieces at least 2 s); Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo. One
-selection across lanes. Shortcuts are ignored while typing or recording.
+(pieces at least 2 s); Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo (the page's
+one history, shared with the chapters). One selection across lanes. Shortcuts
+are ignored while typing or recording (`lib/editKeys.ts`).
 Markers and frames shift by `(track_end - n * 0.5) - rendered_intro`. Usage:
 [`narration.md`](./narration.md).
+
+## CHAPTERS lane (joined videos with a v3 map)
+
+`ChaptersLane.tsx` replaces the markers lane when `GET .../chapters` answers
+`editable: true` (spec `spec-clip-edits-phase2.md` §4.4, §4.5). Rules are the
+pure mirror `lib/chapterEdits.ts`; the lane only draws and calls back.
+
+```
+chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)]
+          game 2 · cue · cue                       (row under the blocks)
+```
+
+- **Blocks**: one per kept piece (`bodyLayout`), title, kill (green) and death
+  (red) ticks, the net offsets bottom right, orange outline = not rendered yet
+  (`pending`), white outline = selected. Dropped pieces are not drawn (the
+  storyboard lists them struck through with **restore**). Hatched ranges are
+  footage the mp4 does not have yet, labelled "renders on apply".
+- **Drag an edge** = trim / extend: 0.1 s steps, Shift 0.5 s; window
+  listeners, a local draft (the lane ripples live) and one `PUT .../chapters`
+  on release. Each step runs `clampChapter`: neighbours (0.5 s), the
+  recording ("no more footage"), 2 s minimum, hook clips ("a hook clip uses
+  this part"). The opening's start and the ending's end only move outward:
+  an inward drag shows a lock on that edge and the note "the opening keeps its
+  start" / "the ending keeps its end".
+- **Keys** (selected chapter, never while typing or recording): Delete /
+  Backspace drops it (refusals such as "remove it from the hook first" show in
+  the error line), Escape deselects, Ctrl+S splits at the playhead (always
+  `preventDefault`; a playhead outside the chapter gives "the playhead is
+  outside this chapter" and changes nothing). Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
+  undo / redo across hook and chapter changes alike (`lib/editHistory.ts`:
+  one history of `{picks, chapters}`, each step saves only the part it
+  changes).
+- Selecting a chapter clears the hook / take / region selection and vice
+  versa.
+- **Ripple (D20)**: with pending edits the ruler ends at the new length
+  (the header shows "→ m:ss after apply"), game markers, cues and frames
+  follow their footage (`markerLaneS`, `bodyTimeOf`; footage trimmed away is
+  not drawn) and every lane click seeks through the edits. Takes and game
+  audio stay in mp4 seconds (anchors come with the re-join). A faint second
+  playhead over the lane shows where the video is on the edited body.
+- **Preview** (`hooks/useBodyPreview.ts`, decisions in `lib/bodyPreview.ts`):
+  the lane is a list of segments; while playing, trimmed-away footage is
+  skipped by a seek and a hatched range is a hold: the video pauses (silent)
+  on the piece's nearest rendered frame for the range's length, then plays
+  on. A click in a hatched range holds there. Recording that would start in
+  a hold is refused, and a take running into one stops there, with the note
+  "renders on apply: no recording over footage the video does not have yet".
+- **Read only (v2 map)**: the markers lane stays as it was and the header says
+  "chapters: re-join on master to edit chapters".
 
 ## Game-audio regions
 
@@ -108,7 +159,8 @@ for "split at playhead".
 | `Timeline.tsx`       | viewport state (fit / zoom / scroll), wheel, toolbar, follow-the-playhead, label gutter, lane stack |
 | `Ruler.tsx`          | ticks + labels, scrub                                                                               |
 | `FrameStripLane.tsx` | sprite tiles in view                                                                                |
-| `MarkersLane.tsx`    | two marker rows, merged labels                                                                      |
+| `MarkersLane.tsx`    | two marker rows, merged labels (`MarkerRow`, `groups` reused by the CHAPTERS lane)                  |
+| `ChaptersLane.tsx`   | chapter pieces, edge drags with lock, ticks, hatched ranges, drop / split keys, sub-marker row      |
 | `TakesLane.tsx`      | take blocks, waveform envelopes per recording                                                       |
 | `TakeBlock.tsx`      | one take: canvas waveform (visible part only), nudge / trim drag                                    |
 | `GameAudioLane.tsx`  | canvas peaks as mixed, regions and their drags, Delete key                                          |
@@ -118,5 +170,6 @@ for "split at playhead".
 | `lane.ts`            | lane heights, pointer x, canvas sizing / mirror bars                                                |
 
 Pure maths lives in `src/lib/` (`timeline.ts`, `takeEdits.ts`, `waveform.ts`,
-`mixSchedule.ts`, all unit-tested); the lanes only draw a `Viewport` and call
+`mixSchedule.ts`, `hookTrack.ts`, `chapterEdits.ts`, `bodyPreview.ts`,
+`editHistory.ts`, `editKeys.ts`, all unit-tested); the lanes only draw a `Viewport` and call
 back.

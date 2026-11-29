@@ -14,7 +14,7 @@ interface MarkersLaneProps {
 }
 
 /** Markers at one second of one row, shown as a single tick. */
-interface Group {
+export interface Group {
   atS: number;
   kind: Marker["kind"];
   labels: string[];
@@ -31,7 +31,7 @@ const KIND_RANK: Marker["kind"][] = ["game", "chapter", "insert", "cue"];
 const SAME_S = 0.05;
 
 /** Sort and merge the markers that share a second (e.g. a game start and its chapter). */
-function groups(markers: Marker[]): Group[] {
+export function groups(markers: Marker[]): Group[] {
   const out: Group[] = [];
   for (const m of [...markers].sort((a, b) => a.at_s - b.at_s)) {
     const last = out[out.length - 1];
@@ -45,10 +45,58 @@ function groups(markers: Marker[]): Group[] {
   return out;
 }
 
+interface MarkerRowProps {
+  view: Viewport;
+  row: Group[];
+  top: number;
+  height: number;
+  shiftS: number;
+  onSeek: (s: number) => void;
+}
+
+/** One row of merged marker labels; a label is cut where the next one starts. */
+export function MarkerRow({ view, row, top, height, shiftS, onSeek }: MarkerRowProps) {
+  return (
+    <>
+      {row.map((g, i) => {
+        const x = sToPx(view, g.atS);
+        const next = row[i + 1];
+        const nextX = next ? sToPx(view, next.atS) : view.widthPx;
+        if (x > view.widthPx || nextX < 0) return null;
+        return (
+          <button
+            key={`${top}-${g.atS}`}
+            type="button"
+            title={`${mmss(g.atS - shiftS)} · ${g.labels.join(" · ")}`}
+            className={cn(
+              "absolute truncate border-l pl-1 text-left font-mono text-[10px] hover:text-text-primary",
+              KIND_STYLE[g.kind],
+            )}
+            style={{
+              left: x,
+              top,
+              height,
+              lineHeight: `${height}px`,
+              maxWidth: Math.max(3, nextX - x - 2),
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSeek(g.atS - shiftS);
+            }}
+          >
+            {g.labels.join(" · ")}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
 /**
  * Two rows: chapters, game starts and inserts on top, cues below. Each
  * label is cut where the next one in its row starts (full text in the
- * tooltip). Click a marker or the lane = seek.
+ * tooltip). Click a marker or the lane = seek. (With editable chapters the
+ * CHAPTERS lane takes this place: `ChaptersLane`.)
  */
 export const MarkersLane = memo(function MarkersLane({
   view,
@@ -71,38 +119,17 @@ export const MarkersLane = memo(function MarkersLane({
       style={{ height: LANE_HEIGHT.markers }}
       onPointerDown={(e) => onSeek(Math.max(0, pxToS(view, laneX(e, e.currentTarget)) - shiftS))}
     >
-      {rows.map((row, r) =>
-        row.map((g, i) => {
-          const x = sToPx(view, g.atS);
-          const next = row[i + 1];
-          const nextX = next ? sToPx(view, next.atS) : view.widthPx;
-          if (x > view.widthPx || nextX < 0) return null;
-          return (
-            <button
-              key={`${r}-${g.atS}`}
-              type="button"
-              title={`${mmss(g.atS - shiftS)} · ${g.labels.join(" · ")}`}
-              className={cn(
-                "absolute truncate border-l pl-1 text-left font-mono text-[10px] hover:text-text-primary",
-                KIND_STYLE[g.kind],
-              )}
-              style={{
-                left: x,
-                top: r * rowH,
-                height: rowH,
-                lineHeight: `${rowH}px`,
-                maxWidth: Math.max(3, nextX - x - 2),
-              }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onSeek(g.atS - shiftS);
-              }}
-            >
-              {g.labels.join(" · ")}
-            </button>
-          );
-        }),
-      )}
+      {rows.map((row, r) => (
+        <MarkerRow
+          key={r}
+          view={view}
+          row={row}
+          top={r * rowH}
+          height={rowH}
+          shiftS={shiftS}
+          onSeek={onSeek}
+        />
+      ))}
     </div>
   );
 });

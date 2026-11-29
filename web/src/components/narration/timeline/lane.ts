@@ -8,6 +8,7 @@ export const LANE_HEIGHT = {
   frames: 48,
   hook: 56,
   markers: 32,
+  chapters: 60,
   takes: 56,
   game: 56,
 } as const;

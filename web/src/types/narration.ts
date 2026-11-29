@@ -270,6 +270,8 @@ export interface Storyboard {
   outro_s: number;
   hook: HookView;
   games: StoryboardGame[];
+  /** The body chapters with their edits (as GET /chapters); absent from an older API. */
+  chapters?: ChaptersView;
 }
 
 /*
@@ -368,4 +370,9 @@ export interface ChaptersView {
   edits_digest: string | null;
   /** Map chapters with a pending piece (a split counts once). */
   change_count: number;
+}
+
+/** PUT /chapters body: round → chapter edits (replaces every round). */
+export interface ChaptersBody {
+  chapters: Record<string, EditChapter[]>;
 }

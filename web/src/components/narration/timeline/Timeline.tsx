@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { usePlayhead } from "@/hooks/usePlayhead";
 import { useVideoClock } from "@/hooks/useVideoClock";
 import { cn } from "@/lib/cn";
+import { bodyTimeOf, markerLaneS } from "@/lib/bodyPreview";
 import { layout, trackTimeOf } from "@/lib/hookTrack";
 import { mmss } from "@/lib/time";
 import { clampScroll, fit, sToPx, zoomAround, type Viewport } from "@/lib/timeline";
@@ -15,6 +16,7 @@ import type {
   Take,
   TakeEdit,
 } from "@/types/narration";
+import { ChaptersLane, type ChapterTrackProps } from "./ChaptersLane";
 import { FrameStripLane } from "./FrameStripLane";
 import { GameAudioLane } from "./GameAudioLane";
 import { HookLane, type HookTrackProps } from "./HookLane";
@@ -50,14 +52,22 @@ interface TimelineProps {
 
   /** A joined video with a hook block: the hook lane, and the video after it slides. */
   hook?: HookTrackProps;
+  /**
+   * The body chapters of a joined video. Editable (v3 map): the CHAPTERS
+   * lane replaces the markers lane and the body ripples; read only (v2
+   * map): the markers lane stays, with the note.
+   */
+  chapters?: ChapterTrackProps;
 }
 
-function lanesOf(withHook: boolean): { label: string; height: number }[] {
+function lanesOf(withHook: boolean, chapterLane: boolean): { label: string; height: number }[] {
   return [
     { label: "", height: LANE_HEIGHT.ruler },
     { label: "frames", height: LANE_HEIGHT.frames },
     ...(withHook ? [{ label: "hook", height: LANE_HEIGHT.hook }] : []),
-    { label: "markers", height: LANE_HEIGHT.markers },
+    chapterLane
+      ? { label: "chapters", height: LANE_HEIGHT.chapters }
+      : { label: "markers", height: LANE_HEIGHT.markers },
     { label: "takes", height: LANE_HEIGHT.takes },
     { label: "game", height: LANE_HEIGHT.game },
   ];
@@ -80,7 +90,13 @@ const FOLLOW_AT = 0.9;
  * canvases redraw only when the viewport or their data changes.
  */
 export function Timeline(props: TimelineProps) {
-  const { hook } = props;
+  const { hook, chapters } = props;
+  // Editable chapters: the body ripples (lib/chapterEdits.ts `bodyLayout`);
+  // markers and frames follow their footage, the ruler shows the new length.
+  const chapterLane = !!chapters?.rules;
+  const bodyLay = chapterLane ? chapters?.lay : undefined;
+  const bodySegs = chapterLane ? chapters?.segs : undefined;
+  const bodyEdited = !!bodyLay && !!chapters?.chapters.dirty;
   // The hook lane is in track seconds: the video after the rendered intro
   // (frames, markers) slides by `shift` = (track end - n swipes) - rendered
   // intro, 0 for an unchanged hook (lib/hookTrack.ts `layout`).
@@ -93,8 +109,13 @@ export function Timeline(props: TimelineProps) {
   );
   const shiftS = hookLay?.shift ?? 0;
   const introS = hookView?.rendered_intro_s ?? 0;
-  const durationS = props.durationS > 0 ? props.durationS + Math.max(0, shiftS) : 0;
-  const lanes = lanesOf(!!hook);
+  // The lane's length: the body as it will render, the hook's shift after the intro.
+  const laneEndS =
+    props.durationS > 0 ? (bodyEdited ? bodyLay!.totalS : props.durationS) + shiftS : 0;
+  // The view also reaches the mp4's end: takes and game audio stay in mp4 seconds.
+  const durationS =
+    props.durationS > 0 ? Math.max(props.durationS + Math.max(0, shiftS), laneEndS) : 0;
+  const lanes = lanesOf(!!hook, chapterLane);
   const playheadS = usePlayhead(props.video);
   const { playing } = useVideoClock(props.video);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -170,16 +191,49 @@ export function Timeline(props: TimelineProps) {
   // With the hook lane, a marker inside the rendered intro is replaced by the
   // lane; the others slide with the video.
   const withHook = !!hook;
-  const markers = useMemo(
-    () =>
-      withHook
-        ? props.markers
-            .filter((m) => m.at_s >= introS)
-            .map((m) => ({ ...m, at_s: m.at_s + shiftS }))
-        : props.markers,
-    [props.markers, withHook, introS, shiftS],
+  const markers = useMemo(() => {
+    const kept = withHook ? props.markers.filter((m) => m.at_s >= introS) : props.markers;
+    const out: Marker[] = [];
+    for (const m of kept) {
+      const at = bodyLay && bodySegs ? markerLaneS(m.at_s, m.kind, bodyLay, bodySegs) : m.at_s;
+      if (at !== null) out.push({ ...m, at_s: at + (withHook ? shiftS : 0) });
+    }
+    return out;
+  }, [props.markers, withHook, introS, shiftS, bodyLay, bodySegs]);
+  // The CHAPTERS lane draws the chapters itself; the rest stays as a row under them.
+  const subMarkers = useMemo(
+    () => (chapterLane ? markers.filter((m) => m.kind !== "chapter") : markers),
+    [markers, chapterLane],
   );
   const gameMarkers = useMemo(() => markers.filter((m) => m.kind === "game"), [markers]);
+  // Ruler, frames and markers seek in body seconds: through the chapter edits when there are any.
+  const onSeek = props.onSeek;
+  const onSeekBody = chapters?.onSeekBody;
+  const seekLane = useMemo(
+    () => (chapterLane && onSeekBody ? onSeekBody : onSeek),
+    [chapterLane, onSeekBody, onSeek],
+  );
+  // Frames follow their footage when the body is edited (null = trimmed away).
+  const placeFrame = useMemo(
+    () =>
+      bodyEdited && bodySegs
+        ? (v: number) => {
+            if (withHook && v < introS) return v + shiftS;
+            const b = bodyTimeOf(v, bodySegs);
+            return b === null ? null : b + shiftS;
+          }
+        : undefined,
+    [bodyEdited, bodySegs, withHook, introS, shiftS],
+  );
+  let chapterPlayheadS: number | null = null;
+  if (bodySegs && bodyEdited) {
+    if (chapters?.holdLaneS != null) chapterPlayheadS = chapters.holdLaneS + shiftS;
+    else if (!withHook || playheadS >= introS) {
+      const b = bodyTimeOf(playheadS, bodySegs);
+      chapterPlayheadS = b === null ? null : b + shiftS;
+    }
+  }
+  const chapterLaneTop = LANE_HEIGHT.ruler + LANE_HEIGHT.frames + (withHook ? LANE_HEIGHT.hook : 0);
   const hookPlayheadS = hookView && hookLay ? trackTimeOf(playheadS, hookLay, hookView) : null;
 
   return (
@@ -188,7 +242,13 @@ export function Timeline(props: TimelineProps) {
         <span>takes · {props.takes.length}</span>
         <span className="text-text-dim">
           {mmss(playheadS)} / {mmss(props.durationS)}
+          {bodyEdited && laneEndS > 0 && Math.abs(laneEndS - props.durationS) > 0.05
+            ? ` → ${mmss(laneEndS)} after apply`
+            : ""}
         </span>
+        {chapters && !chapters.rules && chapters.chapters.note && (
+          <span className="text-text-dim">chapters: {chapters.chapters.note}</span>
+        )}
         <span className="ml-auto hidden text-text-dim md:inline">
           wheel = pan · ctrl+wheel = zoom
         </span>
@@ -238,12 +298,18 @@ export function Timeline(props: TimelineProps) {
         >
           {view ? (
             <>
-              <Ruler view={view} durationS={durationS} shiftS={shiftS} onSeek={props.onSeek} />
+              <Ruler
+                view={view}
+                durationS={bodyEdited ? laneEndS : durationS}
+                shiftS={shiftS}
+                onSeek={seekLane}
+              />
               <FrameStripLane
                 view={view}
                 frames={props.frames}
                 shiftS={shiftS}
-                onSeek={props.onSeek}
+                placeS={placeFrame}
+                onSeek={seekLane}
               />
               {hook && (
                 <HookLane
@@ -254,7 +320,17 @@ export function Timeline(props: TimelineProps) {
                   onSeek={props.onSeek}
                 />
               )}
-              <MarkersLane view={view} markers={markers} shiftS={shiftS} onSeek={props.onSeek} />
+              {chapters && chapterLane ? (
+                <ChaptersLane
+                  {...chapters}
+                  viewport={view}
+                  offsetS={shiftS}
+                  subMarkers={subMarkers}
+                  disabled={!!props.disabled}
+                />
+              ) : (
+                <MarkersLane view={view} markers={markers} shiftS={shiftS} onSeek={seekLane} />
+              )}
               <TakesLane
                 view={view}
                 takes={props.takes}
@@ -274,8 +350,11 @@ export function Timeline(props: TimelineProps) {
                 mix={props.mix}
                 onRegionsChange={props.onRegionsChange}
                 onSeek={props.onSeek}
-                deselect={!!hook?.selectedId}
-                onSelectRegion={() => hook?.onSelect(null)}
+                deselect={!!hook?.selectedId || !!chapters?.selectedId}
+                onSelectRegion={() => {
+                  hook?.onSelect(null);
+                  chapters?.onSelect(null);
+                }}
               />
               {gameMarkers.map((m) => {
                 const x = sToPx(view, m.at_s);
@@ -296,6 +375,17 @@ export function Timeline(props: TimelineProps) {
                     left: sToPx(view, hookPlayheadS),
                     top: LANE_HEIGHT.ruler + LANE_HEIGHT.frames,
                     height: LANE_HEIGHT.hook,
+                  }}
+                />
+              )}
+              {chapterPlayheadS !== null && Math.abs(chapterPlayheadS - playheadS) > 0.05 && (
+                <div
+                  className="pointer-events-none absolute z-20 w-px bg-text-primary opacity-60"
+                  title="the playhead on the chapters as they will render"
+                  style={{
+                    left: sToPx(view, chapterPlayheadS),
+                    top: chapterLaneTop,
+                    height: LANE_HEIGHT.chapters,
                   }}
                 />
               )}
