@@ -13,7 +13,8 @@ All times are video seconds. `{kind}/{key}` names the video (`story/<round>`,
 - **Take**: `id`, `start_s`, `duration_s`, `media` (file in `takes/`),
   `has_camera`, `created_at`; v2: `media_in_s` (where in the recording it
   plays from), `offset_s` (nudge, -3..3), `gain` (0..4], `muted`. Effective
-  start = `start_s + offset_s`. Minimum length 0.3 s.
+  start = `start_s + offset_s`. Minimum length 0.3 s. `anchor` (joined
+  videos with a v3 map, else null): see Take anchors.
 - **AudioMix**: `narration_gain` (1.0), `duck_threshold` (0.02), `duck_ratio`
   (8, 1..20), `duck_attack_ms` (20), `duck_release_ms` (400), `game_gain`
   (1.0, 0..2).
@@ -26,7 +27,11 @@ All times are video seconds. `{kind}/{key}` names the video (`story/<round>`,
   video's intro length when the first take was recorded or at the last relock).
 - `SessionView` (every session route returns it): `session`, `video_url`,
   `game`, `stale`, `camera_px`, `default_camera_px`, `export_url`,
-  `narration_url`, `suggested_shift_s`, `markers`.
+  `narration_url`, `suggested_shift_s`, `markers`, `over_removed` (take ids
+  whose anchor no longer resolves in the current map). `video_url` ends in
+  `?v=<size>-<mtime_ns>` (the current fingerprint), so a re-join that rewrites
+  the mp4 under the same name changes the URL and the browser fetches the new
+  render instead of its cached copy.
 
 Stale = the video file's fingerprint (size + mtime_ns) differs from
 `session.video_fingerprint`. `suggested_shift_s` = current `intro_s` minus
@@ -52,9 +57,13 @@ Unknown kind or key: 404; bad characters in kind/key: 422 (all routes).
 | PUT `/camera-regions` | list of CameraRegion (replaces all) | SessionView | 422 overlap |
 | POST `/relock` | `{shift_s}` (optional, default 0) | SessionView | |
 | GET `/hook` | | HookView: the hook track (saved edits if any, else what is rendered); each pick carries `rendered_rec_start_s` / `rendered_rec_end_s` (what the mp4 shows, null for a new piece) | 404 no hook data (not a joined video, or a map older than v2), 422 unreadable edits file |
-| PUT `/hook` | `{picks, mode?, title?}` (whole list) | HookView | 404, 409 stale (laptop re-joined since), 422 bad picks or an unreadable edits file |
-| DELETE `/hook` | | HookView (edits file removed) | 404 |
-| GET `/storyboard` | | games and chapters (`id`, kind, game-clock window, `video_start_s`, kill/death times, `in_hook`, `has_hook_window`, `hook_len_s`) plus the hook view | 404, 422 unreadable edits file |
+| PUT `/hook` | `{picks, mode?, title?}` (whole list) | HookView | 404, 409 stale (re-joined since: "discard or rebase"), 422 bad picks or an unreadable edits file |
+| DELETE `/hook` | | HookView (hook back to rendered; chapter edits stay, the file goes when nothing is left; a stale or unreadable file is removed whole) | 404 |
+| GET `/chapters` | | ChaptersView: per game the chapter pieces with the saved edits applied, limits, protection, `in_hook`, `gained`; `change_count` (a split counts once); a v2 map gives `editable: false` and `note` | 404 as `/hook`, 422 unreadable edits file |
+| PUT `/chapters` | `{chapters: {round: [EditChapter...]}}` (whole part) | ChaptersView (values clamped); keeps the hook part | 404, 409 stale, 422 bad entry (the message names the id or the rule) or a v2 map (`note`) |
+| DELETE `/chapters` | | ChaptersView (chapter edits discarded; hook edits stay) | 404, 409 stale |
+| POST `/edits/rebase` | | `{hook: HookView, chapters: ChaptersView, kept, dropped: [{kind: "hook"\|"chapter", id, round, reason}]}`: the edits file carried over to the current join (see Chapter edits, Rebase) | 404 no hook data or "no edits file", 422 unreadable edits file |
+| GET `/storyboard` | | games and chapters (`id`, kind, game-clock window, `video_start_s`, kill/death times, `in_hook`, `has_hook_window`, `hook_len_s`) plus the hook view and `chapters` (the ChaptersView) | 404, 422 unreadable edits file |
 | POST `/export` | `{force}` (optional) | `{job_id}` (job type `narration_export`) | 422 no takes or all takes muted (muted takes are left out of the export), 409 stale unless forced |
 
 Marker kinds: `chapter`, `game`, `cue`, `insert`.
@@ -102,7 +111,41 @@ dropped. Each piece is overlaid only while it lasts, corners rounded if
 `POST /relock` accepts the video as it is now: new fingerprint, new
 `pinned_intro_s`. With `shift_s`, every take `start_s` and every region moves
 by it first (clamped at 0; regions ending before 0 are dropped). The page
-offers `suggested_shift_s` when a re-render lengthened the intro.
+offers `suggested_shift_s` when a re-render lengthened the intro. On a joined
+video with a v3 map, anchored takes ignore `shift_s` and go to their anchor
+instead (Take anchors); regions and takes without an anchor still take the
+uniform shift. Story rounds and v1/v2 maps: uniform shift only, as before.
+
+## Take anchors (joined videos, v3 map)
+
+Spec: `docs/specs/spec-clip-edits-phase2.md` §4.8. Code: `narration/anchors.py`
+(pure), `service.py` (backfill, relock). Each take remembers the footage its
+`start_s` sits on, so a re-join that moves, splits, trims or drops chapters
+relocks every take onto its own footage.
+
+- `TakeAnchor`: `{chapter_id, offset_s, hook, round, rec_s}`. A chapter
+  anchor: `chapter_id` = the chapter's map id, `offset_s` = seconds after its
+  `video_start_s`, `rec_s` = the recording second of that point
+  (`rec_start_s + offset_s`). A hook anchor (`hook: true`): `chapter_id` =
+  the hook pick id, `offset_s` into its piece, `rec_s` null. A take over a
+  card, a swipe, the outro or past the end has no anchor (`null`).
+- When: a new take (and a take moved, split or trimmed by a punch-in) is
+  anchored on the current map. Loading a session backfills takes without an
+  anchor from the current map, saved once, only when the session is not
+  stale (an old video's takes would anchor to the wrong footage).
+- Relock places each anchored take (other fields kept) at, first match wins:
+  hook: the pick with that id at the same offset (inside its piece); chapter:
+  the chapter with that id at `rec_s - rec_start_s` (the same footage even if
+  its start moved) → the chapter of the same round whose recording window
+  holds `rec_s` (a split piece, or a chapter whose id changed because its
+  start was trimmed) → none. A placed take is re-anchored on the new map.
+- `over_removed`: anchored takes that resolve nowhere (chapter dropped, or
+  that footage trimmed away; also a hook pick removed). They keep their
+  `start_s` and old anchor, so they stay flagged until moved (PATCH
+  `start_s` re-anchors), re-recorded or deleted. The view computes it on
+  every read, so before a relock it previews what the re-join removed.
+- A dropped chapter whose footage a neighbour now covers (extended into it)
+  resolves to the neighbour by `rec_s`: the footage is still in the video.
 
 ## Targets (`narration/targets.py`)
 
@@ -132,6 +175,8 @@ exporter through FastAPI dependencies so tests can swap them.
 - `narration_export`: mix to `narrated.mp4` (waits for the job).
 
 - `hook_picks_get` / `hook_picks_set` / `hook_picks_reset`: read, replace, discard the hook track of a joined video.
+- `chapter_edits_get` / `chapter_edits_set`: read and replace the body chapter edits of a joined video (`{}` discards them).
+- `edits_rebase`: after a 409, carry the saved hook and chapter edits over to the current join; returns what was left out.
 - `storyboard_get`: the video as games and chapters (chapter ids for picks).
 - `story_join(apply_edits="<stem>", force_edits=)`: applies the saved hook edits (PC after `story-pull`, or laptop).
 
@@ -170,8 +215,8 @@ the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.
   and delete leave empty space; overlaps are pushed later. Empty space is an
   editor thing: the join (either machine) puts the clips back to back in `at_s` order.
 - Errors: 404 no hook data (needs a v2 join map with a `hook` block), 409 when
-  the map changed since the edits (`stale_edits`; discard with DELETE, or
-  `--force-edits` is passed on apply), 422 for bad picks on PUT (unknown
+  the map changed since the edits (`stale_edits`; discard with DELETE, rebase
+  with POST `/edits/rebase`, or `--force-edits` is passed on apply), 422 for bad picks on PUT (unknown
   `chapter_id`, duplicate pick `id`) and for an unreadable edits file on PUT,
   GET `/hook` and GET `/storyboard`; offsets past the neighbouring chapters
   are clamped, not refused.
@@ -190,6 +235,77 @@ the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.
   edits file is deleted after. The new map is v2: `hook` block (base windows
   in recording seconds, events, `at_s`, folded offsets) and `hook_rec_*` on
   every chapter with kills or deaths that is long enough for a hook, so
-  chapters can be added to the hook later.
+  chapters can be added to the hook later. Joins with a hook now write v3:
+  each chapter also carries its `id` (as `chapter_id_of`), its recording
+  window `rec_start_s` / `rec_end_s`, `video_end_s` (where its footage ends
+  in the mp4, before the next chapter's card) and `split_from`, and each game
+  `rec_duration_s` (the source recording's length, null when the VOD is not on
+  the machine that joined). v2 maps still load (the new fields are null).
 - A join map from before this feature has no hook block: the page shows
   markers only until the laptop re-joins on this branch.
+
+## Chapter edits (joined videos)
+
+Spec: `docs/specs/spec-clip-edits-phase2.md`. The body chapters of each game trim,
+extend, split and drop like the hook clips. Code: `story/chapter_edits.py` (pure
+rules, mirrored in `web/src/lib/chapterEdits.ts`, both tested against
+`api/tests/fixtures/chapter_edits_golden.json`), `narration/chapter_service.py`
+(use-cases).
+
+- File: the same `<stem>.edits.json`, `schema_version` 2, gains
+  `chapters: {round: [{id, start_s, end_s, dropped, split_from, rec_split_s}]}`.
+  Offsets are net from the chapter's window in the map (`+start_s` = starts
+  earlier, `+end_s` = ends later); a split's right piece has a new 8-hex `id`,
+  `split_from` and `rec_split_s`. A version 1 file reads with no chapter edits.
+  Every write keeps the other part (PUT `/hook` keeps `chapters`, PUT
+  `/chapters` keeps `hook`); the file is removed only when the hook is the
+  rendered one and there are no chapter edits.
+- Rules (clamped on PUT, not refused): per game the opening keeps its start and
+  the ending keeps its end (outward only, never dropped; after a split the outer
+  piece keeps it), edges stop 0.5 s before the next kept chapter and at
+  `[0, rec_duration_s]`, every piece at least 2 s, a hook clip's window stays
+  inside its chapter. Refused (422): unknown round or id, a protected drop, a
+  drop or split the hook uses.
+- Needs a v3 join map: for a v3 map `base_digest` also covers every chapter's
+  id and recording window (a v2 map keeps the hook-only digest, so old edits
+  files are not stale). On a v2 map the view is read only: "re-join on master
+  to edit chapters".
+- Applied with `story-join --apply-edits <stem>` (`story/apply_edits.py`), on the
+  PC after `story-pull`:
+  - Refused before any render: chapter edits on a v2 map ("re-join on master to
+    edit chapters"), a round the map lacks, a dropped chapter a hook pick uses
+    ("remove it from the hook first"; PUT `/hook` refuses such a pick too: "that
+    chapter is dropped: restore it first"). Digest mismatch: as for the hook.
+  - Each changed chapter becomes ONE managed request in its round's
+    `requests.json`: `{"kind": "cut", "at": <game clock inside the chapter>,
+    "windows": [[start, end], ...], "split_from": <chapter id>, "source":
+    "clip_edit"}`, "the chapter at `at` becomes exactly these windows" (the kept
+    pieces, chronological; all dropped = `[]` = the chapter goes). Cuts run last
+    in `apply_requests`, after effects; touching pieces stay separate chapters,
+    footage outside the old chapter gets its kills and deaths from the timeline,
+    a window that runs into another chapter stops 0.5 s short (with a warning).
+  - Managed per planner chapter: a chapter an earlier apply already cut (the
+    map shows its pieces) gets that Cut's windows rewritten, never a second
+    Cut; a chapter that matches the map gets nothing. So applying unchanged
+    (re-folded) edits writes nothing and renders nothing. A hook clip that runs
+    past a cut piece widens that window instead of adding an `Extend`.
+  - Every touched round re-renders once, then the join writes a v3 map with the
+    offsets folded in and the edits file is deleted. Split pieces after the
+    first have no play id, so their ids are `<round>:<kind>@<start>` (unique by
+    start) and they carry `split_from`; a hook pick of a split chapter follows
+    the piece that holds its start.
+  - Touching pieces split one chapter's kills and deaths: an event exactly on
+    the split point belongs to the later piece only (each piece owns
+    `[start, end)`, the last one `[start, end]`).
+- Rebase (spec §4.9, `story/rebase_edits.py`): POST `/edits/rebase` (MCP
+  `edits_rebase`) answers the 409 after a re-join for another reason. It keeps
+  every hook pick whose `chapter_id` still has a base window and every chapter
+  entry whose id is still a map chapter, or whose `split_from` chain reaches one
+  with `rec_split_s` inside it; a piece cut from a left-out piece goes too. What
+  is kept is clamped by the save rules one entry at a time, so an entry today's
+  rules refuse (a drop the hook now uses, a split too close to an edge) is left
+  out alone with the rule as its reason. The file is written against the
+  current `base_digest` (removed when nothing differs from the render). No
+  silent merge: `dropped` lists each left-out edit with its reason, `kept`
+  counts the picks and chapter entries carried over. A v2 map keeps the hook
+  and leaves out every chapter entry ("re-join on master to edit chapters").

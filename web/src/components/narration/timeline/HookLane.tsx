@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cn } from "@/lib/cn";
+import { blocksBrowser, editKeyOf } from "@/lib/editKeys";
 import {
   applyTrim,
   baseOf,
@@ -31,8 +32,6 @@ export interface HookTrackProps {
   onSelect: (pickId: string | null) => void;
   /** One saved change: the whole new track. */
   onChange: (clips: TrackClip[]) => void;
-  onUndo: () => void;
-  onRedo: () => void;
   /** A short message under the timeline (null clears it). */
   onNote: (message: string | null) => void;
 }
@@ -52,18 +51,14 @@ const PAD_Y = 4;
 /** After a click-seek, the video is still "at" that track second within this. */
 const SEEK_TOL_S = 0.05;
 
-const isTyping = (t: EventTarget | null) => {
-  const el = t as HTMLElement | null;
-  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-};
-
 /**
  * The hook as a track of clips, in track seconds (swipes not counted).
  * Drag an edge = trim / extend (Shift snaps 0.5 s); drag the body = move
  * (ghost + snap); click = select + seek. Keys: Delete / Backspace delete the
- * selected clip (its place stays empty), Escape deselects, Ctrl+Z undo,
- * Ctrl+Shift+Z / Ctrl+Y redo, Ctrl+S split at the playhead. A drag draws a
- * local draft and saves once on release.
+ * selected clip (its place stays empty), Escape deselects, Ctrl+S split at
+ * the playhead (`lib/editKeys.ts`); Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y are the
+ * page's (one history with the chapters). A drag draws a local draft and
+ * saves once on release.
  */
 export const HookLane = memo(function HookLane(props: HookLaneProps) {
   const { view: vp, hook, clips, extra, storyboard, selectedId } = props;
@@ -91,25 +86,17 @@ export const HookLane = memo(function HookLane(props: HookLaneProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const { props: p, clips: cs } = live.current;
-      const ctrl = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
-      if (ctrl && key === "s") e.preventDefault(); // never the browser's save dialog
-      if (p.disabled || isTyping(e.target)) return;
-      if (ctrl && key === "z" && !e.shiftKey) {
-        e.preventDefault();
-        p.onUndo();
-      } else if (ctrl && ((key === "z" && e.shiftKey) || key === "y")) {
-        e.preventDefault();
-        p.onRedo();
-      } else if (ctrl && key === "s") {
+      if (blocksBrowser(e)) e.preventDefault(); // never the browser's save dialog
+      const action = editKeyOf(e, p.disabled);
+      if (action === "split") {
         splitSelected(p, cs);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && p.selectedId) {
+      } else if (action === "delete" && p.selectedId) {
         if (!cs.some((c) => c.id === p.selectedId)) return;
         e.preventDefault();
         p.onNote(null);
         p.onChange(removeClip(cs, p.selectedId));
         p.onSelect(null);
-      } else if (e.key === "Escape" && p.selectedId) {
+      } else if (action === "escape" && p.selectedId) {
         p.onSelect(null);
       }
     };

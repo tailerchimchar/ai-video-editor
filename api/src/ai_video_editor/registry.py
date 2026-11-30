@@ -359,6 +359,9 @@ _PLUMBING_TOOLS = frozenset(
         "hook_picks_get",
         "hook_picks_set",
         "hook_picks_reset",
+        "chapter_edits_get",
+        "chapter_edits_set",
+        "edits_rebase",
         "storyboard_get",
     }
 )

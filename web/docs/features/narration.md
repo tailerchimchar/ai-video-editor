@@ -68,9 +68,11 @@ The **hook** lane is a track of clips. Nothing renders on the PC: edits save to
 - The **storyboard** panel lists every game's chapters (title, game clock);
   a play chapter outside the hook has **add to the hook** (it lands in the
   first empty space that fits, else at the end of the track).
-- The **changes** badge shows the laptop command and the file path (copy the
-  file to the laptop by hand: manual sync for now), **close the empty spaces**
-  and **discard all changes**.
+- The **changes** badge ("N hook changes, M chapter changes · apply on this PC
+  ▾") lists both kinds of changes, the commands that apply them on this PC
+  (`uv run story-join --apply-edits <stem>` then `uv run story-push <stem>`,
+  with **copy**), the edits file path, **close the empty spaces** and **discard
+  all changes** (`DELETE .../hook` then `DELETE .../chapters`; one undo step).
 - With nothing selected the **storyboard** panel also shows the whole video as
   JSON (open it with its header), read-only until **write**; apply takes
   `hook.picks` only.
@@ -78,17 +80,58 @@ The **hook** lane is a track of clips. Nothing renders on the PC: edits save to
   base window with the offsets the last apply folded in (`rendered_rec_*`);
   a new piece says "not in the video yet".
 - If the hook data cannot be read (a corrupt edits file), the error shows
-  under the timeline with **discard**.
+  under the timeline with **discard**. When the video was re-joined since the
+  changes were saved (409) the line says "the video was re-joined since these
+  changes: discard or rebase" with **rebase** next to **discard**: rebase keeps
+  every hook clip and chapter change whose chapter is still in the video
+  (`POST .../edits/rebase`), saves them against the new join and says
+  "rebased: N kept, M left out"; click it to see what was left out and why.
+  The rebase is one undo step (hook and chapters together).
 - Markers and the frame strip slide by `(track_end - n * 0.5) - rendered_intro`
   so an unchanged hook sits exactly on the rendered video. A joined video
   rendered before this feature shows markers only (no hook lane) until the
   laptop re-joins on this branch.
+
+### Editing the chapters (joined videos with a v3 map)
+
+The markers lane becomes the **CHAPTERS** lane: every chapter of every game
+trims, extends, splits and drops like a hook clip, with the same keys and the
+same undo history ([`timeline.md`](./timeline.md#chapters-lane-joined-videos-with-a-v3-map)).
+The edits save in the same `<stem>.edits.json` (`PUT .../chapters`) and are
+applied on this PC with `story-join --apply-edits <stem>`.
+
+- **Drag an edge** = trim or extend (0.1 s, Shift 0.5 s). Per game the
+  opening keeps its start and the ending keeps its end: they only move
+  outward (a lock and the note on an inward drag) and cannot be dropped;
+  after a split the outer piece keeps that.
+- **Delete / Backspace** drops the selected chapter, **Ctrl+S** splits it at
+  the playhead, **Escape** deselects; **Ctrl+Z** / **Ctrl+Shift+Z** /
+  **Ctrl+Y** undo and redo hook and chapter changes in one history.
+- The video ripples: a longer chapter pushes everything after it, a shorter
+  or dropped one pulls it in, and the ruler shows the new length. Playing
+  skips trimmed footage; footage an extend adds is not in the video yet: it
+  is hatched ("renders on apply") and the player holds a frame, muted, for
+  its length. No recording over it.
+- The **storyboard** panel lists each game's chapter pieces with their window
+  as edited and what changed ("starts 2 s earlier · ends 3.5 s sooner",
+  "split at 4:12"); a dropped one is struck through with **restore**. Its JSON
+  write also takes `chapters` (round → edits) and saves them with
+  `PUT .../chapters`.
+- A v2 map (joined before this feature) keeps the markers lane and says
+  "re-join on master to edit chapters"; the hook lane works as before.
 
 If the video was re-rendered after you recorded, the page shows **stale**.
 When the API knows how much longer the video got before the games (a new
 hook), **shift takes by Δ s and relock** moves every take and region by that
 much and relocks. **relock takes** keeps them where they are, **delete all
 takes** starts over. Export is refused until you pick one.
+
+On a joined video whose chapters were edited and re-joined, each take
+remembers the chapter it starts over and relocks onto the same footage. A
+take whose footage the re-join removed (its chapter dropped or trimmed away)
+is drawn **red** with "this take is over footage the re-join removed: move,
+re-record or delete it" (its tooltip and the take panel) until you move it,
+record over it or delete it.
 
 ## Editor suggestions (story videos only)
 
@@ -140,11 +183,19 @@ recording. The browser duck is an approximation; the export is the reference.
 | `src/lib/regions.ts`                         | pure: clamp game-audio regions to the video's end                                        |
 | `src/lib/hookTrack.ts`                       | pure hook track maths: settle, trim, drop, split, layout, seek, changes                  |
 | `src/lib/history.ts`                         | pure undo / redo history                                                                 |
-| `src/hooks/useHookPicks.ts`                  | hook picks query + optimistic save, undo history, discard                                |
+| `src/lib/editHistory.ts`                     | pure: one history of `{picks, chapters}`, which part a step changed, `travel`            |
+| `src/lib/editKeys.ts`                        | pure: the editing keys (undo, redo, split, delete, escape) and the typing guard          |
+| `src/lib/chapterEdits.ts`                    | pure chapter rules (mirror of `story/chapter_edits.py`), body layout, seek, changes text |
+| `src/lib/bodyPreview.ts`                     | pure: the edited body as play / hold segments, seeks, what the player does next          |
+| `src/hooks/useEditHistory.ts`                | the page's one undo history                                                              |
+| `src/hooks/useUndoKeys.ts`                   | Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y for the page                                              |
+| `src/hooks/useHookPicks.ts`                  | hook picks query + optimistic save into the shared history, discard                      |
+| `src/hooks/useChapterEdits.ts`               | chapters query + rules-first optimistic save (trim, split, drop, restore), discard       |
+| `src/hooks/useBodyPreview.ts`                | drives the `<video>` through the edited body: skips trims, holds over extends            |
 | `src/hooks/useStoryboard.ts`                 | storyboard query                                                                         |
 | `src/components/narration/HookInspector.tsx` | the selected hook clip: game clock, as rendered, offsets, reset, delete                  |
-| `src/components/narration/StoryboardPanel.tsx` | chapter list with add to the hook; whole video as JSON, read-only until write          |
-| `src/components/narration/HookChangesBadge.tsx` | changes badge: laptop command, file path, close spaces, discard all                   |
+| `src/components/narration/StoryboardPanel.tsx` | chapter list with changes, restore, add to the hook; whole video as JSON (hook picks + chapters on write) |
+| `src/components/narration/HookChangesBadge.tsx` | changes badge: hook and chapter changes, apply commands (copy), close spaces, discard all |
 | `src/hooks/useMediaStream.ts`                | `getUserMedia` (mic + optional camera)                                                   |
 | `src/hooks/useMediaDevices.ts`               | microphone / camera lists                                                                |
 | `src/hooks/useMediaRecorder.ts`              | `MediaRecorder` start / stop → WebM `Blob`                                               |

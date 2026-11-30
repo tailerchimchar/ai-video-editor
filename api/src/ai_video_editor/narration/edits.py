@@ -95,9 +95,8 @@ def punch_in(takes: list[Take], new: Take, new_id: Callable[[], str]) -> list[Ta
         elif before:
             if trimmed := _trim_tail(old, n_start):
                 out.append(trimmed)
-        elif after:
-            if trimmed := _trim_head(old, n_end):
-                out.append(trimmed)
+        elif after and (trimmed := _trim_head(old, n_end)):
+            out.append(trimmed)
         # else: fully covered, dropped
     out.append(new)
     return out

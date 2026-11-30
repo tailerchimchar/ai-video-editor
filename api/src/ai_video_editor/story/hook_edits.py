@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from ..config import settings
 from .bookends import FREEZE_S, HOOK_MIN_S
@@ -64,11 +64,38 @@ class EditHook(BaseModel):
     picks: list[EditPick] = []
 
 
+class EditChapter(BaseModel):
+    """One body chapter (or a piece of a split one) in the edits file.
+
+    `start_s` / `end_s` are net offsets from the map's base window (`+start_s`
+    starts earlier, `+end_s` ends later, negative trims). A chapter of the map
+    keeps its id; the right piece of a split has a new 8-hex `id`, `split_from`
+    (the piece it was cut from) and `rec_split_s` (its base start; its base end
+    is the original chapter's). `story/chapter_edits.py` holds the rules."""
+
+    id: str
+    start_s: float = 0.0
+    end_s: float = 0.0
+    dropped: bool = False
+    split_from: str | None = None
+    rec_split_s: float | None = None
+
+    @model_validator(mode="after")
+    def _dropped_has_no_offsets(self) -> EditChapter:
+        if self.dropped and (self.start_s or self.end_s):
+            raise ValueError(f"a dropped chapter has no offsets: {self.id}")
+        return self
+
+
 class HookEdits(BaseModel):
-    schema_version: int = 1
+    """Version 1: the hook only; 2: + `chapters` (round -> chapter edits). A
+    version 1 file reads with no chapter edits."""
+
+    schema_version: int = 2
     video: str
     base_digest: str
     hook: EditHook
+    chapters: dict[str, list[EditChapter]] = {}
 
 
 class ChapterBase(BaseModel):
@@ -87,8 +114,21 @@ class ChapterBase(BaseModel):
     label: str
 
 
-def base_digest(hook: JoinHook) -> str:
-    key = json.dumps(sorted((p.chapter_id, p.rec_start_s, p.rec_end_s) for p in hook.picks))
+def base_digest(hook: JoinHook, jm: JoinMap | None = None) -> str:
+    """Ties an edits file to the base windows it was made against: the hook
+    picks' ids and windows and, for a v3 map, every chapter's id and recording
+    window (a v2 map keeps the phase 1 hook-only digest, so its edits files
+    do not go stale)."""
+    picks = sorted((p.chapter_id, p.rec_start_s, p.rec_end_s) for p in hook.picks)
+    if jm is not None and jm.schema_version >= 3:
+        chapters = sorted(
+            (c.id or "", c.rec_start_s or 0.0, c.rec_end_s or 0.0)
+            for g in jm.games
+            for c in g.chapters
+        )
+        key = json.dumps({"hook": picks, "chapters": chapters})
+    else:
+        key = json.dumps(picks)
     return "sha256:" + hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
@@ -371,7 +411,7 @@ def fresh_edits(jm: JoinMap, video_stem: str) -> HookEdits:
         raise ValueError("this join has no hook block")
     return HookEdits(
         video=video_stem,
-        base_digest=base_digest(jm.hook),
+        base_digest=base_digest(jm.hook, jm),
         hook=EditHook(
             mode=jm.hook.mode,
             title=jm.hook.title,
@@ -442,7 +482,7 @@ def hook_view(jm: JoinMap, video_stem: str, edits: HookEdits | None) -> HookView
         cursor = p.at_s + ln
         track_end = max(track_end, cursor)
         total += ln
-    digest = base_digest(jm.hook)
+    digest = base_digest(jm.hook, jm)
     ref = sorted(jm.hook.picks, key=lambda x: x.at_s)
     dirty = (
         current.mode != jm.hook.mode

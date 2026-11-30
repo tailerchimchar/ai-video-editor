@@ -11,12 +11,15 @@ import type {
   AudioMix,
   CameraBox,
   CameraRegion,
+  ChaptersBody,
+  ChaptersView,
   FrameStrip,
   GameAudioRegion,
   HookPicksBody,
   HookView,
   Marker,
   Peaks,
+  RebaseResult,
   SessionView,
   Storyboard,
   TakeEdit,
@@ -153,6 +156,33 @@ export function putHook(target: TargetRef, body: HookPicksBody): Promise<HookVie
 /** DELETE /hook — discard the saved hook changes. */
 export function resetHook(target: TargetRef): Promise<HookView> {
   return request<HookView>(`${basePath(target)}/hook`, { method: "DELETE" });
+}
+
+/** GET /chapters — the body chapters with their edits; a v2 map answers `editable: false`. */
+export function getChapters(target: TargetRef): Promise<ChaptersView> {
+  return request<ChaptersView>(`${basePath(target)}/chapters`);
+}
+
+/**
+ * PUT /chapters — replace every round's chapter edits (clamped by the
+ * server; the PC applies them). 422 = invalid (the message names it),
+ * 409 = re-joined since.
+ */
+export function putChapters(target: TargetRef, body: ChaptersBody): Promise<ChaptersView> {
+  return request<ChaptersView>(`${basePath(target)}/chapters`, { method: "PUT", body });
+}
+
+/** DELETE /chapters — discard the chapter edits (the hook edits stay). */
+export function resetChapters(target: TargetRef): Promise<ChaptersView> {
+  return request<ChaptersView>(`${basePath(target)}/chapters`, { method: "DELETE" });
+}
+
+/**
+ * POST /edits/rebase — carry stale edits over to the current join: keeps
+ * what still resolves, lists the rest. 404 = no map or no edits file.
+ */
+export function rebaseEdits(target: TargetRef): Promise<RebaseResult> {
+  return request<RebaseResult>(`${basePath(target)}/edits/rebase`, { method: "POST" });
 }
 
 /** GET /storyboard — games and chapters of a joined video, with what the hook uses. */

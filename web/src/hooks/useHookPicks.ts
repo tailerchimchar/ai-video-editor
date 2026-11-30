@@ -2,40 +2,42 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
 import { ApiError, errorMessage } from "@/api/client";
 import { getHook, putHook, resetHook } from "@/api/narration";
-import { createHistory } from "@/lib/history";
 import { optimisticView, toClips, type TrackClip } from "@/lib/hookTrack";
 import type { HookPickView, HookView, TargetRef } from "@/types/narration";
+import type { NarrationHistory } from "./useEditHistory";
 
-export const STALE_HOOK_MESSAGE =
-  "the laptop re-joined since these changes: discard or re-apply them";
+/** The 409 (and edits made on an older map), for the hook and the chapters alike. */
+export const STALE_EDITS_MESSAGE = "the video was re-joined since these changes: discard or rebase";
+export const STALE_HOOK_MESSAGE = STALE_EDITS_MESSAGE;
 
 /**
  * The hook track of a joined video: the `HookView` query plus the edits.
  * A 404 (an old map without a hook block) is not an error: `isHookless`.
  *
  * `setPicks` shows the new track at once (`optimisticView`) and saves it;
- * every saved track is a step of the undo history, and `undo` / `redo`
- * save the step they go to. `rendered` is every pick this page has seen
+ * every saved track is a step of the page's one undo history (shared with
+ * the chapters, D32); the page's undo / redo save a step through
+ * `saveStep`. `rendered` is every pick this page has seen
  * with a rendered piece, so a deleted one can still be named and put back.
  */
-export function useHookPicks(target: TargetRef) {
+export function useHookPicks(target: TargetRef, history: NarrationHistory) {
   const qc = useQueryClient();
   const queryKey = ["narration", target.kind, target.key, "hook"];
   const storyboardKey = ["narration", target.kind, target.key, "storyboard"];
+  const chaptersKey = ["narration", target.kind, target.key, "chapters"];
 
   const hook = useQuery({ queryKey, queryFn: () => getHook(target), retry: false });
   const isHookless = hook.error instanceof ApiError && hook.error.status === 404;
 
   // Every pick seen, by id (kept across edits so a deleted pick keeps its base window).
   const knownRef = useRef(new Map<string, HookPickView>());
-  const historyRef = useRef(createHistory<TrackClip[]>());
   const seededRef = useRef(false);
   const view = hook.data;
   const known = useMemo(() => {
     for (const p of view?.picks ?? []) knownRef.current.set(p.id, p);
     if (view && !seededRef.current) {
       seededRef.current = true;
-      historyRef.current.push(toClips(view));
+      history.seed("picks", toClips(view));
     }
     return [...knownRef.current.values()];
   }, [view]);
@@ -48,6 +50,8 @@ export function useHookPicks(target: TargetRef) {
   const onSaved = (next: HookView) => {
     qc.setQueryData(queryKey, next);
     void qc.invalidateQueries({ queryKey: storyboardKey, exact: true });
+    // which chapters the hook uses changed (drop / split refusals)
+    void qc.invalidateQueries({ queryKey: chaptersKey, exact: true });
   };
 
   const save = useMutation({
@@ -69,7 +73,6 @@ export function useHookPicks(target: TargetRef) {
     mutationFn: () => resetHook(target),
     onSuccess: (next) => {
       onSaved(next);
-      historyRef.current.push(toClips(next));
       save.reset();
     },
   });
@@ -78,16 +81,29 @@ export function useHookPicks(target: TargetRef) {
   async function setPicks(picks: TrackClip[]): Promise<string | null> {
     try {
       const next = await save.mutateAsync(picks);
-      historyRef.current.push(toClips(next));
+      history.record("picks", toClips(next));
       return null;
     } catch (err) {
       return messageOf(err);
     }
   }
 
-  /** Save the step the history moved to; on a refusal move the history back. */
-  function step(picks: TrackClip[] | null, back: () => void) {
-    if (picks) save.mutate(picks, { onError: back });
+  /** Save the step the history moved to; `back` moves the history back on a refusal. */
+  function saveStep(picks: TrackClip[], back: () => void) {
+    save.mutate(picks, { onError: back });
+  }
+
+  /** Discard the hook edits (DELETE /hook); resolves to the rendered track (no history step). */
+  async function discardPicks(): Promise<TrackClip[]> {
+    return toClips(await discard.mutateAsync());
+  }
+
+  /** Take a view the server sent elsewhere (a rebase): shown, errors cleared; the track for the history. */
+  function adoptView(next: HookView): TrackClip[] {
+    onSaved(next);
+    save.reset();
+    discard.reset();
+    return toClips(next);
   }
 
   const { error, stale, broken } = hookErrorState(
@@ -104,12 +120,12 @@ export function useHookPicks(target: TargetRef) {
     extra,
     rendered,
     setPicks,
-    undo: () => step(historyRef.current.undo(), () => historyRef.current.redo()),
-    redo: () => step(historyRef.current.redo(), () => historyRef.current.undo()),
-    reset: () => discard.mutate(),
+    saveStep,
+    discardPicks,
+    adoptView,
     saving: save.isPending || discard.isPending,
     error,
-    /** The error is the 409: the answer is to discard (`reset`). */
+    /** The error is the 409: the answer is to discard all (the page's `discardAll`). */
     stale,
     /** The hook could not be read (an unreadable edits file): discard is the way out. */
     broken,
@@ -128,13 +144,13 @@ export function hookErrorState(
   staleEdits: boolean,
 ): { error: string | null; stale: boolean; broken: boolean } {
   const stale = (failure instanceof ApiError && failure.status === 409) || staleEdits;
-  if (stale) return { error: STALE_HOOK_MESSAGE, stale, broken: false };
+  if (stale) return { error: STALE_EDITS_MESSAGE, stale, broken: false };
   if (failure) return { error: messageOf(failure), stale, broken: false };
   const broken = !!queryError && !(queryError instanceof ApiError && queryError.status === 404);
   return { error: broken ? messageOf(queryError) : null, stale, broken };
 }
 
-function messageOf(err: unknown): string {
-  if (err instanceof ApiError && err.status === 409) return STALE_HOOK_MESSAGE;
+export function messageOf(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) return STALE_EDITS_MESSAGE;
   return errorMessage(err);
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { cn } from "@/lib/cn";
 import {
   MIN_TAKE_S,
+  OVER_REMOVED_NOTE,
   effectiveEnd,
   effectiveStart,
   nudge,
@@ -25,6 +26,8 @@ interface TakeBlockProps {
   take: Take;
   view: Viewport;
   selected: boolean;
+  /** Over footage the re-join removed: drawn red until moved, re-recorded or deleted. */
+  overRemoved?: boolean;
   wave: TakeWave | undefined;
   /** Click without dragging. */
   onClick: (take: Take) => void;
@@ -64,7 +67,15 @@ const signed = (s: number) => `${s >= 0 ? "+" : "−"}${Math.abs(s).toFixed(1)} 
  * Drag the body = nudge; drag an edge of the selected take = trim. The
  * drag renders a local draft and commits one edit on release.
  */
-export function TakeBlock({ take, view, selected, wave, onClick, onEdit }: TakeBlockProps) {
+export function TakeBlock({
+  take,
+  view,
+  selected,
+  overRemoved = false,
+  wave,
+  onClick,
+  onEdit,
+}: TakeBlockProps) {
   const [draft, setDraft] = useState<Take | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -146,10 +157,12 @@ export function TakeBlock({ take, view, selected, wave, onClick, onEdit }: TakeB
         draft && d?.mode === "nudge" ? "cursor-grabbing" : "cursor-grab",
         take.has_camera ? "border-success" : "border-accent",
         take.muted && "border-border-strong bg-bg-overlay opacity-50",
+        overRemoved && "bg-danger/20 border-danger",
         selected && "z-10 outline outline-1 outline-text-primary",
       )}
       style={{ left, width, top: BLOCK_PAD_Y, height }}
-      title={`${effectiveStart(shown).toFixed(1)} s – ${effectiveEnd(shown).toFixed(1)} s${take.muted ? " · muted" : ""}`}
+      title={`${effectiveStart(shown).toFixed(1)} s – ${effectiveEnd(shown).toFixed(1)} s${take.muted ? " · muted" : ""}${overRemoved ? ` · ${OVER_REMOVED_NOTE}` : ""}`}
+      data-over-removed={overRemoved || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

@@ -27,3 +27,10 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - Empty space is only an editor thing: the join (either machine) puts the clips back to back in track order.
 - The PC loop: the laptop runs `story-push <stem>`, the PC runs `story-pull <stem>`, edits the hook, applies and re-joins itself (the first apply renders every game once). Owner: "if it's in a json we can push it somewhere and you can pull it, no?" So only story JSON travels through a private data repo; renders never travel.
 - A video joined before this feature needs a re-join on the laptop before the page shows the hook lane.
+
+## Editing the chapters on the PC (owner 2026-11-28, built 2026-11-29)
+- Owner: "everything should be able to be split, uh trimmed, extended, etc. the beginning and end of the audio / video of the gameplay should NOT go." So every chapter of every game trims, extends, splits and deletes on the CHAPTERS lane, with the hook lane's keys and one shared undo.
+- Protected edges: per game the opening's start and the ending's end only move outward and those two chapters can't be deleted; after a split the outer piece keeps the protection. The owner was asked and said "do what enterprises do", so we kept the strict rule; relaxing it to "no delete only" is one flag.
+- Footage an extend adds is not in the mp4 yet: the lane hatches it ("renders on apply") and the preview holds the last frame there.
+- Takes follow their chapter after a re-join; a take over footage that was removed turns red. After an unrelated re-join, "rebase" keeps the edits that still fit and lists the rest.
+- Same loop as the hook: edit on the PC, `story-join --apply-edits <stem>`, `story-push <stem>`. Needs a map joined on this code (v3); an older map shows the chapters read-only.

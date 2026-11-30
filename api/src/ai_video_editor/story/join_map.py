@@ -2,6 +2,12 @@
 sits in the joined mp4, pointers back to each game's story.json / digest.json,
 and the inserts (the subscribe overlay).
 
+Version 1: games and chapters; 2: adds the hook block; 3 (always written with
+the hook block): each chapter gains its id, recording window (`rec_*`), where
+its footage ends in the joined mp4 (`video_end_s`) and `split_from`, and each
+game its recording's length (`rec_duration_s`), so the narrate page can trim,
+extend and split chapters. Older maps still parse (the new fields are None).
+
 It is a map, not a merged digest: per-game data stays in the per-game files
 (owner 2026-11-26), so nothing goes stale when one game is re-rendered. Pure:
 callers pass durations and plans; `youtube_chapters` renders the description
@@ -51,6 +57,12 @@ class JoinChapter(BaseModel):
     play_id: str | None = None
     hook_rec_start_s: float | None = None  # base hook window, recording seconds
     hook_rec_end_s: float | None = None  # None: no events, or too short for a hook
+    # v3 (None on older maps):
+    id: str | None = None  # = hook_edits.chapter_id_of(game, chapter)
+    rec_start_s: float | None = None  # the plan chapter's window, recording seconds
+    rec_end_s: float | None = None
+    video_end_s: float | None = None  # where its footage ends in the joined video
+    split_from: str | None = None  # id of the chapter this piece was split from
 
 
 class JoinGame(BaseModel):
@@ -63,6 +75,7 @@ class JoinGame(BaseModel):
     digest_json: str | None
     chapters: list[JoinChapter]
     offset_s: float = 0.0  # the game's recording offset (game clock = recording - offset)
+    rec_duration_s: float | None = None  # v3: the source recording's length (None: unknown)
 
 
 class JoinInsert(BaseModel):
@@ -109,7 +122,7 @@ class JoinOptions(BaseModel):
 
 
 class JoinMap(BaseModel):
-    schema_version: int = 1  # 2: carries the hook block
+    schema_version: int = 1  # 2: carries the hook block; 3: + chapter ids and windows
     video: str
     title: str
     series: str | None = None
@@ -159,6 +172,7 @@ def build_join_map(
     hook: JoinHook | None = None,
     options: JoinOptions | None = None,
     hook_mode: str = "tease",
+    rec_durations_s: list[float | None] | None = None,
 ) -> JoinMap:
     """`transition_s`: each game after the first starts this long before the
     previous one ends (the swipe overlaps them; owner 2026-11-26 dropped the
@@ -169,9 +183,12 @@ def build_join_map(
     duration; asset path), placed SUBSCRIBE_LEAD_S into game n+1. `lead_s`:
     where game 1 starts (after the hook; the swipe overlap already taken
     off). `outro`: (duration, file) of the end card, swiped in after the
-    last game. `hook`: the hook block (makes this a version 2 map);
+    last game. `hook`: the hook block (makes this a version 3 map);
     `options`: the settings the join was made with. `hook_mode`: the mode each
-    chapter's base hook window (`hook_rec_*`) is computed for."""
+    chapter's base hook window (`hook_rec_*`) is computed for.
+    `rec_durations_s`: each game's source recording length (None: unknown).
+    Each chapter's `video_end_s` is the next chapter's footage start minus its
+    card (the last one: the game's end), capped at the game's end."""
     games: list[JoinGame] = []
     t = lead_s
     for i, r in enumerate(rounds):
@@ -180,12 +197,15 @@ def build_join_map(
         story_start = t + card_s
         plan = plans[i]
         starts = chapter_footage_starts(plan, story_card_s)
+        card = story_card_s if plan.cards else 0.0
+        end = story_start + story_durations_s[i]
+        ends = [story_start + x - card for x in starts[1:]] + [end]
         chapters = [
             JoinChapter(
                 title=c.title,
                 kind=c.kind,
                 video_start_s=round(story_start + s, 2),
-                game_start_s=round(c.start_s - offsets_s[i], 1),
+                game_start_s=(gs := round(c.start_s - offsets_s[i], 1)),
                 game_end_s=round(c.end_s - offsets_s[i], 1),
                 kills=len(c.kill_times_s),
                 deaths=len(c.death_times_s),
@@ -194,10 +214,15 @@ def build_join_map(
                 death_times_s=[round(t - offsets_s[i], 1) for t in c.death_times_s],
                 play_id=c.play_id,
                 **_hook_base(plan, n, hook_mode),
+                # as hook_edits.chapter_id_of computes it from the map
+                id=chapter_id_from(r, c.kind, c.play_id, round(gs + offsets_s[i], 3)),
+                rec_start_s=c.start_s,
+                rec_end_s=c.end_s,
+                video_end_s=round(min(e, end), 2),
+                split_from=c.split_from,
             )
-            for n, (c, s) in enumerate(zip(plan.chapters, starts, strict=True))
+            for n, (c, s, e) in enumerate(zip(plan.chapters, starts, ends, strict=True))
         ]
-        end = story_start + story_durations_s[i]
         games.append(
             JoinGame(
                 round=r,
@@ -209,6 +234,7 @@ def build_join_map(
                 digest_json=str(digest_jsons[i]) if digest_jsons[i] else None,
                 chapters=chapters,
                 offset_s=offsets_s[i],
+                rec_duration_s=rec_durations_s[i] if rec_durations_s else None,
             )
         )
         t = end
@@ -231,7 +257,7 @@ def build_join_map(
         )
         t = start + outro_s
     return JoinMap(
-        schema_version=2 if hook is not None else 1,
+        schema_version=3 if hook is not None else 1,
         video=str(video),
         title=title,
         series=series,

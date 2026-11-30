@@ -1,0 +1,505 @@
+{
+  "about": "Chapter edit rules (spec-clip-edits-phase2 §4.2-4.4, §5). Shared by api/tests/test_story_chapter_edits.py and web/src/lib/__tests__/chapterEdits.test.ts; the case format is documented at the top of the Python test.",
+  "video": "joined_golden",
+  "map": {
+    "schema_version": 3,
+    "video": "joined_golden.mp4",
+    "title": "Golden",
+    "duration_s": 420.0,
+    "intro_s": 20.0,
+    "outro_s": 0.0,
+    "games": [
+      {
+        "round": "r1",
+        "label": "Xayah 2/0/0",
+        "video_start_s": 20.0,
+        "story_start_s": 20.0,
+        "video_end_s": 240.0,
+        "story_json": "r1/story.json",
+        "digest_json": null,
+        "offset_s": 0.0,
+        "rec_duration_s": 430.0,
+        "chapters": [
+          {
+            "title": "Early game",
+            "kind": "early",
+            "video_start_s": 20.0,
+            "video_end_s": 170.0,
+            "game_start_s": 50.0,
+            "game_end_s": 200.0,
+            "kills": 0,
+            "deaths": 0,
+            "id": "r1:early@50.0",
+            "rec_start_s": 50.0,
+            "rec_end_s": 200.0
+          },
+          {
+            "title": "2v1 fight, owner won",
+            "kind": "fight",
+            "video_start_s": 170.0,
+            "video_end_s": 190.0,
+            "game_start_s": 240.0,
+            "game_end_s": 260.0,
+            "kills": 1,
+            "deaths": 0,
+            "kill_times_s": [250.0],
+            "play_id": "p01",
+            "hook_rec_start_s": 245.0,
+            "hook_rec_end_s": 255.0,
+            "id": "r1:p01",
+            "rec_start_s": 240.0,
+            "rec_end_s": 260.0
+          },
+          {
+            "title": "3v3 fight, owner won",
+            "kind": "fight",
+            "video_start_s": 190.0,
+            "video_end_s": 220.0,
+            "game_start_s": 300.0,
+            "game_end_s": 330.0,
+            "kills": 1,
+            "deaths": 0,
+            "kill_times_s": [315.0],
+            "play_id": "p02",
+            "hook_rec_start_s": 305.0,
+            "hook_rec_end_s": 325.0,
+            "id": "r1:p02",
+            "rec_start_s": 300.0,
+            "rec_end_s": 330.0
+          },
+          {
+            "title": "The end",
+            "kind": "close",
+            "video_start_s": 220.0,
+            "video_end_s": 240.0,
+            "game_start_s": 400.0,
+            "game_end_s": 420.0,
+            "kills": 0,
+            "deaths": 0,
+            "id": "r1:close@400.0",
+            "rec_start_s": 400.0,
+            "rec_end_s": 420.0
+          }
+        ]
+      },
+      {
+        "round": "r2",
+        "label": "Kai'Sa 1/0/0",
+        "video_start_s": 240.0,
+        "story_start_s": 240.0,
+        "video_end_s": 420.0,
+        "story_json": "r2/story.json",
+        "digest_json": null,
+        "offset_s": 5.0,
+        "rec_duration_s": 430.0,
+        "chapters": [
+          {
+            "title": "Early game",
+            "kind": "early",
+            "video_start_s": 240.0,
+            "video_end_s": 370.0,
+            "game_start_s": 15.0,
+            "game_end_s": 145.0,
+            "kills": 0,
+            "deaths": 0,
+            "id": "r2:early@20.0",
+            "rec_start_s": 20.0,
+            "rec_end_s": 150.0
+          },
+          {
+            "title": "1v1 fight, owner won",
+            "kind": "fight",
+            "video_start_s": 370.0,
+            "video_end_s": 390.0,
+            "game_start_s": 175.0,
+            "game_end_s": 195.0,
+            "kills": 1,
+            "deaths": 0,
+            "kill_times_s": [185.0],
+            "play_id": "p01",
+            "hook_rec_start_s": 185.0,
+            "hook_rec_end_s": 195.0,
+            "id": "r2:p01",
+            "rec_start_s": 180.0,
+            "rec_end_s": 200.0
+          },
+          {
+            "title": "The end",
+            "kind": "close",
+            "video_start_s": 390.0,
+            "video_end_s": 420.0,
+            "game_start_s": 375.0,
+            "game_end_s": 405.0,
+            "kills": 0,
+            "deaths": 0,
+            "id": "r2:close@380.0",
+            "rec_start_s": 380.0,
+            "rec_end_s": 410.0
+          }
+        ]
+      }
+    ],
+    "hook": {
+      "mode": "play",
+      "title": null,
+      "picks": [
+        {
+          "id": "hk000001",
+          "chapter_id": "r1:p02",
+          "round": "r1",
+          "chapter_index": 2,
+          "rec_start_s": 305.0,
+          "rec_end_s": 325.0,
+          "offset_s": 0.0,
+          "at_s": 0.0,
+          "video_start_s": 0.0,
+          "video_end_s": 20.0,
+          "events": [{"rec_s": 315.0, "kind": "kill"}],
+          "chapter_rec_start_s": 300.0,
+          "chapter_rec_end_s": 330.0
+        }
+      ]
+    }
+  },
+  "edits": {
+    "schema_version": 2,
+    "video": "joined_golden",
+    "base_digest": "sha256:golden",
+    "hook": {
+      "mode": "play",
+      "title": null,
+      "picks": [{"id": "hk000001", "chapter_id": "r1:p02", "at_s": 0.0, "start_s": 0.0, "end_s": 0.0}]
+    },
+    "chapters": {}
+  },
+  "cases": [
+    {
+      "name": "edge01_opening_start_inward_refused",
+      "edge": 1,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:early@50.0", "start_s": -5.0, "end_s": 0.0, "keep": "end"},
+      "expect": {"start_s": 0.0, "end_s": 0.0, "notes": ["the opening keeps its start"]}
+    },
+    {
+      "name": "edge01_opening_extend_earlier_clamped_at_zero",
+      "edge": 1,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:early@50.0", "start_s": 60.0, "end_s": 0.0, "keep": "end"},
+      "expect": {"start_s": 50.0, "end_s": 0.0, "notes": ["no more footage"]}
+    },
+    {
+      "name": "edge02_ending_trim_from_start_down_to_minimum",
+      "edge": 2,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:close@400.0", "start_s": -30.0, "end_s": 0.0, "keep": "end"},
+      "expect": {"start_s": -18.0, "end_s": 0.0, "notes": []}
+    },
+    {
+      "name": "edge02_ending_trim_from_end_refused",
+      "edge": 2,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:close@400.0", "start_s": 0.0, "end_s": -5.0, "keep": "start"},
+      "expect": {"start_s": 0.0, "end_s": 0.0, "notes": ["the ending keeps its end"]}
+    },
+    {
+      "name": "edge03_drop_last_chapter_refused",
+      "edge": 3,
+      "op": "drop",
+      "args": {"round": "r1", "piece_id": "r1:close@400.0"},
+      "expect": {"error": "the ending keeps its end"}
+    },
+    {
+      "name": "edge03_split_ending_moves_protection_to_right_piece",
+      "edge": 3,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:close@400.0", "rec_t": 410.0, "new_id": "e0000001"},
+      "expect": {
+        "chapters": {
+          "r1": [
+            {"id": "r1:close@400.0", "start_s": 0.0, "end_s": -10.0, "dropped": false, "split_from": null, "rec_split_s": null},
+            {"id": "e0000001", "start_s": 0.0, "end_s": 0.0, "dropped": false, "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+          ]
+        },
+        "view": {
+          "change_count": 1,
+          "pieces": {
+            "r1": [
+              {"id": "r1:early@50.0", "protect_start": true, "protect_end": false},
+              {"id": "r1:p01"},
+              {"id": "r1:p02"},
+              {"id": "r1:close@400.0", "parent_id": "r1:close@400.0", "rec_start_s": 400.0, "rec_end_s": 410.0, "protect_end": false, "pending": true, "title": "The end"},
+              {"id": "e0000001", "parent_id": "r1:close@400.0", "rec_start_s": 410.0, "rec_end_s": 420.0, "protect_end": true, "pending": true, "title": "The end · 2", "video_start_s": null, "limit_hi_rec_s": 430.0, "limit_lo_rec_s": 410.0}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "edge03_drop_left_piece_of_split_ending",
+      "edge": 3,
+      "op": "drop",
+      "given": {
+        "r1": [
+          {"id": "r1:close@400.0", "end_s": -10.0},
+          {"id": "e0000001", "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+        ]
+      },
+      "args": {"round": "r1", "piece_id": "r1:close@400.0"},
+      "expect": {
+        "chapters": {
+          "r1": [
+            {"id": "r1:close@400.0", "start_s": 0.0, "end_s": 0.0, "dropped": true, "split_from": null, "rec_split_s": null},
+            {"id": "e0000001", "start_s": 0.0, "end_s": 0.0, "dropped": false, "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+          ]
+        },
+        "view": {
+          "pieces": {
+            "r1": [
+              {"id": "r1:early@50.0"},
+              {"id": "r1:p01"},
+              {"id": "r1:p02", "limit_hi_rec_s": 409.5},
+              {"id": "r1:close@400.0", "dropped": true, "rec_start_s": 400.0, "rec_end_s": 410.0, "gained": []},
+              {"id": "e0000001", "protect_end": true, "limit_lo_rec_s": 330.5}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "edge03_drop_right_piece_of_split_ending_refused",
+      "edge": 3,
+      "op": "drop",
+      "given": {
+        "r1": [
+          {"id": "r1:close@400.0", "end_s": -10.0},
+          {"id": "e0000001", "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+        ]
+      },
+      "args": {"round": "r1", "piece_id": "e0000001"},
+      "expect": {"error": "the ending keeps its end"}
+    },
+    {
+      "name": "edge04_extend_stops_before_the_next_chapter",
+      "edge": 4,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:p01", "start_s": 0.0, "end_s": 100.0, "keep": "start"},
+      "expect": {"start_s": 0.0, "end_s": 39.5, "notes": []}
+    },
+    {
+      "name": "edge05_extend_into_a_dropped_neighbours_footage",
+      "edge": 5,
+      "op": "clamp",
+      "given": {"r1": [{"id": "r1:p01", "dropped": true}]},
+      "args": {"round": "r1", "piece_id": "r1:early@50.0", "start_s": 0.0, "end_s": 200.0, "keep": "start"},
+      "expect": {"start_s": 0.0, "end_s": 99.5, "notes": []}
+    },
+    {
+      "name": "edge06_split_outside_the_chapter",
+      "edge": 6,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:p01", "rec_t": 280.0, "new_id": "x0000001"},
+      "expect": {"error": "the playhead is outside this chapter"}
+    },
+    {
+      "name": "edge07_split_too_close_to_an_edge",
+      "edge": 7,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:p01", "rec_t": 241.5, "new_id": "x0000001"},
+      "expect": {"error": "too close to the edge to split"}
+    },
+    {
+      "name": "edge08_split_under_a_straddling_hook_pick_refused",
+      "edge": 8,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:p02", "rec_t": 315.0, "new_id": "x0000001"},
+      "expect": {"error": "a hook clip spans this point"}
+    },
+    {
+      "name": "edge08_split_beside_a_hook_pick_the_pick_follows_the_right_piece",
+      "edge": 8,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:p02", "rec_t": 303.0, "new_id": "c0000001"},
+      "expect": {
+        "chapters": {
+          "r1": [
+            {"id": "r1:p02", "start_s": 0.0, "end_s": -27.0, "dropped": false, "split_from": null, "rec_split_s": null},
+            {"id": "c0000001", "start_s": 0.0, "end_s": 0.0, "dropped": false, "split_from": "r1:p02", "rec_split_s": 303.0}
+          ]
+        },
+        "view": {
+          "pieces": {
+            "r1": [
+              {"id": "r1:early@50.0"},
+              {"id": "r1:p01"},
+              {"id": "r1:p02", "in_hook": false, "rec_end_s": 303.0},
+              {"id": "c0000001", "in_hook": true, "rec_start_s": 303.0, "rec_end_s": 330.0},
+              {"id": "r1:close@400.0"}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "edge09_trim_start_under_a_hook_pick_clamped",
+      "edge": 9,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:p02", "start_s": -10.0, "end_s": 0.0, "keep": "end"},
+      "expect": {"start_s": -5.0, "end_s": 0.0, "notes": ["a hook clip uses this part"]}
+    },
+    {
+      "name": "edge09_trim_end_under_a_hook_pick_clamped",
+      "edge": 9,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:p02", "start_s": 0.0, "end_s": -10.0, "keep": "start"},
+      "expect": {"start_s": 0.0, "end_s": -5.0, "notes": ["a hook clip uses this part"]}
+    },
+    {
+      "name": "edge10_drop_a_chapter_the_hook_uses_refused",
+      "edge": 10,
+      "op": "drop",
+      "args": {"round": "r1", "piece_id": "r1:p02"},
+      "expect": {"error": "remove it from the hook first"}
+    },
+    {
+      "name": "edge13_split_a_play_chapter_ids_stay_unique",
+      "edge": 13,
+      "op": "split",
+      "args": {"round": "r1", "piece_id": "r1:p01", "rec_t": 250.0, "new_id": "b0000001"},
+      "expect": {
+        "chapters": {
+          "r1": [
+            {"id": "r1:p01", "start_s": 0.0, "end_s": -10.0, "dropped": false, "split_from": null, "rec_split_s": null},
+            {"id": "b0000001", "start_s": 0.0, "end_s": 0.0, "dropped": false, "split_from": "r1:p01", "rec_split_s": 250.0}
+          ]
+        },
+        "view": {
+          "pieces": {
+            "r1": [
+              {"id": "r1:early@50.0"},
+              {"id": "r1:p01", "parent_id": "r1:p01", "rec_start_s": 240.0, "rec_end_s": 250.0, "title": "2v1 fight, owner won", "video_start_s": 170.0, "limit_hi_rec_s": 250.0},
+              {"id": "b0000001", "parent_id": "r1:p01", "split_from": "r1:p01", "rec_start_s": 250.0, "rec_end_s": 260.0, "title": "2v1 fight, owner won · 2", "video_start_s": null, "video_end_s": null, "pending": true, "gained": [], "rendered_video_start_s": 170.0, "rendered_rec_start_s": 240.0},
+              {"id": "r1:p02"},
+              {"id": "r1:close@400.0"}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "edge14_v2_map_chapters_read_only",
+      "edge": 14,
+      "op": "view",
+      "map_overrides": {"schema_version": 2},
+      "args": {},
+      "expect": {"editable": false, "note": "re-join on master to edit chapters"}
+    },
+    {
+      "name": "edge14_v2_map_refuses_chapter_edits",
+      "edge": 14,
+      "op": "clamp",
+      "map_overrides": {"schema_version": 2},
+      "args": {"round": "r1", "piece_id": "r1:p01", "start_s": 1.0, "end_s": 0.0, "keep": "start"},
+      "expect": {"error": "re-join on master to edit chapters"}
+    },
+    {
+      "name": "edge16_extend_past_the_recordings_end",
+      "edge": 16,
+      "op": "clamp",
+      "args": {"round": "r1", "piece_id": "r1:close@400.0", "start_s": 0.0, "end_s": 30.0, "keep": "start"},
+      "expect": {"start_s": 0.0, "end_s": 10.0, "notes": ["no more footage"]}
+    },
+    {
+      "name": "edge17_v1_edits_file_reads_hook_only",
+      "edge": 17,
+      "op": "view",
+      "edits": {
+        "schema_version": 1,
+        "video": "joined_golden",
+        "base_digest": "sha256:golden",
+        "hook": {
+          "mode": "play",
+          "title": null,
+          "picks": [{"id": "hk000001", "chapter_id": "r1:p02", "at_s": 0.0, "start_s": 0.0, "end_s": 0.0}]
+        }
+      },
+      "args": {},
+      "expect": {"editable": true, "note": null, "dirty": false, "change_count": 0}
+    },
+    {
+      "name": "restore_a_dropped_chapter",
+      "edge": null,
+      "op": "restore",
+      "given": {"r1": [{"id": "r1:p01", "dropped": true}]},
+      "args": {"round": "r1", "piece_id": "r1:p01"},
+      "expect": {"chapters": {}}
+    },
+    {
+      "name": "restore_the_left_piece_back_to_its_split_point",
+      "edge": null,
+      "op": "restore",
+      "given": {
+        "r1": [
+          {"id": "r1:close@400.0", "dropped": true},
+          {"id": "e0000001", "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+        ]
+      },
+      "args": {"round": "r1", "piece_id": "r1:close@400.0"},
+      "expect": {
+        "chapters": {
+          "r1": [
+            {"id": "r1:close@400.0", "start_s": 0.0, "end_s": -10.0, "dropped": false, "split_from": null, "rec_split_s": null},
+            {"id": "e0000001", "start_s": 0.0, "end_s": 0.0, "dropped": false, "split_from": "r1:close@400.0", "rec_split_s": 410.0}
+          ]
+        }
+      }
+    },
+    {
+      "name": "view_protection_limits_and_events_per_game",
+      "edge": null,
+      "op": "view",
+      "args": {},
+      "expect": {
+        "editable": true,
+        "note": null,
+        "dirty": false,
+        "change_count": 0,
+        "games": [
+          {"round": "r1", "length_s": 220.0, "rec_duration_s": 430.0},
+          {"round": "r2", "length_s": 180.0, "offset_s": 5.0}
+        ],
+        "pieces": {
+          "r1": [
+            {"id": "r1:early@50.0", "game_index": 0, "protect_start": true, "protect_end": false, "limit_lo_rec_s": 0.0, "limit_hi_rec_s": 239.5, "in_hook": false},
+            {"id": "r1:p01", "protect_start": false, "protect_end": false, "limit_lo_rec_s": 200.5, "limit_hi_rec_s": 299.5, "events": [{"rec_s": 250.0, "kind": "kill"}], "video_start_s": 170.0, "video_end_s": 190.0, "pending": false, "gained": []},
+            {"id": "r1:p02", "limit_lo_rec_s": 260.5, "limit_hi_rec_s": 399.5, "in_hook": true},
+            {"id": "r1:close@400.0", "protect_start": false, "protect_end": true, "limit_lo_rec_s": 330.5, "limit_hi_rec_s": 430.0}
+          ],
+          "r2": [
+            {"id": "r2:early@20.0", "game_index": 1, "protect_start": true, "protect_end": false, "limit_hi_rec_s": 179.5},
+            {"id": "r2:p01", "protect_start": false, "protect_end": false, "events": [{"rec_s": 190.0, "kind": "kill"}], "limit_lo_rec_s": 150.5, "limit_hi_rec_s": 379.5},
+            {"id": "r2:close@380.0", "protect_end": true, "limit_lo_rec_s": 200.5, "limit_hi_rec_s": 430.0}
+          ]
+        }
+      }
+    },
+    {
+      "name": "view_an_extend_gains_footage_that_renders_on_apply",
+      "edge": null,
+      "op": "view",
+      "given": {"r1": [{"id": "r1:p01", "start_s": 5.0}]},
+      "args": {},
+      "expect": {
+        "dirty": true,
+        "change_count": 1,
+        "pieces": {
+          "r1": [
+            {"id": "r1:early@50.0"},
+            {"id": "r1:p01", "rec_start_s": 235.0, "rec_end_s": 260.0, "start_s": 5.0, "pending": true, "gained": [[235.0, 240.0]], "rendered_rec_start_s": 240.0, "rendered_rec_end_s": 260.0},
+            {"id": "r1:p02", "limit_lo_rec_s": 260.5},
+            {"id": "r1:close@400.0"}
+          ]
+        }
+      }
+    }
+  ]
+}

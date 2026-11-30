@@ -8,6 +8,11 @@ interface FrameStripLaneProps {
   frames: FrameStrip | undefined;
   /** Draw every frame this much later (the video after a re-planned hook slides). */
   shiftS?: number;
+  /**
+   * Where mp4 second `v` sits on the lane when the chapters are edited (null
+   * = trimmed away, not drawn); replaces `shiftS` for placing tiles.
+   */
+  placeS?: (v: number) => number | null;
   onSeek: (s: number) => void;
 }
 
@@ -20,6 +25,7 @@ export const FrameStripLane = memo(function FrameStripLane({
   view,
   frames,
   shiftS = 0,
+  placeS,
   onSeek,
 }: FrameStripLaneProps) {
   const height = LANE_HEIGHT.frames;
@@ -45,8 +51,22 @@ export const FrameStripLane = memo(function FrameStripLane({
   );
   // Zoomed in, a frame repeats across its span instead of leaving a gap.
   const copies = Math.max(1, Math.ceil((stride * slotW) / tileW));
-  const tiles: number[] = [];
-  for (let i = Math.max(0, first); i <= last; i += stride) tiles.push(i);
+  const place = placeS ?? ((v: number) => v + shiftS);
+  const tiles: { i: number; at: number }[] = [];
+  if (placeS) {
+    // the edits move footage unevenly: place every (stride-th) frame on its own
+    const endS = pxToS(view, view.widthPx);
+    for (let i = 0; i < frames.count; i += stride) {
+      const at = placeS(i * frames.every_s);
+      if (at !== null && at + stride * frames.every_s >= view.scrollS && at <= endS) {
+        tiles.push({ i, at });
+      }
+    }
+  } else {
+    for (let i = Math.max(0, first); i <= last; i += stride) {
+      tiles.push({ i, at: place(i * frames.every_s)! });
+    }
+  }
 
   return (
     <div
@@ -54,11 +74,11 @@ export const FrameStripLane = memo(function FrameStripLane({
       style={{ height }}
       onPointerDown={(e) => onSeek(Math.max(0, pxToS(view, laneX(e, e.currentTarget)) - shiftS))}
     >
-      {tiles.map((i) => (
+      {tiles.map(({ i, at }) => (
         <div
           key={i}
           className="absolute top-0 overflow-hidden border-r border-bg-base"
-          style={{ left: sToPx(view, i * frames.every_s + shiftS), width: stride * slotW, height }}
+          style={{ left: sToPx(view, at), width: stride * slotW, height }}
         >
           {Array.from({ length: copies }, (_, c) => (
             <div

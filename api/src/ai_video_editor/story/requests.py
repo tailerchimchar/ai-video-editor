@@ -7,11 +7,14 @@ seconds as a number); recording seconds = game clock + `timeline.offset_s`.
 
 Kinds: `add_chapter`, `extend`, `drop`, `trim` (shrink the chapter at `at`
 to the game-clock `start`..`end`), `mute` (silence only the owner's mic over
-`start`..`end`, default the whole chapter; game audio keeps playing) and
-`effect`.
+`start`..`end`, default the whole chapter; game audio keeps playing),
+`effect` and `cut` (the chapter at `at` becomes exactly `windows`, one chapter
+per window, an empty list drops it; written by `story-join --apply-edits` for
+the narrate page's chapter edits, `source="clip_edit"`).
 
-`apply_requests` is pure. Order: drops, adds, extends, trims, mutes, effects. Request
-chapters are applied after budgeting, so no budget ever drops them.
+`apply_requests` is pure. Order: drops, adds, extends, trims, mutes, effects,
+cuts. Request chapters are applied after budgeting, so no budget ever drops
+them. Pieces of one cut stay separate chapters even when they touch.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from ..league.riot_timeline import RiotTimeline
 from .planner import GAME_END_TAIL_S, Chapter, ChapterEffect, EffectKind, StoryPlan
 
 REQUESTS_FILE = "requests.json"
+CUT_GAP_S = 0.5  # a cut window that runs into another chapter stops this short of it
 _TIME_EPS = 1e-6
 
 Clock = str | float
@@ -119,8 +123,29 @@ class Effect(_Timed):
         return v if v is None else _checked(v)
 
 
+class Cut(_Timed):
+    """The chapter containing `at` becomes exactly `windows` (game clock), in
+    order: the first piece keeps the chapter's title, kind and play; later
+    ones get no play, `split_from` and the title "<title> · <n>". An empty
+    list drops the chapter. Footage outside the old chapter is added (its
+    kills and deaths filled from the timeline). A kill or death exactly where
+    two pieces touch belongs to the later piece only."""
+
+    kind: Literal["cut"] = "cut"
+    windows: list[tuple[Clock, Clock]] = []
+    split_from: str | None = None  # the parent chapter's id, given to the later pieces
+
+    @field_validator("windows", mode="after")
+    @classmethod
+    def _clocks(cls, v):
+        for a, b in v:
+            _checked(a)
+            _checked(b)
+        return v
+
+
 OwnerRequest = Annotated[
-    AddChapter | Extend | Drop | Trim | Mute | Effect, Field(discriminator="kind")
+    AddChapter | Extend | Drop | Trim | Mute | Effect | Cut, Field(discriminator="kind")
 ]
 
 
@@ -276,6 +301,95 @@ def _label(req) -> str:
     return f"{req.kind} at {req.at}"
 
 
+def _piece(c: Chapter, start: float, end: float, n: int, r: Cut, timeline: RiotTimeline):
+    """Piece `n` (1-based) of a cut chapter: the part inside the old window
+    keeps its data, footage outside it gets kills / deaths from the timeline."""
+    lo, hi = max(start, c.start_s), min(end, c.end_s)
+    if hi > lo:
+        upd = _trimmed(c, lo, hi)
+    else:
+        upd = {"kill_times_s": [], "death_times_s": [], "effects": [], "mic_mutes": [], "broll": []}
+    upd.update(start_s=start, end_s=end)
+    if n > 1:
+        upd.update(title=f"{c.title} · {n}", play_id=None, split_from=r.split_from, beats=[])
+    piece = c.model_copy(update=upd)
+    if start < c.start_s or end > c.end_s:
+        piece = _refill(piece, timeline, [(c.start_s, c.end_s)])
+    return piece
+
+
+def _without_events_at(c: Chapter, t: float) -> Chapter:
+    """The chapter without kills / deaths at exactly `t` (its end, where the
+    next piece of a split starts: each piece owns [start, end), the last one
+    [start, end])."""
+    return c.model_copy(
+        update={
+            "kill_times_s": [x for x in c.kill_times_s if x != t],
+            "death_times_s": [x for x in c.death_times_s if x != t],
+        }
+    )
+
+
+def _apply_cuts(chapters, cuts, timeline, clamp, warnings) -> list[Chapter]:
+    targets: dict[int, Cut] = {}
+    for r in cuts:
+        i = _containing(chapters, _rec(r.at, timeline))
+        if i is None:
+            warnings.append(f"{_label(r)}: no chapter there to cut")
+        elif i in targets:
+            warnings.append(f"{_label(r)}: that chapter already has a cut")
+        else:
+            targets[i] = r
+    # (index of the chapter it came from, chapter)
+    out: list[tuple[int, Chapter]] = []
+    for i, c in enumerate(chapters):
+        r = targets.get(i)
+        if r is None:
+            out.append((i, c))
+            continue
+        n, prev_end = 0, None
+        for a, b in r.windows:
+            start, end = clamp(_rec(a, timeline), _rec(b, timeline))
+            if prev_end is not None and start < prev_end:  # pieces may touch, never overlap
+                start = prev_end
+            if end <= start:
+                warnings.append(f"{_label(r)}: window {a}..{b} is empty after clamping")
+                continue
+            n += 1
+            if prev_end is not None and start == prev_end:
+                # touching pieces: the later one owns the split point's events
+                pi, prev = out[-1]
+                out[-1] = (pi, _without_events_at(prev, start))
+            out.append((i, _piece(c, start, end, n, r, timeline)))
+            prev_end = end
+    final: list[Chapter] = []
+    for i, c in out:
+        if i not in targets:
+            final.append(c)
+            continue
+        start, end = c.start_s, c.end_s
+        for j, o in out:
+            if j == i or not (o.start_s < end and start < o.end_s):
+                continue
+            if o.start_s >= start:
+                end = round(o.start_s - CUT_GAP_S, 2)
+            else:
+                start = round(o.end_s + CUT_GAP_S, 2)
+        if (start, end) == (c.start_s, c.end_s):
+            final.append(c)
+            continue
+        r = targets[i]
+        if end - start <= 0:
+            warnings.append(f"{_label(r)}: a window overlaps another chapter; left out")
+            continue
+        warnings.append(
+            f"{_label(r)}: a window overlaps another chapter; now {start:.2f}..{end:.2f} "
+            f"(recording seconds)"
+        )
+        final.append(c.model_copy(update=_trimmed(c, start, end)))
+    return sorted(final, key=lambda c: (c.start_s, c.end_s))
+
+
 def apply_requests(
     plan: StoryPlan, reqs: StoryRequests, timeline: RiotTimeline
 ) -> tuple[StoryPlan, list[str]]:
@@ -368,6 +482,10 @@ def apply_requests(
             kind=r.effect, start_s=round(start, 2), end_s=round(end, 2), params=dict(r.params)
         )
         chapters[i] = c.model_copy(update={"effects": [*c.effects, fx]})
+
+    cuts = [r for r in reqs.requests if isinstance(r, Cut)]
+    if cuts:
+        chapters = _apply_cuts(chapters, cuts, timeline, clamp, warnings)
 
     card = _card_s(plan)
     total = round(sum(c.end_s - c.start_s + card for c in chapters), 2)

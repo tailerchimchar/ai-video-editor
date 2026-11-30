@@ -13,6 +13,20 @@ export interface TargetRef {
   key: string;
 }
 
+/**
+ * Where a take starts in the footage, so a re-join can relock it (joined
+ * videos with a v3 map). `chapter_id` is the chapter id, or the hook pick id
+ * when `hook`; `offset_s` is seconds into that chapter (video time); `rec_s`
+ * is the recording second of the anchor point (null for hook anchors).
+ */
+export interface TakeAnchor {
+  chapter_id: string;
+  offset_s: number;
+  hook: boolean;
+  round: string | null;
+  rec_s: number | null;
+}
+
 /** One recorded take, pinned to the video second it started at. */
 export interface Take {
   id: string;
@@ -30,6 +44,8 @@ export interface Take {
   /** Take gain, (0, 4]. */
   gain: number;
   muted: boolean;
+  /** Where `start_s` sits in the footage (joined v3 maps), else null. */
+  anchor: TakeAnchor | null;
 }
 
 /** A partial edit of a take (all fields optional). */
@@ -151,6 +167,8 @@ export interface SessionView {
   export_url: string | null;
   suggested_shift_s: number | null;
   markers: Marker[];
+  /** Ids of takes over footage the re-join removed (drawn red until moved, re-recorded or deleted). */
+  over_removed: string[];
 }
 
 export interface UploadTakeArgs {
@@ -270,4 +288,127 @@ export interface Storyboard {
   outro_s: number;
   hook: HookView;
   games: StoryboardGame[];
+  /** The body chapters with their edits (as GET /chapters); absent from an older API. */
+  chapters?: ChaptersView;
+}
+
+/*
+ * Body chapter edits of a joined video — mirrored from
+ * `api/src/ai_video_editor/story/hook_edits.py` (`EditChapter`, `HookEdits`)
+ * and `story/chapter_edits.py` (`ChapterPiece`, `ChaptersGame`,
+ * `ChaptersView`). Recording seconds; game clock = recording − `offset_s`.
+ */
+
+/** One chapter (or the right piece of a split one) as saved in the edits file. */
+export interface EditChapter {
+  id: string;
+  /** > 0 = starts this much earlier than the base window; < 0 = trimmed. */
+  start_s: number;
+  /** > 0 = ends this much later than the base window; < 0 = trimmed. */
+  end_s: number;
+  /** Removed from the story (never together with offsets). */
+  dropped: boolean;
+  /** The piece this one was cut from (a split's right piece), else null. */
+  split_from: string | null;
+  /** A split's right piece: its base start (recording seconds). */
+  rec_split_s: number | null;
+}
+
+/** The edits file (`WORKSPACE/story/<stem>.edits.json`); v1 had no `chapters`. */
+export interface HookEditsFile {
+  schema_version: number;
+  video: string;
+  base_digest: string;
+  hook: { mode: string; title: string | null; picks: EditPick[] };
+  /** Round → chapter edits (v2). */
+  chapters?: Record<string, EditChapter[]>;
+}
+
+/** One chapter piece with the edits applied and what the page needs to edit it. */
+export interface ChapterPiece {
+  id: string;
+  round: string;
+  /** 0-based in the map's games. */
+  game_index: number;
+  /** The map chapter it belongs to (its own id when not split off). */
+  parent_id: string;
+  title: string;
+  kind: string;
+  base_rec_start_s: number;
+  base_rec_end_s: number;
+  /** After the offsets (a dropped piece: its cut window). */
+  rec_start_s: number;
+  rec_end_s: number;
+  /** The part of the chapter the splits gave it (where it comes back on restore). */
+  cut_rec_start_s: number;
+  cut_rec_end_s: number;
+  start_s: number;
+  end_s: number;
+  dropped: boolean;
+  split_from: string | null;
+  protect_start: boolean;
+  protect_end: boolean;
+  limit_lo_rec_s: number;
+  /** null = no upper limit. */
+  limit_hi_rec_s: number | null;
+  /** Its rendered place in the mp4; null for a new piece. */
+  video_start_s: number | null;
+  video_end_s: number | null;
+  /** The parent chapter as rendered: its recording window and its mp4 start. */
+  rendered_rec_start_s: number;
+  rendered_rec_end_s: number;
+  rendered_video_start_s: number;
+  events: HookEvent[];
+  /** Differs from the rendered map. */
+  pending: boolean;
+  in_hook: boolean;
+  /** Recording ranges not in the mp4 ("renders on apply"). */
+  gained: [number, number][];
+}
+
+export interface ChaptersGame {
+  round: string;
+  label: string;
+  offset_s: number;
+  rec_duration_s: number | null;
+  pieces: ChapterPiece[];
+  /** Footage of the kept pieces (cards not counted). */
+  length_s: number;
+}
+
+/** GET /chapters — every game's chapter pieces with the edits applied. */
+export interface ChaptersView {
+  games: ChaptersGame[];
+  /** False for a v2 map (then `note` says why). */
+  editable: boolean;
+  note: string | null;
+  dirty: boolean;
+  stale_edits: boolean;
+  base_digest: string;
+  edits_digest: string | null;
+  /** Map chapters with a pending piece (a split counts once). */
+  change_count: number;
+}
+
+/** PUT /chapters body: round → chapter edits (replaces every round). */
+export interface ChaptersBody {
+  chapters: Record<string, EditChapter[]>;
+}
+
+/** An edit `POST /edits/rebase` left out, and why. */
+export interface DroppedEdit {
+  kind: "hook" | "chapter";
+  id: string;
+  /** The chapter edit's round (null for a hook pick). */
+  round: string | null;
+  reason: string;
+}
+
+/** POST /edits/rebase — the edits carried over to the current join. */
+export interface RebaseResult {
+  hook: HookView;
+  chapters: ChaptersView;
+  /** Hook picks + chapter entries carried over. */
+  kept: number;
+  dropped: DroppedEdit[];
 }

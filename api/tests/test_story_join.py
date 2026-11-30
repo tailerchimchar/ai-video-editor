@@ -365,3 +365,52 @@ def test_cli_apply_edits_refuses_join_flags(ws, monkeypatch, extra, capsys):
         join.main(["--apply-edits", "joined_x", *extra])
     assert called == []
     assert extra[0] in capsys.readouterr().err
+
+
+def test_write_join_files_records_each_recording_length(ws, tmp_path, monkeypatch):
+    from ai_video_editor.story.join_map import JoinHook, JoinMap
+
+    for r in (R1, R2):
+        _story(ws, r)
+    plans = {R1: _hook_plan(), R2: _hook_plan().model_copy(update={"asset_id": "a2"})}
+    monkeypatch.setattr(join, "_load_plan", lambda r: plans[r])
+    monkeypatch.setattr(join, "_offset", lambda plan: 0.0)
+    monkeypatch.setattr(join, "_duration", lambda path: 100.0)
+    monkeypatch.setattr(join, "_rec_duration", lambda plan: 1800.5 if plan.asset_id else None)
+    path = join.write_join_files([R1, R2], tmp_path / "j.mp4", hook=JoinHook())
+    jm = JoinMap.model_validate_json(path.read_text(encoding="utf-8"))
+    assert jm.schema_version == 3
+    assert [g.rec_duration_s for g in jm.games] == [None, 1800.5]
+    assert jm.games[0].chapters[1].id == f"{R1}:p00"
+
+
+def test_rec_duration_probes_the_asset_source(tmp_path, monkeypatch):
+    from ai_video_editor.narration import strips
+    from ai_video_editor.story import cli
+
+    src = tmp_path / "vod.mp4"
+    src.write_bytes(b"v")
+    plan = _hook_plan().model_copy(update={"asset_id": "a1"})
+    monkeypatch.setattr(cli, "asset_path", lambda a: str(src) if a == "a1" else None)
+    monkeypatch.setattr(strips, "probe_duration", lambda p: 1834.567)
+    assert join._rec_duration(plan) == 1834.57
+
+
+def test_rec_duration_is_none_on_any_failure(tmp_path, monkeypatch):
+    from ai_video_editor.narration import strips
+    from ai_video_editor.story import cli
+
+    def boom(p):
+        raise ValueError("bad probe")
+
+    plan = _hook_plan().model_copy(update={"asset_id": "a1"})
+    assert join._rec_duration(_hook_plan()) is None  # no asset id
+    monkeypatch.setattr(cli, "asset_path", lambda a: None)
+    assert join._rec_duration(plan) is None  # unknown asset
+    monkeypatch.setattr(cli, "asset_path", lambda a: str(tmp_path / "gone.mp4"))
+    assert join._rec_duration(plan) is None  # file not on this machine
+    (tmp_path / "gone.mp4").write_bytes(b"v")
+    monkeypatch.setattr(strips, "probe_duration", boom)
+    assert join._rec_duration(plan) is None
+    monkeypatch.setattr(cli, "asset_path", lambda a: (_ for _ in ()).throw(OSError("db")))
+    assert join._rec_duration(plan) is None

@@ -20,6 +20,10 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { PageShell } from "@/components/ui/PageShell";
 import { useAudioContext } from "@/hooks/useAudioContext";
 import { useAudioLevel } from "@/hooks/useAudioLevel";
+import { useBodyPreview } from "@/hooks/useBodyPreview";
+import { useChapterEdits } from "@/hooks/useChapterEdits";
+import { useEditHistory } from "@/hooks/useEditHistory";
+import { droppedLabel, rebaseSummary, useEditsRebase } from "@/hooks/useEditsRebase";
 import { useFrameStrip } from "@/hooks/useFrameStrip";
 import { useHookPicks } from "@/hooks/useHookPicks";
 import { useJob } from "@/hooks/useJob";
@@ -31,11 +35,15 @@ import { usePeaks } from "@/hooks/usePeaks";
 import { useStoryboard } from "@/hooks/useStoryboard";
 import { useTakeBuffers } from "@/hooks/useTakeBuffers";
 import { useTakeCapture } from "@/hooks/useTakeCapture";
+import { useUndoKeys } from "@/hooks/useUndoKeys";
 import { useVideoDuration } from "@/hooks/useVideoDuration";
+import { bodySegments } from "@/lib/bodyPreview";
+import { bodyLayout, NOTE_RENDERS_ON_APPLY } from "@/lib/chapterEdits";
+import { travel } from "@/lib/editHistory";
 import { layout, toClips, type TrackClip } from "@/lib/hookTrack";
 import { clampRegions } from "@/lib/regions";
-import { effectiveStart } from "@/lib/takeEdits";
-import type { TargetRef } from "@/types/narration";
+import { effectiveStart, overRemovedIds } from "@/lib/takeEdits";
+import type { RebaseResult, TargetRef } from "@/types/narration";
 
 /**
  * `/narrate/:kind/:key` — record voice (and optionally camera) takes over
@@ -46,6 +54,9 @@ import type { TargetRef } from "@/types/narration";
  * Nothing here knows about a game or a kind: the target comes from the
  * route, the video URL and camera layout from the API.
  */
+/** Why a take cannot be recorded over footage an extend adds (D39). */
+const RECORD_HOLD_NOTE = `${NOTE_RENDERS_ON_APPLY}: no recording over footage the video does not have yet`;
+
 export function NarrationPage() {
   const { kind, key } = useParams<{ kind: string; key: string }>();
   if (!kind || !key) return null;
@@ -56,6 +67,11 @@ export function NarrationPage() {
 function NarrationWorkspace({ target }: { target: TargetRef }) {
   const narration = useNarrationSession(target);
   const view = narration.session.data;
+  const overRemovedList = view?.over_removed;
+  const overRemoved = useMemo(
+    () => overRemovedIds({ over_removed: overRemovedList ?? [] }),
+    [overRemovedList],
+  );
 
   // Media input
   const [cameraOn, setCameraOn] = useState(false);
@@ -94,13 +110,33 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   useMixPreview({ video, session: view?.session, buffers, enabled: !capture.recording, audio });
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
 
-  // The hook track (joined videos whose map has a hook block); one selection
-  // on the timeline: a take or a hook clip.
-  const hookPicks = useHookPicks(target);
+  // The hook track and the body chapters (joined videos whose map has a hook
+  // block), with one undo history for both (D32); one selection on the
+  // timeline: a take, a hook clip or a chapter.
+  const history = useEditHistory();
+  const hookPicks = useHookPicks(target, history);
   const hookView = hookPicks.view;
+  const chapterEdits = useChapterEdits(target, history, hookView);
+  const chaptersView = chapterEdits.view;
   const storyboard = useStoryboard(target, !!hookView);
   const [selectedHookId, setSelectedHookId] = useState<string | null>(null);
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
   const [hookNote, setHookNote] = useState<string | null>(null);
+  const editsRebase = useEditsRebase(target);
+  const [rebased, setRebased] = useState<RebaseResult | null>(null);
+  // The body as it will render (ripple) and how the player walks it.
+  const bodyLay = useMemo(
+    () => (chaptersView && durationS > 0 ? bodyLayout(chaptersView, durationS) : null),
+    [chaptersView, durationS],
+  );
+  const bodySegs = useMemo(() => (bodyLay ? bodySegments(bodyLay) : []), [bodyLay]);
+  const preview = useBodyPreview({
+    video,
+    segs: bodySegs,
+    active: chapterEdits.editable && !!chaptersView?.dirty,
+    recording: capture.recording,
+    onHoldStoppedTake: () => setHookNote(RECORD_HOLD_NOTE),
+  });
   const hookClips = useMemo(() => (hookView ? toClips(hookView) : []), [hookView]);
   const hookLay = useMemo(
     () => (hookView ? layout(hookClips, hookView, hookPicks.extra) : null),
@@ -108,13 +144,62 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   );
   const selectTake = (takeId: string | null) => {
     setSelectedTakeId(takeId);
-    if (takeId) setSelectedHookId(null);
+    if (takeId) {
+      setSelectedHookId(null);
+      setSelectedChapterId(null);
+    }
   };
   const selectHook = (pickId: string | null) => {
     setSelectedHookId(pickId);
-    if (pickId) setSelectedTakeId(null);
+    if (pickId) {
+      setSelectedTakeId(null);
+      setSelectedChapterId(null);
+    }
+  };
+  const selectChapter = (pieceId: string | null) => {
+    setSelectedChapterId(pieceId);
+    if (pieceId) {
+      setSelectedTakeId(null);
+      setSelectedHookId(null);
+    }
   };
   const changeHook = (clips: TrackClip[]) => void hookPicks.setPicks(clips);
+  const travelHistory = (dir: "undo" | "redo") =>
+    travel(history, dir, { picks: hookPicks.saveStep, chapters: chapterEdits.saveStep });
+  useUndoKeys({
+    enabled: !!hookView,
+    recording: capture.recording,
+    undo: () => travelHistory("undo"),
+    redo: () => travelHistory("redo"),
+  });
+  /** Discard every saved change (DELETE /hook, then DELETE /chapters): one undo step. */
+  async function discardAll() {
+    try {
+      const picks = await hookPicks.discardPicks();
+      const chapters = chapterEdits.view ? await chapterEdits.discardChapters() : {};
+      history.recordBoth({ picks, chapters });
+      setHookNote(null);
+      setRebased(null);
+    } catch {
+      // the error line shows it (the hooks' mutation errors)
+    }
+  }
+  /**
+   * Rebase on 409 (spec §4.9): keep the edits whose chapters still resolve
+   * in the current join, list the rest; one undo step.
+   */
+  async function rebaseAll() {
+    try {
+      const res = await editsRebase.rebase();
+      const picks = hookPicks.adoptView(res.hook);
+      const chapters = chapterEdits.adoptView(res.chapters);
+      history.recordBoth({ picks, chapters });
+      setHookNote(null);
+      setRebased(res);
+    } catch {
+      // the error line shows it (editsRebase.error)
+    }
+  }
   // Regions never reach past the video's end (a shift-relock or a shorter
   // re-render can leave them there): drawn clamped, saved clamped.
   const gameRegions = view?.session.game_regions;
@@ -226,9 +311,11 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
                 clips={hookClips}
                 rendered={hookPicks.rendered}
                 storyboard={storyboard.data}
+                chapters={chaptersView}
+                stem={target.key}
                 takes={session.takes}
                 onChange={changeHook}
-                onDiscard={hookPicks.reset}
+                onDiscard={() => void discardAll()}
               />
             )}
             {backLink}
@@ -255,6 +342,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             onSeek={seek}
             takes={session.takes}
             selectedTakeId={selectedTakeId}
+            overRemovedTakeIds={overRemoved}
             onSelectTake={selectTake}
             onTakeEdit={(takeId, edit) => narration.editTake.mutate({ takeId, edit })}
             buffers={buffers}
@@ -276,23 +364,55 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
                 selectedId: selectedHookId,
                 onSelect: selectHook,
                 onChange: changeHook,
-                onUndo: hookPicks.undo,
-                onRedo: hookPicks.redo,
                 onNote: setHookNote,
               }
             }
+            chapters={
+              chaptersView && bodyLay
+                ? {
+                    chapters: chaptersView,
+                    lay: bodyLay,
+                    segs: bodySegs,
+                    rules: chapterEdits.rules,
+                    videoS: durationS,
+                    selectedId: selectedChapterId,
+                    onSelect: selectChapter,
+                    onTrim: chapterEdits.trim,
+                    onDrop: chapterEdits.drop,
+                    onSplit: chapterEdits.split,
+                    onNote: setHookNote,
+                    onSeekBody: preview.seekBody,
+                    playheadBodyS: preview.playheadBodyS,
+                    holdLaneS: preview.holdLaneS,
+                  }
+                : undefined
+            }
           />
           {editError && <p className="font-mono text-xs text-danger">{editError}</p>}
-          {(hookPicks.error || hookNote) && (
+          {(hookPicks.error || chapterEdits.error || hookNote || editsRebase.error) && (
             <p className="flex items-center gap-2 font-mono text-xs text-danger">
-              {hookPicks.error ?? hookNote}
-              {(hookPicks.stale || hookPicks.broken) && (
-                <Button size="sm" variant="danger" onClick={hookPicks.reset}>
+              {editsRebase.error ?? hookPicks.error ?? chapterEdits.error ?? hookNote}
+              {(hookPicks.stale || chapterEdits.stale) && (
+                <Button
+                  size="sm"
+                  disabled={editsRebase.rebasing}
+                  title="keep the changes whose chapters are still in the video, list the rest"
+                  onClick={() => void rebaseAll()}
+                >
+                  rebase
+                </Button>
+              )}
+              {(hookPicks.stale ||
+                hookPicks.broken ||
+                chapterEdits.stale ||
+                chapterEdits.broken) && (
+                <Button size="sm" variant="danger" onClick={() => void discardAll()}>
                   discard
                 </Button>
               )}
             </p>
           )}
+          {rebased && <RebaseNote result={rebased} onClose={() => setRebased(null)} />}
         </div>
 
         <aside className="space-y-6 lg:col-span-4">
@@ -301,6 +421,10 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             starting={armed && !capture.recording}
             canRecord={!!video && !armed}
             onRecord={() => {
+              if (preview.holding) {
+                setHookNote(RECORD_HOLD_NOTE);
+                return;
+              }
               audio.ensure();
               setArmed(true);
             }}
@@ -342,6 +466,9 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               clips={hookClips}
               extra={hookPicks.extra}
               onApply={hookPicks.setPicks}
+              chapters={chaptersView}
+              onApplyChapters={chapterEdits.editable ? chapterEdits.apply : undefined}
+              onRestore={chapterEdits.editable ? chapterEdits.restore : undefined}
             />
           )}
 
@@ -349,6 +476,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             <TakeInspector
               key={selectedTake.id}
               take={selectedTake}
+              overRemoved={overRemoved.has(selectedTake.id)}
               video={video}
               busy={busy || narration.splitTake.isPending || narration.removeTake.isPending}
               onEdit={(edit) => narration.editTake.mutate({ takeId: selectedTake.id, edit })}
@@ -400,5 +528,29 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
         </aside>
       </div>
     </PageShell>
+  );
+}
+
+/** "rebased: N kept, M left out", with the left-out list behind a toggle. */
+function RebaseNote({ result, onClose }: { result: RebaseResult; onClose: () => void }) {
+  const { text, dropped } = rebaseSummary(result);
+  return (
+    <div className="flex items-start gap-2 font-mono text-xs text-text-muted">
+      {dropped.length ? (
+        <details>
+          <summary className="cursor-pointer">{text}</summary>
+          <ul className="mt-1 space-y-0.5 pl-4">
+            {dropped.map((d) => (
+              <li key={`${d.kind}:${d.round ?? ""}:${d.id}`}>{droppedLabel(d)}</li>
+            ))}
+          </ul>
+        </details>
+      ) : (
+        <span>{text}</span>
+      )}
+      <Button size="sm" variant="ghost" onClick={onClose}>
+        ok
+      </Button>
+    </div>
   );
 }

@@ -9,6 +9,8 @@ interface TakesLaneProps {
   view: Viewport;
   takes: Take[];
   selectedId: string | null;
+  /** Take ids over footage the re-join removed (`SessionView.over_removed`). */
+  overRemoved: ReadonlySet<string>;
   /** Decoded take media (`useTakeBuffers`), keyed by `take.media`. */
   buffers: Map<string, AudioBuffer>;
   waveforms: Map<string, Float32Array>;
@@ -33,7 +35,7 @@ function waveFor(channel: Float32Array, buffer: AudioBuffer): TakeWave {
 
 /** The takes as blocks; click the empty lane = deselect + seek. */
 export const TakesLane = memo(function TakesLane(props: TakesLaneProps) {
-  const { view, takes, selectedId, buffers, waveforms } = props;
+  const { view, takes, selectedId, overRemoved, buffers, waveforms } = props;
 
   const waves = useMemo(() => {
     const out = new Map<string, TakeWave>();
@@ -59,6 +61,7 @@ export const TakesLane = memo(function TakesLane(props: TakesLaneProps) {
           take={take}
           view={view}
           selected={take.id === selectedId}
+          overRemoved={overRemoved.has(take.id)}
           wave={waves.get(take.media)}
           onClick={(t) => props.onSelect(t.id)}
           onEdit={(t, edit) => {

@@ -2706,7 +2706,7 @@ def hook_picks_get(key: str) -> dict:
     it sits on the hook track, seconds), `start_s` / `end_s` (owner offsets from
     the rendered window: + starts earlier / ends later), its length and the
     recording window it plays. `dirty` is true when the saved edits differ from
-    what is rendered; `stale_edits` when the laptop re-joined since. Returns the
+    what is rendered; `stale_edits` when the video was re-joined since. Returns the
     hook view."""
     with _client() as c:
         return _narration_result(c.get(_narration_url("joined", key, "/hook")))
@@ -2728,7 +2728,7 @@ def hook_picks_set(
     laptop applies. Use `storyboard_get` for the chapter ids. `mode` / `title`
     keep the saved values when omitted. Nothing is rendered here: the laptop
     applies it with `story-join --apply-edits <key>` (the returned
-    `laptop_command`). 404 = no hook data, 409 = the laptop re-joined (reset
+    `laptop_command`). 404 = no hook data, 409 = the video was re-joined (reset
     first), 422 = bad picks or an unreadable edits file. Returns the hook view."""
     body = {"picks": picks, "mode": mode, "title": title}
     body = {k: v for k, v in body.items() if v is not None}
@@ -2739,10 +2739,74 @@ def hook_picks_set(
 @mcp.tool()
 def hook_picks_reset(key: str) -> dict:
     """Discard the saved hook edits of a joined video; the track goes back to
-    what is rendered. Also the way out of a 409 after the laptop re-joined.
+    what is rendered. Also the way out of a 409 after the video was re-joined.
     Returns the hook view."""
     with _client() as c:
         return _narration_result(c.delete(_narration_url("joined", key, "/hook")))
+
+
+@mcp.tool()
+def chapter_edits_get(key: str) -> dict:
+    """Read the body chapters of a joined video with their saved edits (`key` =
+    the joined stem). Per game (`round`): its `pieces` in story order, each with
+    `id`, `parent_id` (the map chapter; a split piece's id differs), `title`,
+    `start_s` / `end_s` (the saved offsets), `dropped`, `split_from`,
+    `rec_start_s` / `rec_end_s` (the recording window it will play),
+    `limit_lo_rec_s` / `limit_hi_rec_s` (how far its edges may go),
+    `protect_start` / `protect_end` (an edge that may only move outward),
+    `in_hook` (a hook clip uses it), `pending` (differs from what is rendered)
+    and `gained` (extended footage that renders on apply). `change_count` =
+    chapters with a change (a split counts once); `editable: false` with
+    `note` "re-join on master to edit chapters" for an old (v2) join;
+    `stale_edits` when the join changed since the edits were saved."""
+    with _client() as c:
+        return _narration_result(c.get(_narration_url("joined", key, "/chapters")))
+
+
+@mcp.tool()
+def chapter_edits_set(key: str, chapters: dict) -> dict:
+    """Replace the body chapter edits of a joined video. `chapters` maps a
+    round to its whole list of changed chapters; a chapter left out is
+    unchanged, `{}` discards every chapter edit (the hook edits always stay).
+    An entry: `{"id": "<chapter id>", "start_s": 0, "end_s": 0}` where the
+    offsets are net from the chapter's window in the join (seconds; `start_s`
+    > 0 starts earlier, `end_s` > 0 ends later, negative trims). Drop a chapter
+    with `{"id": ..., "dropped": true}` (no offsets with it). Split a chapter:
+    keep its entry with `end_s` trimmed to the split point and add the right
+    piece `{"id": "<new 8-hex id>", "split_from": "<piece it was cut from>",
+    "rec_split_s": <recording second of the cut>, "start_s": 0, "end_s": 0}`
+    (each piece >= 2 s; a piece can be split again the same way). Rules, all
+    clamped server side: per game the opening keeps its start and the ending
+    keeps its end (they move outward only and are never dropped; after a split
+    the outer piece keeps that), edges stop 0.5 s before the next kept chapter
+    and at the recording's ends ("no more footage"), and a chapter a hook clip
+    uses cannot be trimmed into it, split inside it or dropped ("remove it from
+    the hook first"). Use `chapter_edits_get` for ids and limits; the returned
+    view shows the clamped values. Nothing renders here: the PC applies it with
+    `story-join --apply-edits <key>`. 404 = no join map, 409 = re-joined since
+    (reset the hook with `hook_picks_reset`), 422 = a bad entry (the message
+    names it) or an old join (on a 409, `edits_rebase` keeps what still
+    resolves). Returns the chapters view."""
+    with _client() as c:
+        return _narration_result(
+            c.put(_narration_url("joined", key, "/chapters"), json={"chapters": chapters})
+        )
+
+
+@mcp.tool()
+def edits_rebase(key: str) -> dict:
+    """Carry a joined video's saved edits over to its current join, the way
+    out of a 409 ("the video was re-joined since these changes") without
+    losing everything. Keeps every hook pick whose chapter is still in the
+    video and every chapter edit whose id (or the chapter a split piece was
+    cut from) still resolves, clamps them by the same rules a save uses, and
+    saves the file against the new join. Nothing is merged silently: `dropped`
+    lists each edit left out as `{"kind": "hook"|"chapter", "id", "round",
+    "reason"}`. Nothing renders here. 404 = no join map or no edits file,
+    422 = an unreadable edits file. Returns `{hook, chapters, dropped}` (the
+    hook view, the chapters view and the list)."""
+    with _client() as c:
+        return _narration_result(c.post(_narration_url("joined", key, "/edits/rebase")))
 
 
 @mcp.tool()
@@ -2750,7 +2814,8 @@ def storyboard_get(key: str) -> dict:
     """The joined video as games and chapters: per chapter its `id` (use it as
     a pick's `chapter_id`), title, kind, game-clock window, `video_start_s`,
     kill/death times, `in_hook` (used by the current hook picks) and
-    `has_hook_window` (can be a pick). Also the current hook view."""
+    `has_hook_window` (can be a pick). Also the current hook view and the
+    chapters view (`chapters`, as `chapter_edits_get`)."""
     with _client() as c:
         return _narration_result(c.get(_narration_url("joined", key, "/storyboard")))
 

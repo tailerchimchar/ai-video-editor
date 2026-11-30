@@ -11,6 +11,7 @@ from ai_video_editor.story.planner import Chapter, StoryPlan
 from ai_video_editor.story.requests import (
     REQUESTS_FILE,
     AddChapter,
+    Cut,
     Drop,
     Effect,
     Extend,
@@ -378,3 +379,158 @@ def test_extend_keeps_source_tag_round_trip(tmp_path):
     save_requests(tmp_path, reqs)
     back = load_requests(tmp_path).requests
     assert back[0].source == "clip_edit" and back[1].source is None
+
+
+# --- cut (managed by --apply-edits: the chapter at `at` becomes exactly these windows) ---
+
+
+def _g(rec: float) -> float:
+    return round(rec - OFFSET, 3)
+
+
+def test_cut_split_keeps_two_touching_chapters():
+    ch = _ch(100.0, 200.0, title="Fight", play_id="p1", kill_times_s=[110.0, 160.0, 190.0])
+    req = Cut(
+        at=_g(150.0),
+        windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(200.0))],
+        split_from="r:p1",
+        source="clip_edit",
+    )
+    plan, warns = _apply(_plan([ch]), [req])
+    assert warns == []
+    a, b = plan.chapters
+    assert (a.start_s, a.end_s, a.title, a.play_id, a.split_from) == (
+        100.0, 150.0, "Fight", "p1", None
+    )  # fmt: skip
+    assert (b.start_s, b.end_s, b.title, b.play_id, b.split_from) == (
+        150.0, 200.0, "Fight · 2", None, "r:p1"
+    )  # fmt: skip
+    assert a.kill_times_s == [110.0] and b.kill_times_s == [160.0, 190.0]
+    assert a.kind == b.kind == "fight"
+    assert plan.total_s == 100.0
+
+
+def test_cut_event_on_the_split_point_lands_in_one_piece():
+    # a kill exactly where two pieces touch belongs to the later piece only;
+    # the last piece keeps an event on its own end
+    ch = _ch(100.0, 200.0, kill_times_s=[150.0, 200.0], death_times_s=[150.0])
+    req = Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(200.0))])
+    a, b = _apply(_plan([ch]), [req])[0].chapters
+    assert a.kill_times_s == [] and a.death_times_s == []
+    assert b.kill_times_s == [150.0, 200.0] and b.death_times_s == [150.0]
+
+
+def test_cut_event_on_a_piece_end_stays_when_the_next_piece_does_not_touch():
+    ch = _ch(100.0, 200.0, kill_times_s=[150.0])
+    req = Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(160.0), _g(200.0))])
+    a, b = _apply(_plan([ch]), [req])[0].chapters
+    assert a.kill_times_s == [150.0] and b.kill_times_s == []
+
+
+def test_cut_three_pieces_number_their_titles():
+    req = Cut(
+        at=_g(150.0),
+        windows=[(_g(100.0), _g(120.0)), (_g(130.0), _g(150.0)), (_g(150.0), _g(180.0))],
+        split_from="r:p1",
+    )
+    plan, _ = _apply(_plan([_ch(100.0, 200.0, title="F")]), [req])
+    assert [c.title for c in plan.chapters] == ["F", "F · 2", "F · 3"]
+    assert [(c.start_s, c.end_s) for c in plan.chapters] == [(100, 120), (130, 150), (150, 180)]
+
+
+def test_cut_with_no_windows_drops_the_chapter():
+    plan = _plan([_ch(100.0, 130.0, title="A"), _ch(200.0, 230.0, title="B")])
+    out, warns = _apply(plan, [Cut(at=_g(215.0), windows=[])])
+    assert warns == []
+    assert [c.title for c in out.chapters] == ["A"] and out.total_s == 30.0
+
+
+def test_cut_extend_refills_kills_and_clamps_at_the_game_end():
+    tl = _tl([_ev("kill", 95.0), _ev("kill", 205.0), _ev("death", 210.0), _ev("kill", 300.0)],
+             game_end=250.0)  # fmt: skip
+    ch = _ch(100.0, 200.0, kill_times_s=[150.0])
+    out, warns = _apply(_plan([ch]), [Cut(at=_g(150.0), windows=[(_g(90.0), _g(400.0))])], tl)
+    c = out.chapters[0]
+    assert (c.start_s, c.end_s) == (90.0, 251.0)  # game end + 1 s tail
+    assert c.kill_times_s == [95.0, 150.0, 205.0] and c.death_times_s == [210.0]
+    assert warns == []
+
+
+def test_cut_trims_effects_and_mutes_into_each_piece():
+    from ai_video_editor.story.planner import ChapterEffect
+
+    ch = _ch(100.0, 200.0, effects=[ChapterEffect(kind="zoom", start_s=140.0, end_s=170.0)],
+             mic_mutes=[(100.0, 200.0)])  # fmt: skip
+    req = Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(180.0))])
+    a, b = _apply(_plan([ch]), [req])[0].chapters
+    assert [(e.start_s, e.end_s) for e in a.effects] == [(140.0, 150.0)]
+    assert [(e.start_s, e.end_s) for e in b.effects] == [(150.0, 170.0)]
+    assert a.mic_mutes == [(100.0, 150.0)] and b.mic_mutes == [(150.0, 180.0)]
+
+
+def test_cut_runs_after_effects():
+    reqs = [
+        Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(200.0))]),
+        Effect(effect="letterbox", at=_g(150.0)),  # the whole chapter, before the cut
+    ]
+    a, b = _apply(_plan([_ch(100.0, 200.0)]), reqs)[0].chapters
+    assert [(e.start_s, e.end_s) for e in a.effects] == [(100.0, 150.0)]
+    assert [(e.start_s, e.end_s) for e in b.effects] == [(150.0, 200.0)]
+
+
+def test_cut_window_into_a_neighbour_stops_short_with_a_warning():
+    plan = _plan([_ch(100.0, 200.0, title="A"), _ch(210.0, 260.0, title="B"),
+                  _ch(300.0, 320.0, title="C")])  # fmt: skip
+    out, warns = _apply(plan, [Cut(at=_g(150.0), windows=[(_g(100.0), _g(230.0))]),
+                               Cut(at=_g(310.0), windows=[(_g(250.0), _g(320.0))])])  # fmt: skip
+    assert [(c.title, c.start_s, c.end_s) for c in out.chapters] == [
+        ("A", 100.0, 209.5), ("B", 210.0, 260.0), ("C", 260.5, 320.0)
+    ]  # fmt: skip
+    assert len(warns) == 2 and all("overlaps" in w for w in warns)
+
+
+def test_cut_unmatched_warns():
+    _, warns = _apply(_plan([_ch(100.0, 130.0)]), [Cut(at=900.0, windows=[])])
+    assert len(warns) == 1 and "no chapter there to cut" in warns[0]
+
+
+def test_cut_round_trips_through_the_file(tmp_path):
+    reqs = StoryRequests(
+        requests=[Cut(at="2:30", windows=[("2:00", 150.5)], split_from="r:p1", source="clip_edit")]
+    )
+    save_requests(tmp_path, reqs)
+    [back] = load_requests(tmp_path).requests
+    assert isinstance(back, Cut) and back == reqs.requests[0]
+    with pytest.raises(ValueError, match="request #1"):
+        (tmp_path / REQUESTS_FILE).write_text(
+            json.dumps({"requests": [{"kind": "cut", "at": 5, "windows": [["soon", 9]]}]}),
+            encoding="utf-8",
+        )
+        load_requests(tmp_path)
+
+
+def test_split_pieces_get_unique_chapter_ids_in_the_join_map():
+    from pathlib import Path
+
+    from ai_video_editor.story.join_map import JoinHook, build_join_map
+
+    early = _ch(50.0, 90.0, title="Opening", kind="early")
+    fight = _ch(100.0, 200.0, title="Fight", play_id="p1")
+    reqs = [
+        Cut(at=_g(70.0), windows=[(_g(50.0), _g(70.0)), (_g(70.0), _g(90.0))],
+            split_from="r:early@50.0"),
+        Cut(at=_g(150.0), windows=[(_g(100.0), _g(150.0)), (_g(150.0), _g(175.0)),
+                                   (_g(175.0), _g(200.0))], split_from="r:p1"),
+    ]  # fmt: skip
+    plan, _ = _apply(_plan([early, fight]), reqs)
+    jm = build_join_map(
+        video=Path("v.mp4"), title="t", rounds=["r"], labels=["L"], plans=[plan],
+        offsets_s=[OFFSET], story_durations_s=[plan.total_s], card_s=0.0, story_card_s=0.0,
+        story_jsons=[Path("s.json")], digest_jsons=[None], hook=JoinHook(),
+    )  # fmt: skip
+    ids = [c.id for c in jm.games[0].chapters]
+    assert ids == ["r:early@50.0", "r:early@70.0", "r:p1", "r:fight@150.0", "r:fight@175.0"]
+    assert len(set(ids)) == len(ids)
+    assert [c.split_from for c in jm.games[0].chapters] == [
+        None, "r:early@50.0", None, "r:p1", "r:p1"
+    ]  # fmt: skip

@@ -95,7 +95,8 @@ def test_put_stale_edits_409_and_delete_clears(client, joined_map):
     (joined_map / "joined_t.edits.json").write_text(json.dumps(stale), encoding="utf-8")
     body = {"picks": [{"chapter_id": "r1:p00"}]}
     r = client.put(BASE + "/hook", json=body)
-    assert r.status_code == 409 and "re-joined" in r.json()["detail"]
+    assert r.status_code == 409
+    assert r.json()["detail"] == "the video was re-joined since these changes: discard or rebase"
     r = client.delete(BASE + "/hook")
     assert r.status_code == 200 and r.json()["dirty"] is False
     assert not (joined_map / "joined_t.edits.json").exists()
@@ -127,7 +128,8 @@ def test_storyboard_404_for_v1_map(client, joined_map_v1):
 
 
 def test_digest_helper_matches():
-    assert base_digest(_jm().hook).startswith("sha256:")
+    jm = _jm()
+    assert base_digest(jm.hook, jm).startswith("sha256:")
 
 
 def test_corrupt_edits_file_is_422_on_get_hook_and_storyboard(client, joined_map):

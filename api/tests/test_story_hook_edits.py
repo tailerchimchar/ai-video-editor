@@ -109,22 +109,22 @@ def _jm() -> JoinMap:
 def _edits(jm, picks):
     return HookEdits(
         video="joined_x",
-        base_digest=base_digest(jm.hook),
+        base_digest=base_digest(jm.hook, jm),
         hook=EditHook(mode=jm.hook.mode, title=jm.hook.title, picks=picks),
     )
 
 
 def test_base_digest_depends_on_ids_and_windows_only():
     jm = _jm()
-    d = base_digest(jm.hook)
+    d = base_digest(jm.hook, jm)
     assert d.startswith("sha256:") and len(d) == len("sha256:") + 12
-    assert base_digest(_jm().hook) == d
+    assert base_digest(_jm().hook, _jm()) == d
     jm3 = _jm()
     jm3.hook.picks[0].rec_end_s = 131
-    assert base_digest(jm3.hook) != d
+    assert base_digest(jm3.hook, jm3) != d
     jm4 = _jm()
     jm4.hook.picks[0].at_s = 5.0  # not part of the digest
-    assert base_digest(jm4.hook) == d
+    assert base_digest(jm4.hook, jm4) == d
 
 
 def test_chapter_bases_one_per_chapter_with_label():
