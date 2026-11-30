@@ -159,13 +159,41 @@ def font_path() -> str:
     raise StoryRenderError("no hook font found (impact.ttf / arialbd.ttf)")
 
 
+POP_S = 0.15  # the pop-in: 1.5x -> 1x over this long
+_POP_STEPS = (1.5, 1.33, 1.17)  # one constant-size layer per step, then the final size
+
+
 def _text(text: str, *, size: int, y: str, at: float, until: float | None, font: str) -> str:
-    """drawtext that pops in at `at` (1.5x -> 1x over 0.15 s)."""
-    pop = f"{size}*(1+0.5*max(0\\,1-(t-{at})/0.15))"
-    enable = f"gte(t\\,{at})" if until is None else f"between(t\\,{at}\\,{until})"
+    """drawtext that pops in at `at` (1.5x -> 1x over POP_S).
+
+    The pop is a few stacked layers with constant font sizes, each enabled for
+    one slice of POP_S, then the final size. A per-frame `fontsize` expression
+    (`size*(1+0.5*max(0,1-(t-at)/0.15))`) drew the same thing until ffmpeg
+    8.1.1, where any font size that changes between frames segfaults drawtext
+    (seen on the PC, 2026-11-29); constant sizes never do."""
+    step = POP_S / len(_POP_STEPS)
+    layers = []
+    for i, k in enumerate(_POP_STEPS):
+        t0, t1 = at + i * step, at + (i + 1) * step
+        layers.append(
+            _text_layer(
+                text,
+                size=round(size * k),
+                y=y,
+                enable=f"between(t\\,{t0:.3f}\\,{t1:.3f})",
+                font=font,
+            )
+        )
+    t_full = at + POP_S
+    enable = f"gte(t\\,{t_full:.3f})" if until is None else f"between(t\\,{t_full:.3f}\\,{until})"
+    layers.append(_text_layer(text, size=size, y=y, enable=enable, font=font))
+    return ",".join(layers)
+
+
+def _text_layer(text: str, *, size: int, y: str, enable: str, font: str) -> str:
     return (
         f"drawtext=fontfile='{_escape_fontfile_path(font)}':text='{_escape_drawtext(text)}'"
-        f":fontsize='{pop}':fontcolor=white:borderw={max(4, size // 14)}:bordercolor=black"
+        f":fontsize={size}:fontcolor=white:borderw={max(4, size // 14)}:bordercolor=black"
         f":shadowx=4:shadowy=4:shadowcolor=black@0.6:x=(w-tw)/2:y={y}:enable='{enable}'"
     )
 
