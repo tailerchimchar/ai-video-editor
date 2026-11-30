@@ -119,6 +119,9 @@ class JoinOptions(BaseModel):
     subscribe_after: int | None = 1
     outro: bool = False
     music_start_s: float = 0.0
+    # a ready-made cold open played instead of the montage hook (WORKSPACE-relative
+    # when it lives there, so the laptop and the PC resolve the same file)
+    intro: str | None = None
 
 
 class JoinMap(BaseModel):

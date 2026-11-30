@@ -35,7 +35,7 @@ from ..models import RankResponse
 from ..story.apply_edits import apply_edits
 from ..story.bookends import parse_pick
 from ..story.cli import render_round
-from ..story.join import default_out, join_stories
+from ..story.join import default_out, intro_path, join_stories
 from ..story.requests import OwnerRequest, StoryRequests, load_requests, save_requests
 from ..story.suggest.apply import apply_accepted
 from ..story.suggest.models import SuggestionSet
@@ -168,6 +168,8 @@ class JoinBody(BaseModel):
     hook_title: str | None = None
     outro: bool = False
     music_start_s: float = 0.0
+    # a finished cold-open mp4 instead of the montage hook (WORKSPACE-relative or absolute)
+    intro: str | None = None
     apply_edits: str | None = None  # joined stem: re-join from its hook edits
     force_edits: bool = False
 
@@ -191,6 +193,7 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
             hook_title=body.hook_title,
             outro=body.outro,
             music_start_s=body.music_start_s,
+            intro=intro_path(body.intro) if body.intro else None,
         )
         await finish_job(db, job_id, output_path=str(out), job_type="story_join")
     except Exception as exc:
@@ -232,6 +235,11 @@ async def join(body: JoinBody) -> RankResponse:
             parse_pick(h)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    if body.intro:
+        if body.hook:
+            raise HTTPException(422, "an intro replaces the hook: pass intro or hook, not both")
+        if not intro_path(body.intro).is_file():
+            raise HTTPException(409, f"intro video missing: {body.intro}")
     job_id = await _insert_job("story_join")
     _track(_run_join_job(job_id, body))
     return RankResponse(job_id=job_id)

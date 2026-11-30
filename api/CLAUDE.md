@@ -133,7 +133,7 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
     replaces what it covers), trim/split/nudge/mute/gain takes on the timeline,
     game-audio regions + one duck knob; export → `narrated.mp4`. `docs/narration.md`.
 6c. Several games of one series → `story-join` (MCP `story_join`): hook, swipes,
-    outro (`--hook-mode play` = montage hook, played through); narrate at
+    outro (`--hook-mode play` = montage hook, played through; `--intro <mp4>` = a finished cold open such as the announcer hook, instead of the montage); narrate at
     `/narrate/joined/<stem>`. The owner edits the hook on that PC page (trim,
     extend, move, split, delete) and the body chapters too (trim, extend, split,
     drop; managed `cut` requests on apply), saved to `WORKSPACE/story/<stem>.edits.json`

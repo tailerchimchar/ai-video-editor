@@ -178,6 +178,34 @@ def test_join_runs_the_job(client, sandbox, monkeypatch):
     assert seen["hook"][0].text == "wow" and seen["hook_title"] == "Hi"
 
 
+def test_join_passes_a_workspace_intro(client, sandbox, monkeypatch):
+    ws = Path(settings.workspace_dir)
+    for r in ("a", "b"):
+        (ws / "story" / r).mkdir(parents=True)
+        (ws / "story" / r / "story.mp4").write_bytes(b"x")
+    seen: dict = {}
+
+    def fake_join(rounds, out, **kw):
+        seen.update(kw)
+        return out
+
+    monkeypatch.setattr(story_router, "join_stories", fake_join)
+    body = {"rounds": ["a", "b"], "intro": "assets/hook/h.mp4"}
+    assert client.post("/api/v1/story/join", json=body).status_code == 409  # not there yet
+    both = {**body, "hook": ["1:1"]}
+    assert client.post("/api/v1/story/join", json=both).status_code == 422
+    (ws / "assets" / "hook").mkdir(parents=True)
+    (ws / "assets" / "hook" / "h.mp4").write_bytes(b"x")
+    job_id = client.post("/api/v1/story/join", json=body).json()["job_id"]
+    for _ in range(50):
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        if job["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.05)
+    assert job["status"] == "completed", job
+    assert seen["intro"] == ws / "assets" / "hook" / "h.mp4" and seen["hook"] is None
+
+
 def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
     seen: dict = {}
 
@@ -188,7 +216,8 @@ def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
     monkeypatch.setattr(story_router, "apply_edits", fake_apply)
     bad = client.post("/api/v1/story/join", json={"apply_edits": "j", "rounds": ["a"]})
     assert bad.status_code == 422
-    for extra in ({"hook": ["1:2"]}, {"title": "T"}, {"hook_title": "H"}, {"outro": True}):
+    extras = ({"hook": ["1:2"]}, {"title": "T"}, {"hook_title": "H"}, {"outro": True})
+    for extra in (*extras, {"intro": "assets/hook/h.mp4"}):
         bad = client.post("/api/v1/story/join", json={"apply_edits": "j", **extra})
         assert bad.status_code == 422, extra
         assert next(iter(extra)) in bad.json()["detail"]
