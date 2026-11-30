@@ -49,3 +49,18 @@ changes with the part of the video, the voice stays his own.
 - **Headphones always**, or the game bleeds into the mic.
 - **Hook (owner 2026-11-27):** a montage of the best plays played through; the voice carries the 10/0 stat and one credential sentence over it; opening line only, no op.gg card. Built as `--hook-mode play` in [[Story-join]].
 - **Editing the hook on the page (owner 2026-11-28):** trim, extend, move, split, delete hook clips on the timeline; see [[Story-join]].
+## Announcer hook (owner 2026-11-29)
+- References the owner likes: Zekken's cold open (a cut-out sticker of his head on
+  blue graph paper with a red arrow, a stock "sad man" photo, a real photo, then his
+  own mic line with captions, a meme freeze, the logo sting) and Pianta's One Life
+  Hero (a series premise in 12 s that ends on "will he... or will...?", then a
+  champion-grid visual of the stakes).
+- Ours: **10–20 s, a deep trailer-announcer voice** (the owner: "like the EA Sports
+  'it's in the game' guy"; a generic deep announcer, never a clone of a real
+  person), third person ("Noodlz is..."), a challenge with numbers and a
+  "will he... or will he crumble?" ending. Zekken-style funny visuals on top: his
+  own photos as stickers, not other people's memes.
+- First script: the climb to Grandmaster (Master 1200 LP, Challenger at 1950 LP,
+  distracted by Valorant and bowling).
+- Not built yet: the announcer voice track, image / sticker overlays, graph-paper
+  card, LP bar. The hook montage and title already exist ([[Story-join]]).
