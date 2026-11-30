@@ -81,6 +81,19 @@ def test_hook_cmd_freezes_blurs_and_pops_text():
     assert f"apad=whole_dur={6.0 + bookends.FREEZE_S}" in g
 
 
+def test_pop_layers_are_constant_sized_and_half_open():
+    # ffmpeg 8.1.1 segfaults on a per-frame fontsize; and `between` is inclusive,
+    # so a 30 fps frame at exactly 0.200 or 0.300 would draw two sizes at once.
+    g = bookends._text("Hi", size=100, y="0", at=0.15, until=3.0, font="f")
+    assert g.count("drawtext") == 4
+    assert "fontsize=150" in g and "fontsize=133" in g and "fontsize=117" in g
+    assert "gte(t\\,0.150)*lt(t\\,0.200)" in g
+    assert "gte(t\\,0.200)*lt(t\\,0.250)" in g
+    assert "gte(t\\,0.250)*lt(t\\,0.300)" in g
+    assert "fontsize=100" in g and "between(t\\,0.300\\,3.0)" in g
+    assert "fontsize=" + "t" not in g and "(t-" not in g  # no per-frame size
+
+
 def test_hook_cmd_without_text_has_no_teaser():
     clip = HookClip(Path("s.mp4"), 10.0, 16.0, "")
     g = bookends.hook_cmd(clip, "o.mp4", title=None, font="f")

@@ -170,7 +170,9 @@ def _text(text: str, *, size: int, y: str, at: float, until: float | None, font:
     one slice of POP_S, then the final size. A per-frame `fontsize` expression
     (`size*(1+0.5*max(0,1-(t-at)/0.15))`) drew the same thing until ffmpeg
     8.1.1, where any font size that changes between frames segfaults drawtext
-    (seen on the PC, 2026-11-29); constant sizes never do."""
+    (seen on the PC, 2026-11-29); constant sizes never do. Slices are half-open:
+    `between` is inclusive at both ends, and at 30 fps frames land exactly on
+    0.200 and 0.300, where two sizes drew at once."""
     step = POP_S / len(_POP_STEPS)
     layers = []
     for i, k in enumerate(_POP_STEPS):
@@ -180,7 +182,7 @@ def _text(text: str, *, size: int, y: str, at: float, until: float | None, font:
                 text,
                 size=round(size * k),
                 y=y,
-                enable=f"between(t\\,{t0:.3f}\\,{t1:.3f})",
+                enable=f"gte(t\\,{t0:.3f})*lt(t\\,{t1:.3f})",
                 font=font,
             )
         )
