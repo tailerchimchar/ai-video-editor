@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cn } from "@/lib/cn";
+import { blocksBrowser, editKeyOf } from "@/lib/editKeys";
 import { isVoiceAt, regionLevelAt } from "@/lib/mixSchedule";
-import { MIN_REGION_S } from "@/lib/regions";
+import { MIN_REGION_S, newRegionId, splitRegion } from "@/lib/regions";
 import { pxToS, sToPx, type Viewport } from "@/lib/timeline";
 import { columnPeaks } from "@/lib/waveform";
 import type { AudioMix, GameAudioRegion, Peaks, Take } from "@/types/narration";
@@ -17,6 +18,10 @@ interface GameAudioLaneProps {
   mix: AudioMix;
   onRegionsChange: (regions: GameAudioRegion[]) => void;
   onSeek: (s: number) => void;
+  /** The playhead, read when a key needs it (a stable getter: the lane must not re-render per frame). */
+  getPlayheadS: () => number;
+  /** While recording: no keys. */
+  disabled?: boolean;
   /** Something else on the timeline got selected: drop the region selection. */
   deselect?: boolean;
   /** A region got selected. */
@@ -43,8 +48,6 @@ const DRAFT_ID = "draft";
 
 /** 1.0 → 0.5 → 0.25 → 0 → 1.0; any other level steps to the next one below. */
 const nextLevel = (level: number) => LEVELS.find((l) => l < level - 1e-6) ?? 1;
-
-const newRegionId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 12);
 
 /** The empty span around `s` between the regions (excluding `ignoreId`). */
 function freeSpan(regions: GameAudioRegion[], s: number, durationS: number, ignoreId?: string) {
@@ -112,20 +115,29 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
     drawMirrorBars(g, heard, height, cssVar("--text-muted"));
   }, [peaks, normalised, view, takes, shown, mix.game_gain, mix.duck_ratio, height]);
 
-  // Delete / Backspace removes the selected region (not while typing).
-  const regionsRef = useRef(regions);
-  regionsRef.current = regions;
-  const onChangeRef = useRef(props.onRegionsChange);
-  onChangeRef.current = props.onRegionsChange;
+  // Keys for the selected region (the same table as the hook and chapter
+  // lanes): Delete / Backspace removes it, Ctrl+S splits it at the
+  // playhead (each half keeps the level, so one can change), Escape
+  // deselects. Never while typing or recording; undo is the page's.
+  const live = useRef(props);
+  live.current = props;
   useEffect(() => {
     if (!selectedId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
-      e.preventDefault();
-      onChangeRef.current(regionsRef.current.filter((r) => r.id !== selectedId));
-      setSelectedId(null);
+      const p = live.current;
+      if (blocksBrowser(e)) e.preventDefault(); // never the browser's save dialog
+      const action = editKeyOf(e, !!p.disabled);
+      if (!action) return;
+      if (action === "escape") {
+        setSelectedId(null);
+      } else if (action === "delete") {
+        e.preventDefault();
+        p.onRegionsChange(p.regions.filter((r) => r.id !== selectedId));
+        setSelectedId(null);
+      } else if (action === "split") {
+        const next = splitRegion(p.regions, selectedId, p.getPlayheadS(), newRegionId);
+        if (next) p.onRegionsChange(next);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

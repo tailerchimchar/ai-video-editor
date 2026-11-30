@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { usePlayhead } from "@/hooks/usePlayhead";
 import { useVideoClock } from "@/hooks/useVideoClock";
@@ -134,6 +134,11 @@ export function Timeline(props: TimelineProps) {
   const viewRef = useRef(view);
   viewRef.current = view;
   const setView = (v: Viewport) => setZoom({ pxPerS: v.pxPerS, scrollS: v.scrollS });
+  // The game lane reads the playhead only when a key needs it (a stable
+  // getter), so it does not re-render every frame while playing.
+  const playheadRef = useRef(playheadS);
+  playheadRef.current = playheadS;
+  const getPlayheadS = useCallback(() => playheadRef.current, []);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -353,7 +358,9 @@ export function Timeline(props: TimelineProps) {
                 mix={props.mix}
                 onRegionsChange={props.onRegionsChange}
                 onSeek={props.onSeek}
-                deselect={!!hook?.selectedId || !!chapters?.selectedId}
+                getPlayheadS={getPlayheadS}
+                disabled={!!props.disabled}
+                deselect={!!hook?.selectedId || !!chapters?.selectedId || !!props.selectedTakeId}
                 onSelectRegion={() => {
                   hook?.onSelect(null);
                   chapters?.onSelect(null);

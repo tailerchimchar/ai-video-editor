@@ -146,3 +146,43 @@ describe("travel", () => {
     expect(travel(h, "redo", {})).toBe(false);
   });
 });
+
+describe("game-audio regions are a part of the one history", () => {
+  type Region = { id: string; start_s: number; end_s: number; level: number };
+  const reg = (id: string, start_s: number, level = 0.5): Region => ({
+    id,
+    start_s,
+    end_s: start_s + 5,
+    level,
+  });
+  it("records region steps beside the hook and chapters and saves only regions on undo", () => {
+    const h = createEditHistory<TrackClip[], Chapters, Region[]>();
+    h.seed("picks", [clip("a", 0)]);
+    h.seed("regions", []);
+    h.record("regions", [reg("r1", 10)]);
+    h.record("regions", [reg("r1", 10, 0.25)]); // re-levelled
+    h.seed("chapters", {}); // loads late: filled into every earlier state
+    expect(h.current).toEqual({ picks: [clip("a", 0)], chapters: {}, regions: [reg("r1", 10, 0.25)] });
+    const saved: string[] = [];
+    travel(h, "undo", {
+      picks: () => saved.push("picks"),
+      chapters: () => saved.push("chapters"),
+      regions: (v) => saved.push(`regions:${v[0]?.level}`),
+    });
+    expect(saved).toEqual(["regions:0.5"]);
+    travel(h, "undo", { regions: (v) => saved.push(`regions:${v.length}`) });
+    expect(saved).toEqual(["regions:0.5", "regions:0"]);
+    expect(h.canUndo).toBe(false);
+  });
+  it("a discard of the hook and chapters keeps the regions in that step", () => {
+    const h = createEditHistory<TrackClip[], Chapters, Region[]>();
+    h.seed("picks", [clip("a", 0)]);
+    h.seed("chapters", {});
+    h.seed("regions", [reg("r1", 10)]);
+    h.record("picks", [clip("a", 3)]);
+    h.recordBoth({ picks: [clip("a", 0)], chapters: {} });
+    expect(h.current.regions).toEqual([reg("r1", 10)]);
+    const step = h.undo();
+    expect(step?.changed).toEqual({ picks: [clip("a", 3)] });
+  });
+});

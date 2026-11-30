@@ -40,8 +40,10 @@ Kinds:
      take), the nudge with **reset**, **delete**.
 6. **Shape the game audio** on the game lane: drag on empty space to draw a
    region (starts at 50%), click it to step 100% → 50% → 25% → 0%, drag its
-   edges to resize, **Delete** removes the selected one. Regions never
-   overlap (a new one stops at its neighbours).
+   edges to resize, **Ctrl+S** splits the selected one at the playhead (each
+   half keeps the level, then click one), **Delete** removes the selected
+   one, **Ctrl+Z** undoes any of it (one history with the hook and chapters).
+   Regions never overlap (a new one stops at its neighbours).
 7. **Mix** panel: **voice** (your level), **game** (the game's level outside
    regions), **duck** (how hard the game drops while you talk; 1 = off). The
    game lane draws the result: quieter inside regions, a dip (blue band)
@@ -106,7 +108,7 @@ applied on this PC with `story-join --apply-edits <stem>`.
   after a split the outer piece keeps that.
 - **Delete / Backspace** drops the selected chapter, **Ctrl+S** splits it at
   the playhead, **Escape** deselects; **Ctrl+Z** / **Ctrl+Shift+Z** /
-  **Ctrl+Y** undo and redo hook and chapter changes in one history.
+  **Ctrl+Y** undo and redo hook, chapter and game-region changes in one history.
 - The video ripples: a longer chapter pushes everything after it, a shorter
   or dropped one pulls it in, and the ruler shows the new length. Playing
   skips trimmed footage; footage an extend adds is not in the video yet: it
@@ -180,7 +182,7 @@ recording. The browser duck is an approximation; the export is the reference.
 | `src/lib/takeEdits.ts`                       | pure trim / split / nudge / punch-in, mirroring the API                                  |
 | `src/lib/waveform.ts`                        | pure peaks: envelope of a decoded take, peaks per pixel column                           |
 | `src/lib/mixSchedule.ts`                     | pure: which takes play when, region level at a time                                      |
-| `src/lib/regions.ts`                         | pure: clamp game-audio regions to the video's end                                        |
+| `src/lib/regions.ts`                         | pure: clamp game-audio regions to the video's end; split one at the playhead             |
 | `src/lib/hookTrack.ts`                       | pure hook track maths: settle, trim, drop, split, layout, seek, changes                  |
 | `src/lib/history.ts`                         | pure undo / redo history                                                                 |
 | `src/lib/editHistory.ts`                     | pure: one history of `{picks, chapters}`, which part a step changed, `travel`            |

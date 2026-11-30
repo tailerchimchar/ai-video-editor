@@ -137,9 +137,15 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
   minimum 0.2 s).
 - **click a region** = select it and step its level 100% → 50% → 25% → 0% →
   100% (other levels step to the next one below).
-- **Delete / Backspace** removes the selected region (not while typing in a
-  field).
-- Every change sends the whole list (`PUT .../game-regions`), optimistic.
+- **Delete / Backspace** removes the selected region, **Ctrl+S** splits it at
+  the playhead into two of the same level (so one half can change; refused
+  within 0.2 s of an edge), **Escape** deselects (not while typing in a field
+  or recording). Selecting a take, hook clip or chapter drops the region
+  selection, so one key acts on one thing.
+- Every change sends the whole list (`PUT .../game-regions`), optimistic, and
+  is one step of the page's undo history (**Ctrl+Z** / **Ctrl+Shift+Z** /
+  **Ctrl+Y**, shared with the hook and chapters). A relock that moves the
+  regions replaces the history's current list rather than adding a step.
 - Regions are clamped to the video's end, both as drawn and when saved;
   any left shorter than 0.2 s are dropped (`lib/regions.ts`). A positive
   shift-relock or a shorter re-render can otherwise leave them past the end.

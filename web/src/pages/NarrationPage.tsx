@@ -43,7 +43,7 @@ import { travel } from "@/lib/editHistory";
 import { layout, toClips, type TrackClip } from "@/lib/hookTrack";
 import { clampRegions } from "@/lib/regions";
 import { effectiveStart, overRemovedIds } from "@/lib/takeEdits";
-import type { RebaseResult, TargetRef } from "@/types/narration";
+import type { GameAudioRegion, RebaseResult, SessionView, TargetRef } from "@/types/narration";
 
 /**
  * `/narrate/:kind/:key` — record voice (and optionally camera) takes over
@@ -165,9 +165,13 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   };
   const changeHook = (clips: TrackClip[]) => void hookPicks.setPicks(clips);
   const travelHistory = (dir: "undo" | "redo") =>
-    travel(history, dir, { picks: hookPicks.saveStep, chapters: chapterEdits.saveStep });
+    travel(history, dir, {
+      picks: hookPicks.saveStep,
+      chapters: chapterEdits.saveStep,
+      regions: (value, back) => narration.saveGameRegions.mutate(value, { onError: back }),
+    });
   useUndoKeys({
-    enabled: !!hookView,
+    enabled: true,
     recording: capture.recording,
     undo: () => travelHistory("undo"),
     redo: () => travelHistory("redo"),
@@ -207,6 +211,22 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     () => clampRegions(gameRegions ?? [], durationS),
     [gameRegions, durationS],
   );
+  // Regions are a part of the page's one undo history: seeded as loaded,
+  // one step per change (drawn, resized, re-levelled, split, deleted).
+  const regionsSeeded = useRef(false);
+  useEffect(() => {
+    if (gameRegions && !regionsSeeded.current) {
+      regionsSeeded.current = true;
+      history.seed("regions", gameRegions);
+    }
+  }, [gameRegions, history]);
+  const changeRegions = (next: GameAudioRegion[]) => {
+    const clamped = clampRegions(next, durationS);
+    history.record("regions", clamped);
+    narration.saveGameRegions.mutate(clamped);
+  };
+  /** A relock moved every region on the server: the history's current step takes the new list. */
+  const recordRelocked = (v: SessionView) => history.record("regions", v.session.game_regions);
   const seek = (s: number) => {
     if (video) video.currentTime = s;
   };
@@ -352,9 +372,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             markers={view.markers}
             regions={regions}
             mix={session.mix}
-            onRegionsChange={(next) =>
-              narration.saveGameRegions.mutate(clampRegions(next, durationS))
-            }
+            onRegionsChange={changeRegions}
             hook={
               hookView && {
                 hook: hookView,
@@ -512,9 +530,9 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
           <ExportPanel
             stale={view.stale}
             takeCount={session.takes.filter((t) => !t.muted).length}
-            onRelock={() => narration.relockTakes.mutate(0)}
+            onRelock={() => narration.relockTakes.mutate(0, { onSuccess: recordRelocked })}
             suggestedShiftS={view.suggested_shift_s}
-            onShiftRelock={(s) => narration.relockTakes.mutate(s)}
+            onShiftRelock={(s) => narration.relockTakes.mutate(s, { onSuccess: recordRelocked })}
             onDeleteAllTakes={() => narration.removeAllTakes.mutate(session.takes.map((t) => t.id))}
             resolvingStale={narration.relockTakes.isPending || narration.removeAllTakes.isPending}
             onExport={() =>
