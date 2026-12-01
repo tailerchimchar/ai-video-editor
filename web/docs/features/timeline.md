@@ -20,8 +20,10 @@ game       ▁▂▃▅▆▅▃▂▁▂▃▅ with dips under the takes, [25%]
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
 | ruler   | a labelled tick every 1–300 s (≥ 80 px apart), minor ticks between                                                                                                                                                                   | click or drag = seek / scrub                        |
 | frames  | one video frame per `every_s`; zoomed out only every n-th frame, zoomed in a frame repeats across its span                                                                                                                           | click = seek                                        |
+| video (chapters) | joined videos with a v3 map: the frames lane and the chapters lane are ONE lane (owner 2026-11-30: frames alone could not be clicked to split) — the frames sit under the chapter blocks. A finished intro (`story-join --intro`, `HookView.intro`) is a locked `intro` block at 0:00: no hook lane and nothing slides (before, the page read the intro as a deleted hook and slid every lane 17.9 s left of the playhead) |  |
+| sfx | under the video lane: one tick per sound the render adds, labelled when there is room — green ka-ching on owner kills, red death sting on owner deaths (chapter events, `story/render.py`), grey whoosh on each swipe into a game (`story/join.py`). Read only; follows the chapter edits. New effects (a gong) = one entry in `lib/sfxCues.ts` `SFX` | click = seek |
 | chapters | joined videos with a v3 map, in place of the markers lane: one block per chapter piece as it will render (see [CHAPTERS lane](#chapters-lane-joined-videos-with-a-v3-map)); under the blocks one row of game starts, inserts and cues | click a block = select + seek; drag an edge = trim / extend |
-| markers | top row: game starts (accent, plus a hairline through every lane), chapters, inserts (dashed); bottom row: cues. Markers at the same second merge into one label; a label is cut where the next one starts, full text in the tooltip | click a marker = seek to it; click elsewhere = seek |
+| markers | top row: game starts (accent, plus a hairline through every lane, tagged `game N` at the bottom), chapters, inserts (dashed); bottom row: cues. Markers at the same second merge into one label; a label is cut where the next one starts, full text in the tooltip | click a marker = seek to it; click elsewhere = seek |
 | takes   | one block per take at its effective start (`start_s + offset_s`): waveform, blue border, green border = has camera, grey = muted, white outline = selected                                                                           | see below                                           |
 | game    | the video's own audio as the mix will play it: faint = original, solid = after game level, regions and the duck dip; blue band = a take is speaking; amber = level regions                                                           | see below                                           |
 
@@ -67,7 +69,7 @@ intro and video length as they will be, and where the playhead plays from.
 Rules (maths in `lib/hookTrack.ts`): an edge drag trims or extends (extend eats
 empty space, then pushes later clips; edge handles sit inside the clip); a body
 drag moves, snapping to neighbours and dropping before/after a clip by half;
-Delete / Backspace deletes and leaves space; Ctrl+S splits at the playhead
+Delete / Backspace deletes and leaves space; S (or Ctrl+S) splits at the playhead
 (pieces at least 2 s); Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo and redo (the page's
 one history, shared with the chapters). One selection across lanes. Shortcuts
 are ignored while typing or recording (`lib/editKeys.ts`).
@@ -99,7 +101,7 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
   start" / "the ending keeps its end".
 - **Keys** (selected chapter, never while typing or recording): Delete /
   Backspace drops it (refusals such as "remove it from the hook first" show in
-  the error line), Escape deselects, Ctrl+S splits at the playhead (always
+  the error line), Escape deselects, S (or Ctrl+S) splits at the playhead (always
   `preventDefault`; a playhead outside the chapter gives "the playhead is
   outside this chapter" and changes nothing). Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
   undo / redo across hook and chapter changes alike (`lib/editHistory.ts`:
@@ -138,7 +140,7 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
 - **click a region** = select it and step its level 100% → 50% → 25% → 10% →
   0% → 100% (other levels step to the next one below; 10% is "game barely
   there while I talk", owner 2026-11-30).
-- **Delete / Backspace** removes the selected region, **Ctrl+S** splits it at
+- **Delete / Backspace** removes the selected region, **S** (or **Ctrl+S**) splits it at
   the playhead into two of the same level (so one half can change; refused
   within 0.2 s of an edge), **Escape** deselects (not while typing in a field
   or recording). Selecting a take, hook clip or chapter drops the region

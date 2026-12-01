@@ -19,6 +19,8 @@ describe("editKeyOf", () => {
     expect(editKeyOf(k("Delete"), false)).toBe("delete");
     expect(editKeyOf(k("Backspace"), false)).toBe("delete");
     expect(editKeyOf(k("Escape"), false)).toBe("escape");
+    expect(editKeyOf(k("s"), false)).toBe("split");
+    expect(editKeyOf(k("S", { shiftKey: true }), false)).toBeNull();
     expect(editKeyOf(k("a"), false)).toBeNull();
     expect(editKeyOf(k("Delete", { ctrlKey: true }), false)).toBeNull();
   });
@@ -32,6 +34,7 @@ describe("editKeyOf", () => {
     expect(editKeyOf(k("Delete", { target: input }), false)).toBeNull();
     expect(editKeyOf(k("z", { ctrlKey: true, target: area }), false)).toBeNull();
     expect(editKeyOf(k("s", { ctrlKey: true }), true)).toBeNull();
+    expect(editKeyOf(k("s", { target: input }), false)).toBeNull();
   });
 
   it("Ctrl+S always blocks the browser's save dialog", () => {

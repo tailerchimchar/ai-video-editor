@@ -1,4 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import type { Segment } from "@/lib/bodyPreview";
 import { withOffsets } from "@/lib/bodyPreview";
 import {
@@ -56,12 +64,18 @@ interface ChaptersLaneProps extends ChapterTrackProps {
   subMarkers: Marker[];
   /** While recording: no pointer, no keys. */
   disabled: boolean;
+  /** The video frames, drawn under the blocks (one lane, like an editor's video track). */
+  frames?: ReactNode;
+  /** A fixed cold open (`story-join --intro`) at 0:00, lane seconds; not editable here. */
+  intro?: { endS: number; name: string } | null;
 }
 
 const EDGE_PX = 10;
 const PAD_Y = 3;
 const ROW_H = 16;
 const BLOCK_H = LANE_HEIGHT.chapters - ROW_H - PAD_Y * 2;
+/** Behind a block's title so it reads over the frames. */
+const LABEL_BG = "rgba(0, 0, 0, 0.6)";
 const HATCH = "repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 7px)";
 
 interface Draft {
@@ -87,7 +101,8 @@ function LockIcon() {
  * outward (a lock and the note on an inward drag). Click = select + seek.
  * Keys (selected chapter): Delete / Backspace drop, Escape deselect, Ctrl+S
  * split at the playhead; undo / redo are the page's (one history with the
- * hook). Kill / death ticks inside; orange outline = not rendered yet;
+ * hook; plain S splits too). The video frames sit under the blocks.
+ * Kill / death ticks inside; orange outline = not rendered yet;
  * hatched = footage the mp4 does not have ("renders on apply"). Under the
  * blocks: game starts, inserts and cues.
  */
@@ -216,6 +231,35 @@ export const ChaptersLane = memo(function ChaptersLane(props: ChaptersLaneProps)
         props.onSeekBody(bodyS(e));
       }}
     >
+      {props.frames && (
+        <div
+          className="pointer-events-none absolute left-0 right-0"
+          style={{ top: PAD_Y, height: BLOCK_H }}
+        >
+          {props.frames}
+        </div>
+      )}
+      {props.intro && inView(-offsetS, props.intro.endS - offsetS) && (
+        <div
+          title={`intro: ${props.intro.name} · a finished video, edited outside this page`}
+          className="absolute flex items-start gap-1 overflow-hidden whitespace-nowrap rounded-sm border border-border-strong px-1.5 font-mono text-[10px] text-text-primary"
+          style={{
+            left: x(-offsetS),
+            width: Math.max(4, props.intro.endS * vp.pxPerS - 1),
+            top: PAD_Y,
+            height: BLOCK_H,
+            lineHeight: "16px",
+          }}
+        >
+          <span
+            className="mt-0.5 flex items-center gap-1 rounded-sm px-1"
+            style={{ background: LABEL_BG }}
+          >
+            <LockIcon />
+            intro
+          </span>
+        </div>
+      )}
       {spans.map((span) => {
         if (!inView(span.vs, span.ve)) return null;
         const p = span.piece;
@@ -232,7 +276,8 @@ export const ChaptersLane = memo(function ChaptersLane(props: ChaptersLaneProps)
                 rules ? " · drag the edges to trim or extend" : ""
               }`}
               className={cn(
-                "absolute touch-none overflow-hidden whitespace-nowrap rounded-sm border bg-bg-elevated px-1.5 font-mono text-[10px] text-text-primary",
+                "absolute touch-none overflow-hidden whitespace-nowrap rounded-sm border px-1.5 font-mono text-[10px] text-text-primary",
+                !props.frames && "bg-bg-elevated",
                 p.pending ? "border-warn" : "border-border-strong",
                 selected && "z-10 outline outline-1 outline-text-primary",
               )}
@@ -260,9 +305,17 @@ export const ChaptersLane = memo(function ChaptersLane(props: ChaptersLaneProps)
                   ) : null}
                 </span>
               ))}
-              <span className="pointer-events-none relative">{p.title}</span>
+              <span
+                className="pointer-events-none relative rounded-sm px-1"
+                style={props.frames ? { background: LABEL_BG } : undefined}
+              >
+                {p.title}
+              </span>
               {delta && (
-                <span className="pointer-events-none absolute bottom-0.5 right-1.5 text-warn">
+                <span
+                  className="pointer-events-none absolute bottom-0.5 right-1.5 rounded-sm px-0.5 text-warn"
+                  style={props.frames ? { background: LABEL_BG } : undefined}
+                >
                   {delta}
                 </span>
               )}

@@ -394,6 +394,9 @@ class HookView(BaseModel):
     empty_space_s: float
     laptop_command: str
     edits_file: str
+    # a finished cold open (`story-join --intro`, map `options.intro`) plays
+    # instead of hook clips: the page shows it fixed, nothing slides
+    intro: str | None = None
 
 
 def _same(a: EditPick, r: JoinHookPick) -> bool:
@@ -504,4 +507,5 @@ def hook_view(jm: JoinMap, video_stem: str, edits: HookEdits | None) -> HookView
         empty_space_s=round(gaps, 3),
         laptop_command=f"story-join --apply-edits {video_stem}",
         edits_file=str(edits_path(video_stem)),
+        intro=jm.options.intro,
     )

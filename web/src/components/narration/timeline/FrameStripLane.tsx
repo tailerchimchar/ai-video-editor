@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { cn } from "@/lib/cn";
 import { pxToS, sToPx, type Viewport } from "@/lib/timeline";
 import type { FrameStrip } from "@/types/narration";
 import { LANE_HEIGHT, laneX } from "./lane";
@@ -13,7 +14,10 @@ interface FrameStripLaneProps {
    * = trimmed away, not drawn); replaces `shiftS` for placing tiles.
    */
   placeS?: (v: number) => number | null;
-  onSeek: (s: number) => void;
+  /** Click = seek; absent when the lane only draws (under the chapter blocks). */
+  onSeek?: (s: number) => void;
+  /** Tile height (default: the frames lane). */
+  height?: number;
 }
 
 /**
@@ -27,8 +31,8 @@ export const FrameStripLane = memo(function FrameStripLane({
   shiftS = 0,
   placeS,
   onSeek,
+  height = LANE_HEIGHT.frames,
 }: FrameStripLaneProps) {
-  const height = LANE_HEIGHT.frames;
   if (!frames || frames.count === 0) {
     return (
       <div
@@ -70,9 +74,11 @@ export const FrameStripLane = memo(function FrameStripLane({
 
   return (
     <div
-      className="relative cursor-pointer overflow-hidden bg-bg-base"
+      className={cn("relative overflow-hidden bg-bg-base", onSeek && "cursor-pointer")}
       style={{ height }}
-      onPointerDown={(e) => onSeek(Math.max(0, pxToS(view, laneX(e, e.currentTarget)) - shiftS))}
+      onPointerDown={
+        onSeek && ((e) => onSeek(Math.max(0, pxToS(view, laneX(e, e.currentTarget)) - shiftS)))
+      }
     >
       {tiles.map(({ i, at }) => (
         <div
