@@ -4,7 +4,7 @@ import { usePlayhead } from "@/hooks/usePlayhead";
 import { useVideoClock } from "@/hooks/useVideoClock";
 import { cn } from "@/lib/cn";
 import { bodyTimeOf, markerLaneS } from "@/lib/bodyPreview";
-import { layout, trackTimeOf } from "@/lib/hookTrack";
+import { fixedIntroOf, layout, trackTimeOf } from "@/lib/hookTrack";
 import { sfxCues } from "@/lib/sfxCues";
 import { mmss } from "@/lib/time";
 import { clampScroll, fit, sToPx, zoomAround, type Viewport } from "@/lib/timeline";
@@ -106,7 +106,7 @@ export function Timeline(props: TimelineProps) {
   const { chapters } = props;
   // A finished intro (`story-join --intro`) is not a hook track: no hook
   // lane, nothing slides; the video lane shows it as a fixed block.
-  const introName = props.hook?.hook.intro ?? null;
+  const introName = props.hook ? fixedIntroOf(props.hook.hook) : null;
   const hook = introName ? undefined : props.hook;
   const fixedIntro = useMemo(
     () =>

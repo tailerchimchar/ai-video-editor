@@ -592,3 +592,14 @@ export function shortName(p: HookPickView, storyboard?: Storyboard): string {
   if (who && size) return `${who} ${size}`;
   return who ? `${who} · ${p.label}` : p.label;
 }
+
+/**
+ * The fixed intro's name, or null. The API names it (`HookView.intro`); an
+ * API from before that field still gives it away: a rendered intro with no
+ * picks and no edits is a finished cold open (`story-join --intro`), because
+ * a montage hook always renders picks and deleting them makes it dirty.
+ */
+export function fixedIntroOf(view: HookView): string | null {
+  if (view.intro) return view.intro;
+  return view.picks.length === 0 && !view.dirty && view.rendered_intro_s > 0 ? "intro" : null;
+}
