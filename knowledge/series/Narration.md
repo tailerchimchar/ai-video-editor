@@ -39,7 +39,14 @@ changes with the part of the video, the voice stays his own.
   hype words only in the hook, coaching language in lane, no jokes written for
   fights (they come from the reaction take), one closing line at most.
 
-## How the owner records (2026-11-27)
+## Cue-sheet style (owner 2026-11-30, interview)
+- **Funny = hype + dry self-roast.** Loud reactions on the plays ("OH he's dead"), deadpan about himself between them ("Master 1250. Grandmaster is a myth."). He said he isn't funny enough for crude jokes: so no crude bits, the humour is in the reactions and the self-roast.
+- **Jokes may land on:** himself, his teammates, enemy champions (champion names only, never a player).
+- **Format:** bullet prompts of a few words per beat, said in his own words; never full sentences to read.
+- **Language:** light swearing ("damn", "what the hell"), nothing heavy.
+- **Why a cue sheet:** his live commentary is quiet and post-commentary feels like work; prompts per chapter mean ~10 short takes, silence between them is fine (about 30% voice).
+
+
 - **In pieces, not one take.** Seek to a spot, record, stop; many short takes, each pinned to the second it started at.
 - **Record over a mistake.** A new take replaces what it covers; older takes under it are trimmed, split or dropped, nothing else moves.
 - **Fix on the timeline:** trim the edges, split, nudge (±3 s) against the picture, mute, gain per take.
