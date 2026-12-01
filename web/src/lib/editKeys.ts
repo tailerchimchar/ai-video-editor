@@ -1,7 +1,7 @@
 /*
  * The timeline's editing keys — pure, no React. One table for the hook and
  * CHAPTERS lanes so both read a key the same way: Ctrl+Z undo, Ctrl+Shift+Z
- * / Ctrl+Y redo, Ctrl+S split at the playhead, Delete / Backspace delete,
+ * / Ctrl+Y redo, S (or Ctrl+S) split at the playhead, Delete / Backspace delete,
  * Escape deselect. Never while typing in a field or recording a take.
  */
 
@@ -38,5 +38,6 @@ export function editKeyOf(e: KeyLike, recording: boolean): EditKey | null {
   if (ctrl) return null;
   if (e.key === "Delete" || e.key === "Backspace") return "delete";
   if (e.key === "Escape") return "escape";
+  if (key === "s" && !e.shiftKey) return "split";
   return null;
 }

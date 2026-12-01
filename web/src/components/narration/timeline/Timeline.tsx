@@ -5,6 +5,7 @@ import { useVideoClock } from "@/hooks/useVideoClock";
 import { cn } from "@/lib/cn";
 import { bodyTimeOf, markerLaneS } from "@/lib/bodyPreview";
 import { layout, trackTimeOf } from "@/lib/hookTrack";
+import { sfxCues } from "@/lib/sfxCues";
 import { mmss } from "@/lib/time";
 import { clampScroll, fit, sToPx, zoomAround, type Viewport } from "@/lib/timeline";
 import type {
@@ -25,6 +26,7 @@ import { LANE_HEIGHT } from "./lane";
 import { MarkersLane } from "./MarkersLane";
 import { Playhead } from "./Playhead";
 import { Ruler } from "./Ruler";
+import { SfxLane } from "./SfxLane";
 import { TakesLane } from "./TakesLane";
 
 interface TimelineProps {
@@ -63,13 +65,22 @@ interface TimelineProps {
 }
 
 function lanesOf(withHook: boolean, chapterLane: boolean): { label: string; height: number }[] {
+  const hookLane = withHook ? [{ label: "hook", height: LANE_HEIGHT.hook }] : [];
+  // Editable chapters: one video lane (frames under the chapter blocks) and the SFX row.
+  const middle = chapterLane
+    ? [
+        ...hookLane,
+        { label: "video", height: LANE_HEIGHT.chapters },
+        { label: "sfx", height: LANE_HEIGHT.sfx },
+      ]
+    : [
+        { label: "frames", height: LANE_HEIGHT.frames },
+        ...hookLane,
+        { label: "markers", height: LANE_HEIGHT.markers },
+      ];
   return [
     { label: "", height: LANE_HEIGHT.ruler },
-    { label: "frames", height: LANE_HEIGHT.frames },
-    ...(withHook ? [{ label: "hook", height: LANE_HEIGHT.hook }] : []),
-    chapterLane
-      ? { label: "chapters", height: LANE_HEIGHT.chapters }
-      : { label: "markers", height: LANE_HEIGHT.markers },
+    ...middle,
     { label: "takes", height: LANE_HEIGHT.takes },
     { label: "game", height: LANE_HEIGHT.game },
   ];
@@ -92,7 +103,18 @@ const FOLLOW_AT = 0.9;
  * canvases redraw only when the viewport or their data changes.
  */
 export function Timeline(props: TimelineProps) {
-  const { hook, chapters } = props;
+  const { chapters } = props;
+  // A finished intro (`story-join --intro`) is not a hook track: no hook
+  // lane, nothing slides; the video lane shows it as a fixed block.
+  const introName = props.hook?.hook.intro ?? null;
+  const hook = introName ? undefined : props.hook;
+  const fixedIntro = useMemo(
+    () =>
+      introName && props.hook
+        ? { endS: props.hook.hook.rendered_intro_s, name: introName.split("/").pop()! }
+        : null,
+    [introName, props.hook],
+  );
   // Editable chapters: the body ripples (lib/chapterEdits.ts `bodyLayout`);
   // markers and frames follow their footage, the ruler shows the new length.
   const chapterLane = !!chapters?.rules;
@@ -240,7 +262,23 @@ export function Timeline(props: TimelineProps) {
       chapterPlayheadS = b === null ? null : b + shiftS;
     }
   }
-  const chapterLaneTop = LANE_HEIGHT.ruler + LANE_HEIGHT.frames + (withHook ? LANE_HEIGHT.hook : 0);
+  const framesH = chapterLane ? 0 : LANE_HEIGHT.frames;
+  const chapterLaneTop = LANE_HEIGHT.ruler + (withHook ? LANE_HEIGHT.hook : 0);
+  const sfx = useMemo(
+    () =>
+      chapterLane && chapters
+        ? sfxCues(
+            chapters.lay,
+            shiftS,
+            gameMarkers.map((m) => m.at_s),
+          )
+        : [],
+    [chapterLane, chapters, shiftS, gameMarkers],
+  );
+  const seekSfx = useMemo(
+    () => (s: number) => seekLane(Math.max(0, s - shiftS)),
+    [seekLane, shiftS],
+  );
   const hookPlayheadS = hookView && hookLay ? trackTimeOf(playheadS, hookLay, hookView) : null;
 
   return (
@@ -311,13 +349,15 @@ export function Timeline(props: TimelineProps) {
                 shiftS={shiftS}
                 onSeek={seekLane}
               />
-              <FrameStripLane
-                view={view}
-                frames={props.frames}
-                shiftS={shiftS}
-                placeS={placeFrame}
-                onSeek={seekLane}
-              />
+              {!chapterLane && (
+                <FrameStripLane
+                  view={view}
+                  frames={props.frames}
+                  shiftS={shiftS}
+                  placeS={placeFrame}
+                  onSeek={seekLane}
+                />
+              )}
               {hook && (
                 <HookLane
                   {...hook}
@@ -334,10 +374,21 @@ export function Timeline(props: TimelineProps) {
                   offsetS={shiftS}
                   subMarkers={subMarkers}
                   disabled={!!props.disabled}
+                  intro={fixedIntro}
+                  frames={
+                    <FrameStripLane
+                      view={view}
+                      frames={props.frames}
+                      shiftS={shiftS}
+                      placeS={placeFrame}
+                      height={LANE_HEIGHT.chapters - 22}
+                    />
+                  }
                 />
               ) : (
                 <MarkersLane view={view} markers={markers} shiftS={shiftS} onSeek={seekLane} />
               )}
+              {chapterLane && <SfxLane view={view} cues={sfx} onSeek={seekSfx} />}
               <TakesLane
                 view={view}
                 takes={props.takes}
@@ -366,15 +417,22 @@ export function Timeline(props: TimelineProps) {
                   chapters?.onSelect(null);
                 }}
               />
-              {gameMarkers.map((m) => {
+              {gameMarkers.map((m, i) => {
                 const x = sToPx(view, m.at_s);
                 if (x < 0 || x > view.widthPx) return null;
+                // where each game starts, through every lane, tagged at the bottom
                 return (
                   <div
                     key={`${m.at_s}-${m.label}`}
-                    className="pointer-events-none absolute bottom-0 w-px bg-accent opacity-40"
+                    title={`game ${i + 1} starts: ${m.label}`}
+                    className="pointer-events-none absolute bottom-0"
                     style={{ left: x, top: LANE_HEIGHT.ruler }}
-                  />
+                  >
+                    <div className="absolute bottom-0 top-0 w-px bg-accent opacity-40" />
+                    <span className="absolute bottom-0 left-1 whitespace-nowrap rounded-sm bg-accent px-1 font-mono text-[9px] leading-[14px] text-bg-base">
+                      game {i + 1}
+                    </span>
+                  </div>
                 );
               })}
               {hookPlayheadS !== null && Math.abs(hookPlayheadS - playheadS) > 0.05 && (
@@ -383,7 +441,7 @@ export function Timeline(props: TimelineProps) {
                   title="the playhead on the hook track"
                   style={{
                     left: sToPx(view, hookPlayheadS),
-                    top: LANE_HEIGHT.ruler + LANE_HEIGHT.frames,
+                    top: LANE_HEIGHT.ruler + framesH,
                     height: LANE_HEIGHT.hook,
                   }}
                 />

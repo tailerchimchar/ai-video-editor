@@ -40,7 +40,7 @@ Kinds:
      take), the nudge with **reset**, **delete**.
 6. **Shape the game audio** on the game lane: drag on empty space to draw a
    region (starts at 50%), click it to step 100% → 50% → 25% → 10% → 0%, drag its
-   edges to resize, **Ctrl+S** splits the selected one at the playhead (each
+   edges to resize, **S** (or **Ctrl+S**) splits the selected one at the playhead (each
    half keeps the level, then click one), **Delete** removes the selected
    one, **Ctrl+Z** undoes any of it (one history with the hook and chapters).
    Regions never overlap (a new one stops at its neighbours).
@@ -64,7 +64,7 @@ The **hook** lane is a track of clips. Nothing renders on the PC: edits save to
   the later clips). **Drag the body** = move (snaps to neighbours; drops
   before/after a clip by half; leaves empty space behind).
 - **Delete / Backspace** or **x** deletes the clip and leaves empty space.
-  **Ctrl+S** splits at the playhead into two pieces of one chapter ("part 1" /
+  **S** (or **Ctrl+S**) splits at the playhead into two pieces of one chapter ("part 1" /
   "part 2", each at least 2 s). **Ctrl+Z** undoes, **Ctrl+Shift+Z** / **Ctrl+Y**
   redoes. Shortcuts never fire while typing in a field or recording a take.
 - The **storyboard** panel lists every game's chapters (title, game clock);
@@ -106,7 +106,7 @@ applied on this PC with `story-join --apply-edits <stem>`.
   opening keeps its start and the ending keeps its end: they only move
   outward (a lock and the note on an inward drag) and cannot be dropped;
   after a split the outer piece keeps that.
-- **Delete / Backspace** drops the selected chapter, **Ctrl+S** splits it at
+- **Delete / Backspace** drops the selected chapter, **S** (or **Ctrl+S**) splits it at
   the playhead, **Escape** deselects; **Ctrl+Z** / **Ctrl+Shift+Z** /
   **Ctrl+Y** undo and redo hook, chapter and game-region changes in one history.
 - The video ripples: a longer chapter pushes everything after it, a shorter

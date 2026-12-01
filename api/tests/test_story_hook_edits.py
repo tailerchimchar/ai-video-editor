@@ -422,3 +422,10 @@ def test_hook_view_carries_the_rendered_window_with_the_folded_offsets():
     assert p.rendered_rec_end_s == r0.rec_end_s - 2.0
     assert p.rec_start_s == r0.rec_start_s - 3.0  # what the edits want
     assert new.rendered_rec_start_s is None and new.rendered_rec_end_s is None
+
+
+def test_hook_view_names_a_fixed_intro():
+    jm = _jm()
+    assert hook_view(jm, "j", None).intro is None
+    jm.options = jm.options.model_copy(update={"intro": "assets/hook/hook_v2.mp4"})
+    assert hook_view(jm, "j", None).intro == "assets/hook/hook_v2.mp4"

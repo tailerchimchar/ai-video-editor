@@ -8,7 +8,9 @@ export const LANE_HEIGHT = {
   frames: 48,
   hook: 56,
   markers: 32,
-  chapters: 60,
+  /** The video lane: frames with the chapter blocks over them. */
+  chapters: 84,
+  sfx: 28,
   takes: 56,
   game: 56,
 } as const;

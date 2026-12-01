@@ -247,6 +247,8 @@ export interface HookView {
   empty_space_s: number;
   laptop_command: string;
   edits_file: string;
+  /** A finished cold open (`story-join --intro`) plays instead of hook clips; absent from an older API. */
+  intro?: string | null;
 }
 
 /** PUT /hook body. */
