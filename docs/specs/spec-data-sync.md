@@ -47,6 +47,7 @@ rounds/<round>/story.json            # the chapter plan (asset_id rewritten, see
 rounds/<round>/requests.json         # extends, cuts, clip_edit sources
 assets/<recording-stem>/plays.json   # the frozen plays file
 assets/<recording-stem>/early_confirm.json  # early-game vision cache, when present (on disk: riot/<asset>/)
+assets/<recording-stem>/offset.json  # {offset_s, offset_source}: the recording's game-clock offset (on disk: riot/<asset>/meta.json)
 assets/<recording-stem>/mic.json     # {stream_index, method, activity}: no speech in it
 joined/<stem>.join.json              # join map v2
 joined/<stem>.chapters.txt
@@ -68,7 +69,10 @@ rendering does not read it (`render_round` with `plays=True` reads the Riot
 timeline, the asset, the plays file, the mic stream index and the early cache).
 `plays/<asset>.prose.json` (VLM prose) is not copied. `riot/` is not copied:
 each machine fetches its own from the Riot API, and `match.json` names other
-players. The test suite asserts, on a fixture workspace that contains every one
+players. The one exception is the offset: `meta.json`'s `offset_s` and
+`offset_source` travel as `offset.json` (D18), because the offset belongs to the
+recording and a render on either machine must put Riot events on the same
+seconds. The test suite asserts, on a fixture workspace that contains every one
 of these excluded files, that push writes only the allowlisted paths.
 
 ## Asset id mapping
@@ -82,7 +86,13 @@ of these excluded files, that push writes only the allowlisted paths.
   local asset (basename match on `assets.path`, both `/` and `\` separators;
   exactly one row required), writes `story/<round>/story.json` with the local
   id, copies `requests.json` and `early_confirm.json`, writes
-  `plays/<local-id>.json` and `mic/<local-id>.json`, and `riot/<local-id>/early_confirm.json`. No local asset: refuse with
+  `plays/<local-id>.json` and `mic/<local-id>.json`, and `riot/<local-id>/early_confirm.json`;
+  when this machine already has `riot/<local-id>/meta.json`, the repo's
+  `offset.json` is written into it (`offset_s`, `offset_source`, and
+  `offset_note: "synced from the data repo (story-pull)"`), so the next
+  `story-render` here uses the same offset as the machine that pushed. Without
+  a local Riot cache nothing is written: the fetch comes first, and the next
+  pull patches it. No local asset: refuse with
   "recording <stem> is not in this machine's library: scan the Outplayed folder
   or pull the VOD from Supabase first". Two rows: refuse and list them.
 - Joined files are copied as they are on push: the join map carries round names and
@@ -206,6 +216,7 @@ layout (code public, queue for the bots, data private) goes in `api/CLAUDE.md`.
 | D15 | Plays-only push | Push refuses a story with no `play_id` chapter | Only plays-cut stories re-render identically on the other machine | Final review | 2026-11-28 |
 | D16 | Dry-run freshness | `--dry-run` fetches and prints a notice when origin is ahead | The listing must not look current when it is from a stale checkout | Final review | 2026-11-28 |
 | D17 | VLM backend | The PC uses the same `PLAY_CONFIRM_BACKEND` and model as the laptop; documented, not enforced | The early cache key carries the backend | Final review | 2026-11-28 |
+| D18 | Offset travels | `assets/<stem>/offset.json` (`offset_s`, `offset_source`) is pushed from `riot/<asset>/meta.json` and pulled into it; the rest of `meta.json` stays local | The PC rendered three rounds with its global `RIOT_OFFSET_OVERRIDE_SECONDS=-17` while the laptop had calibrated -10.9 / 39.2 / 8.2: kills, ka-chings and the hook all landed on the wrong seconds (owner 2026-11-29). The offset is a property of the recording | Drift Accepted | 2026-11-29 |
 
 ## Dependency Graph & Implementation Order
 

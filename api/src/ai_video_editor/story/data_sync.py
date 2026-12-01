@@ -33,6 +33,7 @@ ALLOWLIST: tuple[str, ...] = (
     "assets/<stem>/plays.json",
     "assets/<stem>/mic.json",
     "assets/<stem>/early_confirm.json",
+    "assets/<stem>/offset.json",
     "joined/<stem>.join.json",
     "joined/<stem>.chapters.txt",
     "joined/<stem>.edits.json",
@@ -158,6 +159,36 @@ def _with_asset_id(text: str, asset_id: str) -> str:
     return json.dumps(data, indent=2)
 
 
+OFFSET_SYNCED_NOTE = "synced from the data repo (story-pull)"
+
+
+def offset_of(meta: Path) -> dict | None:
+    """The recording's game-clock offset from its Riot cache `meta.json`:
+    `{offset_s, offset_source}` and nothing else (no puuid, no match id).
+    None without a cache or an offset."""
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("offset_s") is None:
+        return None
+    return {"offset_s": float(data["offset_s"]), "offset_source": data.get("offset_source")}
+
+
+def _with_offset(meta: Path, offset_src: Path) -> str:
+    """This machine's `meta.json` with the repo's offset in it. The offset
+    belongs to the recording, not the machine: a render on either machine
+    must place Riot events on the same seconds (the global
+    RIOT_OFFSET_OVERRIDE_SECONDS once put -17 on three recordings that the
+    laptop had calibrated at -10.9, 39.2 and 8.2; owner 2026-11-29)."""
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    offset = json.loads(offset_src.read_text(encoding="utf-8"))
+    data["offset_s"] = float(offset["offset_s"])
+    data["offset_source"] = offset.get("offset_source")
+    data["offset_note"] = OFFSET_SYNCED_NOTE
+    return json.dumps(data, indent=2)
+
+
 def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
     repo = repo or data_dir()
     ws = _workspace()
@@ -190,6 +221,10 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
         ):
             if src.is_file():
                 add(Copy(src, repo / "assets" / rec / name))
+        meta = ws / "riot" / asset_id / "meta.json"
+        offset = offset_of(meta)
+        if offset is not None:
+            add(Copy(meta, repo / "assets" / rec / "offset.json", json.dumps(offset, indent=2)))
     if stem is not None:
         for suffix in _JOINED_SUFFIXES:
             src = ws / "story" / f"{stem}{suffix}"
@@ -248,6 +283,10 @@ def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
             src = repo / "assets" / rec / name
             if src.is_file():
                 add(Copy(src, dst))
+        offset_src = repo / "assets" / rec / "offset.json"
+        meta = ws / "riot" / asset_id / "meta.json"
+        if offset_src.is_file() and meta.is_file():
+            add(Copy(offset_src, meta, _with_offset(meta, offset_src)))
     if stem is not None:
         local_edits = ws_story / f"{stem}.edits.json"
         repo_edits = repo / "joined" / f"{stem}.edits.json"

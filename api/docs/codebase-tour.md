@@ -53,6 +53,14 @@ is the "offset". Getting it wrong = clips full of walking, no kills.
   VOD_position_of_a_kill − its_Riot_game_clock`). `service.py` uses it
   verbatim and skips the guessers. `index.md` shows
   `offset_source: manual_override` so you know it's the trustworthy run.
+  **It is one number for one recording.** It is global in `.env`, so it
+  silently applies to every recording fetched after it is set: unset it
+  once that recording is done. On 2026-11-29 the PC still had `-17` from
+  the Jhin VOD and rendered three later rounds with it while the laptop had
+  calibrated them at -10.9, 39.2 and 8.2; every kill, ka-ching and hook
+  clip landed on the wrong seconds. The offset now travels with
+  `story-push` / `story-pull` (`assets/<stem>/offset.json`, data-sync spec
+  D18) and `story-render` reads it from the cached `riot/<asset>/meta.json`.
 - The real long-term fix is **CV detection** (see roadmap): find kills
   from the pixels, and the offset question disappears.
 
@@ -60,7 +68,9 @@ is the "offset". Getting it wrong = clips full of walking, no kills.
 
 - Clip length / context: `HIGHLIGHT_PRE_SECONDS` / `_POST_SECONDS`.
 - Which moments survive: `ranker.py` system prompt + `keep` logic.
-- Offset for a recording: `RIOT_OFFSET_OVERRIDE_SECONDS` in `.env`.
+- Offset for a recording: `RIOT_OFFSET_OVERRIDE_SECONDS` in `.env` while
+  that recording is fetched, then unset; afterwards it lives in
+  `riot/<asset>/meta.json` and travels with `story-push`.
 - New candidate source: add `candidates/<x>.py` → register in
   `service.compute_candidates` → add to `CandidateSource`. Nothing else
   changes (open/closed).

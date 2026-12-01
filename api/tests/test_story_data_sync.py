@@ -89,6 +89,19 @@ def ws(tmp_path, monkeypatch):
     _write(root / "mic" / "a1.json", "[]")
     for name in ("match.json", "timeline.json", "early_confirm.json"):
         _write(root / "riot" / "a1" / name, "{}")
+    _write(
+        root / "riot" / "a1" / "meta.json",
+        json.dumps(
+            {
+                "match_id": "NA1_1",
+                "confidence": "high",
+                "offset_s": -10.9,
+                "offset_source": "audio",
+                "owner_puuid": "PUUID",
+                "riot_id": "Owner#NA1",
+            }
+        ),
+    )
 
     jm = JoinMap(
         schema_version=2,
@@ -126,6 +139,7 @@ def test_push_plan_round_is_exactly_the_allowlist(ws):
     assert dsts == [
         f"assets/{S}/early_confirm.json",
         f"assets/{S}/mic.json",
+        f"assets/{S}/offset.json",
         f"assets/{S}/plays.json",
         f"rounds/{R1}/requests.json",
         f"rounds/{R1}/story.json",
@@ -136,6 +150,34 @@ def test_push_plan_round_is_exactly_the_allowlist(ws):
     assert json.loads(story.text)["asset_id"] == S  # no uuid in the repo
     plain = next(c for c in ds.push_plan(R1) if c.dst.name == "mic.json")
     assert plain.text is None
+
+
+def test_push_plan_offset_is_the_two_fields_only(ws):
+    # The offset belongs to the recording and travels; the rest of meta.json
+    # (puuid, match id, riot id) never does.
+    offset = next(c for c in ds.push_plan(R1) if c.dst.name == "offset.json")
+    assert json.loads(offset.text) == {"offset_s": -10.9, "offset_source": "audio"}
+    (Path(settings.workspace_dir) / "riot" / "a1" / "meta.json").unlink()
+    assert not any(c.dst.name == "offset.json" for c in ds.push_plan(R1))
+
+
+def test_pull_plan_writes_the_repo_offset_into_this_machines_meta(ws):
+    ds.apply(ds.push_plan(R1))
+    meta = Path(settings.workspace_dir) / "riot" / "a1" / "meta.json"
+    local = json.loads(meta.read_text())
+    local["offset_s"] = -17.0  # this machine fetched under a global override
+    local["offset_source"] = "manual_override"
+    meta.write_text(json.dumps(local))
+    plan = ds.pull_plan(R1)
+    patched = next(c for c in plan if c.dst == meta)
+    data = json.loads(patched.text)
+    assert (data["offset_s"], data["offset_source"]) == (-10.9, "audio")
+    assert data["owner_puuid"] == "PUUID" and data["match_id"] == "NA1_1"  # the rest kept
+    assert data["offset_note"] == ds.OFFSET_SYNCED_NOTE
+    ds.apply(plan)
+    assert not any(c.dst == meta for c in ds.pull_plan(R1))  # same offset: nothing to do
+    meta.unlink()  # no Riot cache here yet: nothing to patch (the fetch comes first)
+    assert not any(c.dst == meta for c in ds.pull_plan(R1))
 
 
 def test_push_plan_joined_adds_the_three_joined_files(ws):
