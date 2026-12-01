@@ -17,6 +17,7 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - **Music lead-in (owner wish 2026-11-27, not built):** sometimes the outro music should start early and fade in under the last seconds of the final game, so the video flows into the outro instead of cutting to it.
 - **Narrating it:** `/narrate/joined/<joined file stem>` (camera + voice, same page as single stories). Renders and joins run on either machine (the PC applies hook edits itself); the owner records narration on the PC. After `--apply-edits` on the PC, run `story-push <stem>` so the repo holds the applied state.
 - **Outplayed "Alt Tabbed" endings:** the owner tabs out at VICTORY, so the last 1-2 s of a story can show Outplayed's "video capture paused" screen. Trim it with a `trim` request (end) on the last chapter (Xayah, Yunara).
+- **Announcer intro (owner 2026-11-30):** the owner's announcer hook (see [[Narration]], Announcer hook) "completely replace[s] the original hook". `story-join ... --intro assets/hook/hook_v2.mp4` (MCP `story_join(intro=...)`) opens on that finished mp4 instead of the montage hook, swiping into game 1 like any piece. The map records the path relative to WORKSPACE and an empty play-mode hook block; `--apply-edits` keeps the intro and ignores hook clip edits (chapter edits still apply). The other machine needs the same file at the same WORKSPACE path before it can re-join.
 [[Zeri 8-7-12 (2026-11-23)]] is retired: the owner won't use it.
 
 ## Editing the hook on the PC (owner 2026-11-28)

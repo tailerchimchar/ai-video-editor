@@ -277,7 +277,7 @@ def apply_edits(
     join=None,
 ) -> Path:
     from .cli import render_round
-    from .join import _load_plan, default_out, join_stories, story_path
+    from .join import _load_plan, default_out, intro_path, join_stories, story_path
 
     render = render or render_round
     join = join or join_stories
@@ -295,6 +295,13 @@ def apply_edits(
         )
 
     chapter_pieces = _check_chapter_edits(jm, edits)
+    intro = intro_path(jm.options.intro) if jm.options.intro else None
+    if intro is not None:
+        if edits.hook.picks:  # the intro replaces the hook: clip edits have nothing to land on
+            say(f"ignored {len(edits.hook.picks)} hook clip(s): this join opens on {intro.name}")
+            edits = edits.model_copy(update={"hook": edits.hook.model_copy(update={"picks": []})})
+        if not intro.is_file():
+            raise StoryRenderError(f"intro video missing on this machine: {intro}")
 
     rounds = [g.round for g in jm.games]
     games = {g.round: g for g in jm.games}
@@ -425,6 +432,7 @@ def apply_edits(
         hook_title=edits.hook.title if edits.hook.title is not None else jm.hook.title,
         outro=jm.options.outro,
         music_start_s=jm.options.music_start_s,
+        **({"intro": intro} if intro is not None else {}),
     )
     delete_edits(video_stem)
     return Path(out)

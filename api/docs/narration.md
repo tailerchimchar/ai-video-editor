@@ -203,6 +203,13 @@ Spec: `docs/specs/spec-clip-edits.md`. The owner edits the hook on the PC page;
 the browser renders nothing (the PC applies the edits). Code: `story/hook_edits.py` (file + track maths),
 `narration/hook_service.py` (use-cases), `story/apply_edits.py`.
 
+A join made with an intro (`story-join --intro <mp4>`, map `options.intro`)
+has no hook clips: its hook block is empty (play mode), the lane shows nothing
+to edit, and `--apply-edits` re-joins with the same intro (any hook clip edits
+are ignored and said so; chapter edits apply). The intro path is
+WORKSPACE-relative when the file lives there; a machine without the file
+refuses to apply.
+
 - File: `WORKSPACE/story/<stem>.edits.json`, written atomically:
   `{schema_version, video, base_digest, hook: {mode, title, picks}}`. A pick is
   `{id, chapter_id, at_s, start_s, end_s}`: `at_s` = where it sits on the
