@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HookPickView, HookView, Storyboard } from "@/types/narration";
 import {
+  fixedIntroOf,
   addChapter,
   addToHook,
   applyTrim,
@@ -407,5 +408,17 @@ describe("optimisticView rendered window", () => {
     const n2 = next.picks.find((p) => p.id === "n2")!;
     expect(n2.rendered_rec_start_s).toBeNull();
     expect(next.picks.find((p) => p.id === "a")!.rendered_rec_start_s).toBe(100);
+  });
+});
+
+describe("fixedIntroOf", () => {
+  const v = (over: Partial<HookView>): HookView =>
+    ({ picks: [], dirty: false, rendered_intro_s: 17.87, ...over }) as unknown as HookView;
+  it("reads the API's intro, or an untouched hook with no picks", () => {
+    expect(fixedIntroOf(v({ intro: "assets/hook/hook_v2.mp4" }))).toBe("assets/hook/hook_v2.mp4");
+    expect(fixedIntroOf(v({}))).toBe("intro");
+    expect(fixedIntroOf(v({ dirty: true }))).toBeNull(); // every clip deleted: the hook shrinks
+    expect(fixedIntroOf(v({ rendered_intro_s: 0 }))).toBeNull();
+    expect(fixedIntroOf(v({ picks: [{}] as HookView["picks"] }))).toBeNull();
   });
 });
