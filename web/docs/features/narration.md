@@ -39,7 +39,7 @@ Kinds:
      and left out of the export), **split at playhead** (playhead inside the
      take), the nudge with **reset**, **delete**.
 6. **Shape the game audio** on the game lane: drag on empty space to draw a
-   region (starts at 50%), click it to step 100% → 50% → 25% → 0%, drag its
+   region (starts at 50%), click it to step 100% → 50% → 25% → 10% → 0%, drag its
    edges to resize, **Ctrl+S** splits the selected one at the playhead (each
    half keeps the level, then click one), **Delete** removes the selected
    one, **Ctrl+Z** undoes any of it (one history with the hook and chapters).

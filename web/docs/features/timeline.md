@@ -135,8 +135,9 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
   regions never overlap.
 - **drag a region edge** = resize (between its neighbours and the video,
   minimum 0.2 s).
-- **click a region** = select it and step its level 100% → 50% → 25% → 0% →
-  100% (other levels step to the next one below).
+- **click a region** = select it and step its level 100% → 50% → 25% → 10% →
+  0% → 100% (other levels step to the next one below; 10% is "game barely
+  there while I talk", owner 2026-11-30).
 - **Delete / Backspace** removes the selected region, **Ctrl+S** splits it at
   the playhead into two of the same level (so one half can change; refused
   within 0.2 s of an edge), **Escape** deselects (not while typing in a field

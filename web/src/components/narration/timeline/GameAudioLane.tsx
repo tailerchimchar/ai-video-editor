@@ -41,12 +41,12 @@ interface Drag {
   moved: boolean;
 }
 
-const LEVELS = [1, 0.5, 0.25, 0];
+const LEVELS = [1, 0.5, 0.25, 0.1, 0];
 const NEW_LEVEL = 0.5;
 const DRAG_THRESHOLD_PX = 3;
 const DRAFT_ID = "draft";
 
-/** 1.0 → 0.5 → 0.25 → 0 → 1.0; any other level steps to the next one below. */
+/** 1.0 → 0.5 → 0.25 → 0.1 → 0 → 1.0; any other level steps to the next one below. */
 const nextLevel = (level: number) => LEVELS.find((l) => l < level - 1e-6) ?? 1;
 
 /** The empty span around `s` between the regions (excluding `ignoreId`). */

@@ -43,7 +43,7 @@ changes with the part of the video, the voice stays his own.
 - **In pieces, not one take.** Seek to a spot, record, stop; many short takes, each pinned to the second it started at.
 - **Record over a mistake.** A new take replaces what it covers; older takes under it are trimmed, split or dropped, nothing else moves.
 - **Fix on the timeline:** trim the edges, split, nudge (±3 s) against the picture, mute, gain per take.
-- **Game audio:** draw a region on the game lane to make that stretch softer or louder (100 / 50 / 25 / 0 %). Split a region at the playhead (Ctrl+S) when one stretch needs two levels; Ctrl+Z undoes region changes like every other edit (owner 2026-11-29: "i can't split the audio… i can't undo these orange little things"). One duck knob sets how far the game dips under the voice.
+- **Game audio:** draw a region on the game lane to make that stretch softer or louder (100 / 50 / 25 / 10 / 0 %; 10 % is for talking over the game, owner 2026-11-30). Split a region at the playhead (Ctrl+S) when one stretch needs two levels; Ctrl+Z undoes region changes like every other edit (owner 2026-11-29: "i can't split the audio… i can't undo these orange little things"). One duck knob sets how far the game dips under the voice.
 - **What you hear in the page is what exports**, but the export is the reference: check `narrated.mp4` before trusting a mix.
 - **Camera box:** shown only when switched on; drag to move, corner to resize.
 - **Headphones always**, or the game bleeds into the mic.
