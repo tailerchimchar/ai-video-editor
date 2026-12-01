@@ -170,6 +170,7 @@ class JoinBody(BaseModel):
     music_start_s: float = 0.0
     # a finished cold-open mp4 instead of the montage hook (WORKSPACE-relative or absolute)
     intro: str | None = None
+    ending: str | None = None  # a finished card before the outro, same paths as intro
     apply_edits: str | None = None  # joined stem: re-join from its hook edits
     force_edits: bool = False
 
@@ -194,6 +195,7 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
             outro=body.outro,
             music_start_s=body.music_start_s,
             intro=intro_path(body.intro) if body.intro else None,
+            ending=intro_path(body.ending) if body.ending else None,
         )
         await finish_job(db, job_id, output_path=str(out), job_type="story_join")
     except Exception as exc:
@@ -240,6 +242,8 @@ async def join(body: JoinBody) -> RankResponse:
             raise HTTPException(422, "an intro replaces the hook: pass intro or hook, not both")
         if not intro_path(body.intro).is_file():
             raise HTTPException(409, f"intro video missing: {body.intro}")
+    if body.ending and not intro_path(body.ending).is_file():
+        raise HTTPException(409, f"ending video missing: {body.ending}")
     job_id = await _insert_job("story_join")
     _track(_run_join_job(job_id, body))
     return RankResponse(job_id=job_id)

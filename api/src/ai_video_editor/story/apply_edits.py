@@ -302,6 +302,9 @@ def apply_edits(
             edits = edits.model_copy(update={"hook": edits.hook.model_copy(update={"picks": []})})
         if not intro.is_file():
             raise StoryRenderError(f"intro video missing on this machine: {intro}")
+    ending = intro_path(jm.options.ending) if jm.options.ending else None
+    if ending is not None and not ending.is_file():
+        raise StoryRenderError(f"ending video missing on this machine: {ending}")
 
     rounds = [g.round for g in jm.games]
     games = {g.round: g for g in jm.games}
@@ -433,6 +436,7 @@ def apply_edits(
         outro=jm.options.outro,
         music_start_s=jm.options.music_start_s,
         **({"intro": intro} if intro is not None else {}),
+        **({"ending": ending} if ending is not None else {}),
     )
     delete_edits(video_stem)
     return Path(out)

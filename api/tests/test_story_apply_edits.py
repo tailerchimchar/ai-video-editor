@@ -791,3 +791,18 @@ def test_apply_edits_refuses_a_missing_intro(ws):
     _edits(ws, [])
     with pytest.raises(StoryRenderError, match="intro video missing on this machine"):
         Rec().run(force=True)
+
+
+def test_apply_edits_keeps_the_ending_card(ws):
+    card = ws / "assets" / "hook" / "end_ladder_v1.mp4"
+    card.parent.mkdir(parents=True)
+    card.write_bytes(b"x")
+    mp = ws / "story" / f"{STEM}.join.json"
+    jm = _map(ws)
+    jm.options = jm.options.model_copy(update={"ending": "assets/hook/end_ladder_v1.mp4"})
+    mp.write_text(jm.model_dump_json(), encoding="utf-8")
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1")])
+    r = Rec()
+    r.run(force=True)
+    [(_, _, kw)] = r.joins
+    assert kw["ending"] == card and "intro" not in kw

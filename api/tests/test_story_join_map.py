@@ -387,3 +387,31 @@ def test_v2_maps_without_the_v3_fields_still_parse():
     assert old.schema_version == 2 and old.games[0].rec_duration_s is None
     c = old.games[0].chapters[0]
     assert (c.id, c.rec_start_s, c.rec_end_s, c.video_end_s, c.split_from) == (None,) * 5
+
+
+def test_ending_card_sits_between_the_last_game_and_the_outro():
+    p1 = _plan(_ch("The opening", 60, 160))
+    p2 = _plan(_ch("The opening", 20, 120))
+    jm = build_join_map(
+        video=Path("j.mp4"),
+        title="t",
+        rounds=["r1", "r2"],
+        labels=["A", "B"],
+        plans=[p1, p2],
+        offsets_s=[0.0, 0.0],
+        story_durations_s=[100.0, 100.0],
+        card_s=0.0,
+        story_card_s=2.5,
+        story_jsons=[Path("a"), Path("b")],
+        digest_jsons=[None, None],
+        transition_s=0.5,
+        lead_s=19.0,
+        outro=(12.0, Path("outro.mp4")),
+        ending=(4.2, Path("ladder.mp4")),
+    )
+    assert jm.games[1].video_end_s == 218.5
+    assert [i.kind for i in jm.inserts] == ["hook", "ending", "outro"]
+    _, ending, outro = jm.inserts
+    assert (ending.at_s, ending.dur_s, ending.asset) == (218.0, 4.2, "ladder.mp4")
+    assert outro.at_s == 221.7  # swiped in 0.5 s before the card ends
+    assert (jm.ending_s, jm.duration_s) == (4.2, 233.7)

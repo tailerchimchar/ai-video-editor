@@ -489,6 +489,7 @@ def join_stories(
     music: Path | None = None,
     music_start_s: float = 0.0,
     intro: Path | None = None,
+    ending: Path | None = None,
 ) -> Path:
     """Join each round's story.mp4 with a right-to-left swipe and a whoosh
     (when WORKSPACE/sfx/whoosh.wav exists) between games. Overlay the
@@ -497,7 +498,9 @@ def join_stories(
     for the cold open (`hook_title` pops over the first); `outro`: add the
     end card, over `music` (default WORKSPACE/music/outro.*, if any). `intro`:
     a finished cold-open mp4 (e.g. the announcer hook) played instead of the
-    montage hook; the map then carries an empty play-mode hook block. Write
+    montage hook; the map then carries an empty play-mode hook block. `ending`:
+    a finished card (e.g. the LP ladder) swiped in after the last game, before
+    the outro. Write
     the join map and chapter list next to the mp4."""
     if intro is not None and hook:
         raise ValueError("an intro replaces the hook: pass intro or hook clips, not both")
@@ -511,6 +514,8 @@ def join_stories(
     asset = subscribe_asset()
     if intro is not None and not Path(intro).is_file():
         raise StoryRenderError(f"intro video missing: {intro}")
+    if ending is not None and not Path(ending).is_file():
+        raise StoryRenderError(f"ending video missing: {ending}")
     clips = hook_clips(rounds, hook) if hook else []
     if intro is not None:
         hooks = [Path(intro)]
@@ -525,7 +530,8 @@ def join_stories(
             music=music if music is not None else bookends.music_asset(),
             music_start_s=music_start_s,
         )
-    pieces = [*hooks, *stories, *([outro_file] if outro_file else [])]
+    endings = [Path(ending)] if ending is not None else []
+    pieces = [*hooks, *stories, *endings, *([outro_file] if outro_file else [])]
     durations = [frames_s(_duration(p)) for p in pieces]
     offs = swipe_offsets(durations, swipe_s)
     starts = [0.0, *offs]  # where each piece starts in the joined video
@@ -566,19 +572,21 @@ def join_stories(
         subscribe=sub,
         lead_s=starts[first],
         outro=(durations[-1], outro_file) if outro_file else None,
+        ending=(durations[first + len(stories)], Path(ending)) if ending is not None else None,
         hook=hook_map,
         options=JoinOptions(
             subscribe_after=subscribe_after,
             outro=outro,
             music_start_s=music_start_s,
             intro=intro_ref(Path(intro)) if intro is not None else None,
+            ending=intro_ref(Path(ending)) if ending is not None else None,
         ),
     )
     return out
 
 
 def intro_ref(path: Path) -> str:
-    """How the map records an intro: relative to WORKSPACE when it lives there."""
+    """How the map records an intro or ending card: relative to WORKSPACE when it lives there."""
     p = Path(path).resolve()
     try:
         return p.relative_to(Path(settings.workspace_dir).resolve()).as_posix()
@@ -587,7 +595,7 @@ def intro_ref(path: Path) -> str:
 
 
 def intro_path(ref: str) -> Path:
-    """The intro file a map's `options.intro` names, on this machine."""
+    """The file a map's `options.intro` / `options.ending` names, on this machine."""
     p = Path(ref)
     return p if p.is_absolute() else Path(settings.workspace_dir) / p
 
@@ -603,6 +611,7 @@ def write_join_files(
     outro: tuple[float, Path] | None = None,
     hook: JoinHook | None = None,
     options: JoinOptions | None = None,
+    ending: tuple[float, Path] | None = None,
 ) -> Path:
     """`<out>.join.json` and `<out>.chapters.txt` next to the joined mp4.
     Each game's recording length comes from its plan's asset (None when the
@@ -627,6 +636,7 @@ def write_join_files(
         outro=outro,
         hook=hook,
         options=options,
+        ending=ending,
         hook_mode=hook.mode if hook else "tease",
         rec_durations_s=[_rec_duration(p) for p in plans],
     )
@@ -677,6 +687,10 @@ def main(argv: list[str] | None = None) -> int:
         help="a finished cold-open mp4 (e.g. the announcer hook) played instead of the "
         "montage hook; a path under WORKSPACE is recorded relative to it",
     )
+    ap.add_argument(
+        "--ending",
+        help="a finished card mp4 (e.g. the LP ladder) after the last game, before the outro",
+    )
     ap.add_argument("--outro", action="store_true", help="add the end card after the last game")
     ap.add_argument("--music", help="outro music file (default WORKSPACE/music/outro.*)")
     ap.add_argument("--music-start", type=float, default=0.0, help="seconds into the music")
@@ -686,6 +700,7 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--apply-edits takes no rounds")
         # picks, mode and title come from the edits file, the options from the map
         join_flags = ("out", "title", "hook", "hook_mode", "hook_title", "outro", "music", "intro")
+        join_flags += ("ending",)
         join_flags += ("music_start", "subscribe_after")
         given = [f for f in join_flags if getattr(args, f) != ap.get_default(f)]
         if given:
@@ -717,6 +732,7 @@ def main(argv: list[str] | None = None) -> int:
             music=Path(args.music) if args.music else None,
             music_start_s=args.music_start,
             intro=Path(args.intro) if args.intro else None,
+            ending=Path(args.ending) if args.ending else None,
         )
     except (StoryRenderError, ValueError) as e:
         print(f"story-join: {e}", file=sys.stderr)

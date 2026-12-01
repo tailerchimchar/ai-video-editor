@@ -55,7 +55,9 @@ def fakes(monkeypatch):
         outro=None,
         hook=None,
         options=None,
+        ending=None,
     ):
+        calls["ending"] = ending
         calls["join_files"].append((list(rounds), transition_s, subscribe))
         calls["bookends"].append((lead_s, outro))
         calls["map"] = (hook, options)
@@ -455,3 +457,23 @@ def test_intro_path_resolves_relative_refs_under_workspace(ws, tmp_path):
     outside = tmp_path / "elsewhere" / "h.mp4"
     assert join.intro_ref(outside) == outside.resolve().as_posix()
     assert join.intro_path(join.intro_ref(outside)) == outside.resolve()
+
+
+def test_ending_card_plays_after_the_last_game_before_the_outro(ws, fakes, tmp_path, monkeypatch):
+    from ai_video_editor.story import bookends
+
+    for r in (R1, R2):
+        _story(ws, r)
+    card = ws / "assets" / "hook" / "end_ladder_v1.mp4"
+    card.parent.mkdir(parents=True)
+    card.write_bytes(b"x")
+    out = tmp_path / "j.mp4"
+    monkeypatch.setattr(bookends, "render_outro", lambda *a, **k: join.parts_dir(out) / "o.mp4")
+    join.join_stories([R1, R2], out, outro=True, ending=card)
+    audio_in = _inputs(_audio(fakes))
+    assert audio_in[-2:] == [card.as_posix(), (join.parts_dir(out) / "o.mp4").as_posix()]
+    assert fakes["ending"] == (100.0, card)
+    _, options = fakes["map"]
+    assert options.ending == "assets/hook/end_ladder_v1.mp4"
+    with pytest.raises(StoryRenderError, match="ending video missing"):
+        join.join_stories([R1, R2], out, ending=tmp_path / "nope.mp4")

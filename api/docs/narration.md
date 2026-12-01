@@ -208,7 +208,9 @@ has no hook clips: its hook block is empty (play mode), the lane shows nothing
 to edit, and `--apply-edits` re-joins with the same intro (any hook clip edits
 are ignored and said so; chapter edits apply). The intro path is
 WORKSPACE-relative when the file lives there; a machine without the file
-refuses to apply.
+refuses to apply. An ending card (`--ending <mp4>`, map `options.ending`,
+`ending` insert, `ending_s`) works the same way and sits between the last
+game and the outro.
 
 - File: `WORKSPACE/story/<stem>.edits.json`, written atomically:
   `{schema_version, video, base_digest, hook: {mode, title, picks}}`. A pick is

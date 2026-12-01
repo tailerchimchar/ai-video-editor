@@ -79,7 +79,7 @@ class JoinGame(BaseModel):
 
 
 class JoinInsert(BaseModel):
-    kind: str  # "subscribe" | "hook" | "outro"
+    kind: str  # "subscribe" | "hook" | "ending" | "outro"
     at_s: float  # in the joined video
     dur_s: float
     asset: str
@@ -122,6 +122,8 @@ class JoinOptions(BaseModel):
     # a ready-made cold open played instead of the montage hook (WORKSPACE-relative
     # when it lives there, so the laptop and the PC resolve the same file)
     intro: str | None = None
+    # a finished card after the last game, before the outro (e.g. the LP ladder)
+    ending: str | None = None
 
 
 class JoinMap(BaseModel):
@@ -132,6 +134,7 @@ class JoinMap(BaseModel):
     duration_s: float
     intro_s: float = 0.0  # the hook before game 1 (game 1 starts here)
     outro_s: float = 0.0  # the end card after the last game
+    ending_s: float = 0.0  # the ending card between the last game and the outro
     games: list[JoinGame]
     inserts: list[JoinInsert] = []
     hook: JoinHook | None = None
@@ -176,6 +179,7 @@ def build_join_map(
     options: JoinOptions | None = None,
     hook_mode: str = "tease",
     rec_durations_s: list[float | None] | None = None,
+    ending: tuple[float, Path] | None = None,
 ) -> JoinMap:
     """`transition_s`: each game after the first starts this long before the
     previous one ends (the swipe overlaps them; owner 2026-11-26 dropped the
@@ -251,6 +255,14 @@ def build_join_map(
             )
     if lead_s > 0:
         inserts.insert(0, JoinInsert(kind="hook", at_s=0.0, dur_s=round(lead_s, 2), asset=""))
+    ending_s = 0.0
+    if ending is not None:  # (duration, file), swiped in before the outro
+        ending_s, ending_file = ending
+        start = t - transition_s
+        inserts.append(
+            JoinInsert(kind="ending", at_s=round(start, 2), dur_s=ending_s, asset=str(ending_file))
+        )
+        t = start + ending_s
     outro_s = 0.0
     if outro is not None:
         outro_s, outro_file = outro
@@ -267,6 +279,7 @@ def build_join_map(
         duration_s=round(t, 2),
         intro_s=round(lead_s, 2),
         outro_s=round(outro_s, 2),
+        ending_s=round(ending_s, 2),
         games=games,
         inserts=inserts,
         hook=hook,

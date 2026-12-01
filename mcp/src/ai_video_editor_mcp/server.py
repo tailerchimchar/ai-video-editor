@@ -2407,6 +2407,7 @@ def story_join(
     apply_edits: str | None = None,
     force_edits: bool = False,
     intro: str | None = None,
+    ending: str | None = None,
 ) -> dict:
     """Join several rendered stories (round folder names, in game order) into
     one video: each game swipes in right-to-left with a whoosh, and the like &
@@ -2428,6 +2429,9 @@ def story_join(
     (the announcer hook) instead of the montage hook: a path under WORKSPACE
     (kept relative in the join map, so the PC finds the same file) or an
     absolute one. Pass no `hook` with it. `apply_edits` keeps the intro.
+    `ending="assets/hook/end_ladder_v1.mp4"` swipes a finished card (the LP
+    ladder) in after the last game, before the outro; same path rules, and
+    `apply_edits` keeps it too.
 
     `apply_edits="<joined stem>"` re-joins from the owner's hook edits written
     by the PC narrate page (`<stem>.edits.json`): re-order/add/remove/trim hook
@@ -2450,6 +2454,7 @@ def story_join(
         "subscribe_after": subscribe_after,
         "title": title,
         "intro": intro,
+        "ending": ending,
     }
     with _client() as c:
         r = c.post(f"{API}/story/join", json=body)

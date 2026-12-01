@@ -204,6 +204,9 @@ def test_join_passes_a_workspace_intro(client, sandbox, monkeypatch):
         time.sleep(0.05)
     assert job["status"] == "completed", job
     assert seen["intro"] == ws / "assets" / "hook" / "h.mp4" and seen["hook"] is None
+    assert seen["ending"] is None
+    card = {**body, "ending": "assets/hook/gone.mp4"}
+    assert client.post("/api/v1/story/join", json=card).status_code == 409
 
 
 def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
@@ -217,7 +220,7 @@ def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
     bad = client.post("/api/v1/story/join", json={"apply_edits": "j", "rounds": ["a"]})
     assert bad.status_code == 422
     extras = ({"hook": ["1:2"]}, {"title": "T"}, {"hook_title": "H"}, {"outro": True})
-    for extra in (*extras, {"intro": "assets/hook/h.mp4"}):
+    for extra in (*extras, {"intro": "assets/hook/h.mp4"}, {"ending": "e.mp4"}):
         bad = client.post("/api/v1/story/join", json={"apply_edits": "j", **extra})
         assert bad.status_code == 422, extra
         assert next(iter(extra)) in bad.json()["detail"]
