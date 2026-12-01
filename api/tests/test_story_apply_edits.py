@@ -763,3 +763,31 @@ def test_apply_hook_extend_and_chapter_cut_in_one_round(ws3):
     kinds = sorted(type(x).__name__ for x in load_requests(ws3 / "story" / R1).requests)
     assert kinds == ["Cut", "Extend"]
     assert [c["round"] for c in r.renders] == [R1]
+
+
+def test_apply_edits_keeps_the_intro_and_ignores_hook_clips(ws):
+    intro = ws / "assets" / "hook" / "hook_v2.mp4"
+    intro.parent.mkdir(parents=True)
+    intro.write_bytes(b"x")
+    mp = ws / "story" / f"{STEM}.join.json"
+    jm = _map(ws)
+    jm.hook = JoinHook(mode="play")
+    jm.options = jm.options.model_copy(update={"intro": "assets/hook/hook_v2.mp4"})
+    mp.write_text(jm.model_dump_json(), encoding="utf-8")
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1")])
+    r = Rec()
+    r.run(force=True)
+    [(_, _, kw)] = r.joins
+    assert kw["intro"] == intro and kw["hook"] == []
+    assert any("opens on hook_v2.mp4" in s for s in r.said)
+
+
+def test_apply_edits_refuses_a_missing_intro(ws):
+    mp = ws / "story" / f"{STEM}.join.json"
+    jm = _map(ws)
+    jm.hook = JoinHook(mode="play")
+    jm.options = jm.options.model_copy(update={"intro": "assets/hook/gone.mp4"})
+    mp.write_text(jm.model_dump_json(), encoding="utf-8")
+    _edits(ws, [])
+    with pytest.raises(StoryRenderError, match="intro video missing on this machine"):
+        Rec().run(force=True)

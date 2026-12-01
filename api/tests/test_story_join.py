@@ -414,3 +414,44 @@ def test_rec_duration_is_none_on_any_failure(tmp_path, monkeypatch):
     assert join._rec_duration(plan) is None
     monkeypatch.setattr(cli, "asset_path", lambda a: (_ for _ in ()).throw(OSError("db")))
     assert join._rec_duration(plan) is None
+
+
+def test_intro_replaces_the_montage_hook(ws, fakes, tmp_path, monkeypatch):
+    from ai_video_editor.story import bookends
+
+    for r in (R1, R2):
+        _story(ws, r)
+    intro = ws / "assets" / "hook" / "hook_v2.mp4"
+    intro.parent.mkdir(parents=True)
+    intro.write_bytes(b"x")
+
+    def no_hook(*a, **k):
+        raise AssertionError("the montage hook must not render")
+
+    monkeypatch.setattr(bookends, "render_hook", no_hook)
+    monkeypatch.setattr(join, "_load_plan", lambda r: _hook_plan())
+    monkeypatch.setattr(join, "_offset", lambda plan: 0.0)
+    join.join_stories([R1, R2], tmp_path / "j.mp4", intro=intro)
+    assert _inputs(_audio(fakes))[0] == intro.as_posix()
+    [(lead, _)] = fakes["bookends"]
+    assert lead == 99.5  # the 100 s intro minus the swipe into game 1
+    hook, options = fakes["map"]
+    assert hook.mode == "play" and hook.picks == []
+    assert options.intro == "assets/hook/hook_v2.mp4"  # WORKSPACE-relative: both machines
+
+
+def test_intro_and_hook_clips_are_exclusive(ws, fakes, tmp_path):
+    for r in (R1, R2):
+        _story(ws, r)
+    with pytest.raises(ValueError, match="intro replaces the hook"):
+        join.join_stories([R1, R2], tmp_path / "j.mp4", hook=[HookPick(1, 1)], intro=tmp_path)
+    with pytest.raises(StoryRenderError, match="intro video missing"):
+        join.join_stories([R1, R2], tmp_path / "j.mp4", intro=tmp_path / "nope.mp4")
+
+
+def test_intro_path_resolves_relative_refs_under_workspace(ws, tmp_path):
+    assert join.intro_path("assets/hook/h.mp4") == ws / "assets" / "hook" / "h.mp4"
+    assert join.intro_ref(ws / "assets" / "h.mp4") == "assets/h.mp4"
+    outside = tmp_path / "elsewhere" / "h.mp4"
+    assert join.intro_ref(outside) == outside.resolve().as_posix()
+    assert join.intro_path(join.intro_ref(outside)) == outside.resolve()
