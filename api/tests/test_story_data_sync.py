@@ -83,12 +83,66 @@ def ws(tmp_path, monkeypatch):
     _write(sd / "critique.md", "c")
     for name in ("transcript.json", "paraphrase-debug.json", "gaming-expert.json"):
         _write(root / "panel" / R1 / name, "{}")
-    _write(root / "panel" / R1 / "digest.json", "{}")
+    _write(root / "panel" / R1 / "digest.json", '{"clips": [{"voice": "calm"}]}')
+    _write(
+        root / "highlights" / "League of Legends" / "sess" / "index.json",
+        json.dumps(
+            {
+                "source_recording": f"{S}.mp4",
+                "clips": [
+                    {
+                        "file": "01_kill_1m05s.mp4",
+                        "event": "kill",
+                        "start_seconds": 60.0,
+                        "end_seconds": 75.0,
+                        "hype_score": 7,
+                        "reason": "prose",
+                        "ok": True,
+                    }
+                ],
+            }
+        ),
+    )
+    _write(root / "highlights" / "League of Legends" / "sess" / "01_kill_1m05s.mp4", b"\x00")
+    _write(
+        root / "month_pool" / "2026-11" / "index.json",
+        json.dumps(
+            [
+                {
+                    "asset_id": "a1",
+                    "play_id": "p1",
+                    "type": "teamfight",
+                    "rank": 1,
+                    "file": "a1_p1.mp4",
+                }
+            ]
+        ),
+    )
+    _write(root / "month_pool" / "2026-11" / "a1_p1.mp4", b"\x00")
+    nar = root / "story" / "_joined" / STEM / "narration"
+    _write(nar / "session.json", '{"takes": [{"media": "t1.webm"}]}')
+    _write(nar / "takes" / "t1.webm", b"\x00")
+    _write(nar / "narrated.mp4", b"\x00")
     _write(root / "plays" / "a1.json", "[]")
     _write(root / "plays" / "a1.prose.json", "[]")
     _write(root / "mic" / "a1.json", "[]")
-    for name in ("match.json", "timeline.json", "early_confirm.json"):
+    for name in ("timeline.json", "early_confirm.json"):
         _write(root / "riot" / "a1" / name, "{}")
+    _write(
+        root / "riot" / "a1" / "match.json",
+        json.dumps(
+            {
+                "metadata": {"matchId": "NA1_1"},
+                "info": {
+                    "gameDuration": 913,
+                    "participants": [
+                        {"puuid": "PUUID", "championName": "Kaisa", "kills": 7, "win": True},
+                        {"puuid": "OTHER", "championName": "Garen", "kills": 2, "win": False},
+                    ],
+                },
+            }
+        ),
+    )
     _write(
         root / "riot" / "a1" / "meta.json",
         json.dumps(
@@ -138,13 +192,20 @@ def test_push_plan_round_is_exactly_the_allowlist(ws):
     )
     assert dsts == [
         f"assets/{S}/early_confirm.json",
+        f"assets/{S}/highlights.json",
+        f"assets/{S}/match.json",
         f"assets/{S}/mic.json",
         f"assets/{S}/offset.json",
         f"assets/{S}/plays.json",
+        "pool/2026-11.json",
+        f"rounds/{R1}/digest.json",
         f"rounds/{R1}/requests.json",
         f"rounds/{R1}/story.json",
     ]
-    pats = [a.replace("<round>", "*").replace("<stem>", "*") for a in ds.ALLOWLIST]
+    pats = [
+        a.replace("<round>", "*").replace("<stem>", "*").replace("<month>", "*")
+        for a in ds.ALLOWLIST
+    ]
     assert all(any(fnmatch.fnmatch(d, p) for p in pats) for d in dsts)
     story = next(c for c in ds.push_plan(R1) if c.dst.name == "story.json")
     assert json.loads(story.text)["asset_id"] == S  # no uuid in the repo
@@ -188,8 +249,55 @@ def test_push_plan_joined_adds_the_three_joined_files(ws):
         f"joined/{STEM}.edits.json",
     } <= dsts
     assert not any(
-        "panel" in d or "prose" in d or "mp4" in d or "critique" in d or "match" in d for d in dsts
+        "panel" in d or "prose" in d or "mp4" in d or "critique" in d or "timeline" in d
+        for d in dsts
     )
+
+
+def test_push_plan_catalog_contents(ws):
+    plan = {c.dst.name: c for c in ds.push_plan(R1)}
+    match = json.loads(plan["match.json"].text)
+    assert match["recorded_at"] == "2026-11-26T00:50:01" and "owner_puuid" not in match
+    assert json.loads(plan["highlights.json"].text) == [
+        {"file": "01_kill_1m05s.mp4", "event": "kill", "start_s": 60.0, "end_s": 75.0, "hype": 7}
+    ]
+    assert json.loads(plan["2026-11.json"].text)[0]["recording"] == S
+    assert plan["digest.json"].text is None  # copied as it is
+
+
+def test_push_plan_skips_catalog_files_it_cannot_build(ws):
+    root = Path(settings.workspace_dir)
+    (root / "riot" / "a1" / "match.json").unlink()
+    shutil.rmtree(root / "highlights")
+    shutil.rmtree(root / "month_pool")
+    (root / "panel" / R1 / "digest.json").unlink()
+    names = {c.dst.name for c in ds.push_plan(R1)}
+    assert not names & {"match.json", "highlights.json", "2026-11.json", "digest.json"}
+    assert "story.json" in names
+
+
+def test_push_refuses_digest_with_speech(ws):
+    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
+        '{"clips": [{"panel": {"transcript": "hi"}}]}'
+    )
+    with pytest.raises(ds.SyncError, match=r"digest .* speech .* clips\[0\]\.panel\.transcript"):
+        ds.push_plan(R1)
+
+
+def test_push_plan_joined_adds_session_not_takes(ws):
+    dsts = {str(c.dst.relative_to(ds.data_dir())).replace("\\", "/") for c in ds.push_plan(STEM)}
+    assert f"joined/{STEM}.session.json" in dsts
+    assert not any("webm" in d or "narrated" in d for d in dsts)
+
+
+def test_pull_session_only_when_absent_or_flag(ws):
+    ds.apply(ds.push_plan(STEM))
+    local = Path(settings.workspace_dir) / "story" / "_joined" / STEM / "narration" / "session.json"
+    local.write_text('{"takes": [{"media": "t1.webm"}, {"media": "t2.webm"}]}')
+    assert not any(c.dst == local for c in ds.pull_plan(STEM))
+    assert any(c.dst == local for c in ds.pull_plan(STEM, session=True))
+    local.unlink()
+    assert any(c.dst == local for c in ds.pull_plan(STEM))
 
 
 def test_push_plan_refuses_unknown_asset(ws):
@@ -364,7 +472,7 @@ def test_push_pulls_applies_commits_with_hostname(ws, monkeypatch):
     rels = {p.relative_to(data).as_posix() for p in repo.paths}
     assert f"rounds/{R1}/story.json" in rels and f"joined/{STEM}.join.json" in rels
     assert f"assets/{S}/plays.json" in rels
-    assert all(r.split("/")[0] in ("rounds", "assets", "joined") for r in rels)
+    assert all(r.split("/")[0] in ("rounds", "assets", "joined", "pool") for r in rels)
 
 
 def test_pull_writes_workspace_and_lists_files(ws):

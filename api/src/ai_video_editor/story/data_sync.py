@@ -24,19 +24,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import settings
+from . import catalog
 from .join_map import JoinMap
 
 # Repo-relative patterns; nothing else is ever added to a commit.
 ALLOWLIST: tuple[str, ...] = (
     "rounds/<round>/story.json",
     "rounds/<round>/requests.json",
+    "rounds/<round>/digest.json",  # catalog (spec-finished-archive F4)
     "assets/<stem>/plays.json",
     "assets/<stem>/mic.json",
     "assets/<stem>/early_confirm.json",
     "assets/<stem>/offset.json",
+    "assets/<stem>/match.json",  # catalog: Riot summary, no identities (F6)
+    "assets/<stem>/highlights.json",  # catalog: highlight clips cut from it
+    "pool/<month>.json",  # catalog: month pool index, recording stems
     "joined/<stem>.join.json",
     "joined/<stem>.chapters.txt",
     "joined/<stem>.edits.json",
+    "joined/<stem>.session.json",  # narration session, no take audio (F3)
+    "finished/<stem>.json",  # manifest written by finished-publish (F2)
 )
 
 _JOINED_PREFIX = "joined_"
@@ -75,11 +82,32 @@ def _library_rows(sql: str, params: tuple = ()) -> list[tuple]:
         raise SyncError(f"cannot read the library at {path}: {err}") from err
 
 
-def asset_stem(asset_id: str) -> str:
-    rows = _library_rows("SELECT path FROM assets WHERE id = ?", (asset_id,))
+def asset_row(asset_id: str) -> dict:
+    """`{id, path, filename, duration_seconds}` of a library asset."""
+    rows = _library_rows("SELECT path, duration_seconds FROM assets WHERE id = ?", (asset_id,))
     if not rows:
         raise SyncError(f"asset {asset_id} is not in this machine's library")
-    return recording_stem(rows[0][0])
+    path, duration = rows[0]
+    return {
+        "id": asset_id,
+        "path": path,
+        "filename": _basename(path),
+        "duration_seconds": duration,
+    }
+
+
+def asset_stem(asset_id: str) -> str:
+    return recording_stem(asset_row(asset_id)["path"])
+
+
+def _stems_in_library() -> dict[str, str]:
+    """asset id -> recording stem for every asset this machine knows."""
+    return {i: recording_stem(p) for i, p in _library_rows("SELECT id, path FROM assets")}
+
+
+def session_path(ws: Path, stem: str) -> Path:
+    """Where the narration session of a joined video lives on this machine."""
+    return ws / "story" / "_joined" / stem / "narration" / "session.json"
 
 
 def local_asset_id(stem: str) -> str:
@@ -189,6 +217,53 @@ def _with_offset(meta: Path, offset_src: Path) -> str:
     return json.dumps(data, indent=2)
 
 
+def _dump(data: object) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=False)
+
+
+def _catalog_copies(ws: Path, repo: Path, rnd: str, asset: dict, rec: str) -> list[Copy]:
+    """The per-game catalog files that can be built here (spec-finished-archive F4)."""
+    out: list[Copy] = []
+    digest = ws / "panel" / rnd / "digest.json"
+    if digest.is_file():
+        try:
+            found = catalog.digest_ok(json.loads(digest.read_text(encoding="utf-8")))
+        except ValueError as err:
+            raise SyncError(f"digest for {rnd} is not JSON: {err}") from err
+        if found:
+            raise SyncError(f"digest for {rnd} may hold speech at {', '.join(found)}: not pushed")
+        out.append(Copy(digest, repo / "rounds" / rnd / "digest.json"))
+    riot_dir = ws / "riot" / asset["id"]
+    summary = catalog.match_summary(riot_dir, asset)
+    if summary is not None:
+        out.append(
+            Copy(riot_dir / "match.json", repo / "assets" / rec / "match.json", _dump(summary))
+        )
+    index = catalog.find_highlights_index(ws, asset["filename"])
+    if index is not None:
+        clips = catalog.highlights_index(json.loads(index.read_text(encoding="utf-8")))
+        out.append(Copy(index, repo / "assets" / rec / "highlights.json", _dump(clips)))
+    return out
+
+
+def _pool_copies(ws: Path, repo: Path) -> list[Copy]:
+    """Every month pool index this machine has, asset ids swapped for stems."""
+    root = ws / "month_pool"
+    if not root.is_dir():
+        return []
+    stems = _stems_in_library()
+    out: list[Copy] = []
+    for index in sorted(root.glob("*/index.json")):
+        try:
+            entries = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(entries, list) and entries:
+            text = _dump(catalog.pool_index_with_stems(entries, stems))
+            out.append(Copy(index, repo / "pool" / f"{index.parent.name}.json", text))
+    return out
+
+
 def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
     repo = repo or data_dir()
     ws = _workspace()
@@ -204,7 +279,8 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
             raise SyncError(f"no story.json for round {rnd}")
         data = json.loads(story.read_text(encoding="utf-8"))
         asset_id = data.get("asset_id", "")
-        rec = asset_stem(asset_id)
+        asset = asset_row(asset_id)
+        rec = recording_stem(asset["path"])
         if not any(ch.get("play_id") for ch in data.get("chapters", [])):
             raise SyncError(
                 f"round {rnd} was not cut from plays: re-render with --plays before pushing"
@@ -225,11 +301,18 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
         offset = offset_of(meta)
         if offset is not None:
             add(Copy(meta, repo / "assets" / rec / "offset.json", json.dumps(offset, indent=2)))
+        for c in _catalog_copies(ws, repo, rnd, asset, rec):
+            add(c)
+    for c in _pool_copies(ws, repo):
+        add(c)
     if stem is not None:
         for suffix in _JOINED_SUFFIXES:
             src = ws / "story" / f"{stem}{suffix}"
             if src.is_file():
                 add(Copy(src, repo / "joined" / f"{stem}{suffix}"))
+        session = session_path(ws, stem)
+        if session.is_file():
+            add(Copy(session, repo / "joined" / f"{stem}.session.json"))
         applied = repo / "joined" / f"{stem}.edits.json"
         if not (ws / "story" / f"{stem}.edits.json").is_file() and applied.is_file():
             add(Copy(applied, applied, remove=True))  # the edits were applied: drop them
@@ -247,7 +330,9 @@ def _rewrite_map(text: str, ws_story: Path) -> str:
     return jm.model_dump_json(indent=2)
 
 
-def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
+def pull_plan(target: str, *, repo: Path | None = None, session: bool = False) -> list[Copy]:
+    """`session`: also overwrite this machine's narration session with the
+    repo's; without it the session is written only when none exists here."""
     repo = repo or data_dir()
     ws = _workspace()
     ws_story = ws / "story"
@@ -305,6 +390,10 @@ def pull_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
                 add(Copy(src, dst, _rewrite_map(src.read_text(encoding="utf-8"), ws_story)))
             else:
                 add(Copy(src, dst))
+        repo_session = repo / "joined" / f"{stem}.session.json"
+        local_session = session_path(ws, stem)
+        if repo_session.is_file() and (session or not local_session.is_file()):
+            add(Copy(repo_session, local_session))
     return [c for c in copies.values() if c.dst.name == "story.stale" or not _same(c)]
 
 
@@ -403,6 +492,12 @@ def _main(argv, *, pushing: bool, repo_factory, out) -> int:
     ap = argparse.ArgumentParser(prog=name, description=f"{name}: sync a story with the data repo")
     ap.add_argument("target", help="a round name, or a joined_<series> stem")
     ap.add_argument("--dry-run", action="store_true", help="list what would be copied")
+    if not pushing:
+        ap.add_argument(
+            "--session",
+            action="store_true",
+            help="also overwrite this machine's narration session with the repo's",
+        )
     args = ap.parse_args(argv)
     try:
         repo = repo_factory(data_dir())
@@ -417,7 +512,8 @@ def _main(argv, *, pushing: bool, repo_factory, out) -> int:
                 )
         else:
             repo.pull_ff()  # plan from the pulled files, not the stale checkout
-        plan = push_plan(args.target) if pushing else pull_plan(args.target)
+        session = False if pushing else args.session
+        plan = push_plan(args.target) if pushing else pull_plan(args.target, session=session)
         base = data_dir() if pushing else _workspace()
         if args.dry_run:
             for c in plan:
