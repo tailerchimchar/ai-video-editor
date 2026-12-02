@@ -52,3 +52,19 @@ changes with the part of the video, the voice stays his own.
 - **Timeline like a normal editor (owner 2026-11-30):** frames and chapters are one video lane; **S** splits whatever is selected (chapter, hook clip, audio region, and since 2026-12-01 a take too: "i can't split my takes row"); a row under the video shows every sound effect (ka-ching, death, whoosh) so he can see where they land. Future effects (gong, skadoosh) go on that row too.
 - **Mute a stretch of game audio (owner 2026-12-01):** "when i highlight a portion of the audio, give me an option to mute that audio like how i can mute the takes". A selected region has a panel: level slider, **mute** / **unmute** (the level is kept), split, delete. Clicking the region still steps the levels.
 - **The SFX row is editable (owner 2026-12-01):** "highlight the sfx and delete / copy and paste… delete redundant… soften it". Join the video with `--sfx narration` (or `story-join --apply-edits <stem> --sfx narration` to switch one over: every round re-renders without the sounds, ~1 min each on the PC): the page owns the sounds. The lane fills itself with one cue per sound the render would have added, exactly where it would have landed; then select, drag, Delete, Ctrl+C / Ctrl+V, volume, mute, play, "add at playhead", "reset to the render's". The narration export mixes the cues after the region levels and before the duck (a muted region keeps its ka-ching; sounds duck under the voice as before). A deleted cue stays deleted after a re-join; a chapter extended later still gets its new ka-ching. Videos joined without the flag keep the sounds baked in and the row read-only. Owner's volumes: ka-ching 0.8, death 0.9, whoosh 1.0 (judge by ear on the first narrated export; the library's `default_volume` is the knob).
+
+## Announcer hook (owner 2026-11-29)
+- References the owner likes: Zekken's cold open (a cut-out sticker of his head on
+  blue graph paper with a red arrow, a stock "sad man" photo, a real photo, then his
+  own mic line with captions, a meme freeze, the logo sting) and Pianta's One Life
+  Hero (a series premise in 12 s that ends on "will he... or will...?", then a
+  champion-grid visual of the stakes).
+- Ours: **10–20 s, a deep trailer-announcer voice** (the owner: "like the EA Sports
+  'it's in the game' guy"; a generic deep announcer, never a clone of a real
+  person), third person ("Noodlz is..."), a challenge with numbers and a
+  "will he... or will he crumble?" ending. Zekken-style funny visuals on top: his
+  own photos as stickers, not other people's memes.
+- First script: the climb to Grandmaster (Master 1200 LP, Challenger at 1950 LP,
+  distracted by Valorant and bowling).
+- Not built yet: the announcer voice track, image / sticker overlays, graph-paper
+  card, LP bar. The hook montage and title already exist ([[Story-join]]).
