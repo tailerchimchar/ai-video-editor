@@ -506,6 +506,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               }}
               onSplit={(atS) => narration.splitTake.mutate({ takeId: selectedTake.id, atS })}
               onDelete={() => narration.removeTake.mutate(selectedTake.id)}
+              onDeselect={() => setSelectedTakeId(null)}
             />
           )}
 

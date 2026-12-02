@@ -25,6 +25,11 @@ export function overRemovedIds(
 export const effectiveStart = (t: Take): number => t.start_s + t.offset_s;
 export const effectiveEnd = (t: Take): number => t.start_s + t.offset_s + t.duration_s;
 
+/** The API refuses a split closer than MIN_TAKE_S to either effective end. */
+export function canSplitAt(t: Take, atS: number): boolean {
+  return atS >= effectiveStart(t) + MIN_TAKE_S - 1e-9 && atS <= effectiveEnd(t) - MIN_TAKE_S + 1e-9;
+}
+
 /** Apply a partial edit: every defined field overwrites the take's. */
 export function applyTakeEdit(t: Take, edit: TakeEdit): Take {
   const defined = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined));

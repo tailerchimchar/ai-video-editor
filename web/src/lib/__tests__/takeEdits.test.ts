@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Take } from "@/types/narration";
 import {
   OVER_REMOVED_NOTE,
+  canSplitAt,
   effectiveEnd,
   effectiveStart,
   nudge,
@@ -127,5 +128,19 @@ describe("overRemovedIds", () => {
     expect(OVER_REMOVED_NOTE).toBe(
       "this take is over footage the re-join removed: move, re-record or delete it",
     );
+  });
+});
+
+describe("canSplitAt", () => {
+  const t = take("a", 14, 10);
+  it("needs 0.3 s on both sides of the cut", () => {
+    expect(canSplitAt(t, 14.2)).toBe(false);
+    expect(canSplitAt(t, 14.3)).toBe(true);
+    expect(canSplitAt(t, 23.7)).toBe(true);
+    expect(canSplitAt(t, 23.8)).toBe(false);
+  });
+  it("follows the nudge", () => {
+    expect(canSplitAt({ ...t, offset_s: 1 }, 14.5)).toBe(false);
+    expect(canSplitAt({ ...t, offset_s: 1 }, 15.5)).toBe(true);
   });
 });
