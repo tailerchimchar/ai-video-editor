@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { AudioContextHandle } from "@/hooks/useAudioContext";
-import { regionLevelAt, scheduleFrom } from "@/lib/mixSchedule";
-import type { NarrationSession } from "@/types/narration";
+import { regionLevelAt, scheduleFrom, scheduleSfxFrom, type SfxTiming } from "@/lib/mixSchedule";
+import type { NarrationSession, SfxCue, SfxSound } from "@/types/narration";
 
 interface Graph {
   gameGain: GainNode;
@@ -52,6 +52,23 @@ interface Options {
   enabled: boolean;
   /** The page's context (so decoded buffers and the graph agree). */
   audio: AudioContextHandle;
+  /** The SFX lane (narration mode): its cues, the decoded sounds and their timings. */
+  sfx?: SfxCue[];
+  sfxBuffers?: Map<string, AudioBuffer>;
+  library?: SfxSound[];
+}
+
+/** What the scheduler needs per sound: its hit and the decoded length. */
+function timings(
+  library: SfxSound[] | undefined,
+  buffers: Map<string, AudioBuffer> | undefined,
+): Map<string, SfxTiming> {
+  const out = new Map<string, SfxTiming>();
+  for (const s of library ?? []) {
+    const buf = buffers?.get(s.kind);
+    if (buf) out.set(s.kind, { hitS: s.hit_s, durationS: buf.duration });
+  }
+  return out;
 }
 
 declare global {
@@ -62,15 +79,26 @@ declare global {
 
 /**
  * Full-mix preview in the browser: the video's own audio through
- * game-gain + ducking, every unmuted take as a scheduled buffer source.
- * An approximation of the export, which stays the reference.
+ * game-gain + ducking, every unmuted take as a scheduled buffer source,
+ * every unmuted sfx cue as one too (after the region gain, before the
+ * duck, like the export). An approximation of the export, which stays
+ * the reference.
  */
-export function useMixPreview({ video, session, buffers, enabled, audio }: Options) {
+export function useMixPreview({
+  video,
+  session,
+  buffers,
+  enabled,
+  audio,
+  sfx,
+  sfxBuffers,
+  library,
+}: Options) {
   const { ctx, ensure } = audio;
 
   // Latest inputs, read by the long-lived listeners.
-  const live = useRef({ session, buffers, enabled });
-  live.current = { session, buffers, enabled };
+  const live = useRef({ session, buffers, enabled, sfx, sfxBuffers, library });
+  live.current = { session, buffers, enabled, sfx, sfxBuffers, library };
   const reschedule = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -119,6 +147,24 @@ export function useMixPreview({ video, session, buffers, enabled, audio }: Optio
         src.start(ctx.currentTime + p.whenS / rate, p.offsetS, p.durationS);
         active.add(src);
         scheduled += 1;
+      }
+      const { sfx: cues, sfxBuffers: sb, library: lib } = live.current;
+      if (!cues?.length || !sb) return;
+      for (const p of scheduleSfxFrom(cues, timings(lib, sb), video.currentTime)) {
+        const buf = sb.get(p.kind);
+        if (!buf) continue;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = rate;
+        const gain = ctx.createGain();
+        gain.gain.value = p.gain;
+        src.connect(gain).connect(g.duckGain);
+        src.onended = () => {
+          active.delete(src);
+          src.disconnect();
+        };
+        src.start(ctx.currentTime + p.whenS / rate, p.offsetS);
+        active.add(src);
       }
     };
     reschedule.current = schedule;
@@ -198,7 +244,25 @@ export function useMixPreview({ video, session, buffers, enabled, audio }: Optio
     const g = graphs.get(video);
     if (g) setBus(ctx, g, enabled);
     reschedule.current();
-  }, [video, ctx, takes, buffers, enabled]);
+  }, [video, ctx, takes, buffers, enabled, sfx, sfxBuffers]);
 
-  return { ctx, ensure };
+  /** One sound on its own, now, through the game bus (the inspector's play). */
+  const playSound = useCallback(
+    (kind: string, volume: number) => {
+      const c = ensure();
+      const buf = live.current.sfxBuffers?.get(kind);
+      if (!buf) return;
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      const gain = c.createGain();
+      gain.gain.value = volume;
+      const g = video ? graphs.get(video) : undefined;
+      src.connect(gain).connect(g && g.duckGain.context === c ? g.duckGain : c.destination);
+      src.onended = () => src.disconnect();
+      src.start();
+    },
+    [ensure, video],
+  );
+
+  return { ctx, ensure, playSound };
 }
