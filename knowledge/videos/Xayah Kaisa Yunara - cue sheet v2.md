@@ -1,7 +1,7 @@
 ---
 tags: [script, story-join, cue-sheet]
 video: story/joined_2026-11-26_xayah-kaisa-yunara.mp4 (v7, announcer intro)
-status: v2 (2026-11-30), replaces the talking points in [[How to destroy lane in 5 minutes - script v1]] (facts there still hold)
+status: superseded by [[Xayah Kaisa Yunara - fact card]] (2026-12-01, owner: "too AI"). Was v2 (2026-11-30), replaced the talking points in [[How to destroy lane in 5 minutes - script v1]] (facts there still hold)
 ---
 # Xayah · Kai'sa · Yunara: cue sheet v2
 
