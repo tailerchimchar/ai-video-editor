@@ -14,6 +14,7 @@ import type {
   GameAudioRegion,
   Marker,
   Peaks,
+  SfxCue,
   Take,
   TakeEdit,
 } from "@/types/narration";
@@ -51,8 +52,17 @@ interface TimelineProps {
   peaks: Peaks | undefined;
   markers: Marker[];
   regions: GameAudioRegion[];
+  selectedRegionId: string | null;
+  onSelectRegion: (id: string | null) => void;
   mix: AudioMix;
   onRegionsChange: (regions: GameAudioRegion[]) => void;
+
+  /**
+   * The SFX lane in narration mode (`SessionView.sfx_mode`): the session's
+   * cues, in mp4 seconds like the takes. Without it the row (editable
+   * chapters only) shows where the render put its sounds, read only.
+   */
+  sfx?: SfxTrackProps;
 
   /** A joined video with a hook block: the hook lane, and the video after it slides. */
   hook?: HookTrackProps;
@@ -64,19 +74,29 @@ interface TimelineProps {
   chapters?: ChapterTrackProps;
 }
 
-function lanesOf(withHook: boolean, chapterLane: boolean): { label: string; height: number }[] {
+export interface SfxTrackProps {
+  cues: SfxCue[];
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onMove: (id: string, atS: number) => void;
+  overRemoved: ReadonlySet<string>;
+}
+
+function lanesOf(
+  withHook: boolean,
+  chapterLane: boolean,
+  sfxLane: boolean,
+): { label: string; height: number }[] {
   const hookLane = withHook ? [{ label: "hook", height: LANE_HEIGHT.hook }] : [];
+  const sfxRow = sfxLane ? [{ label: "sfx", height: LANE_HEIGHT.sfx }] : [];
   // Editable chapters: one video lane (frames under the chapter blocks) and the SFX row.
   const middle = chapterLane
-    ? [
-        ...hookLane,
-        { label: "video", height: LANE_HEIGHT.chapters },
-        { label: "sfx", height: LANE_HEIGHT.sfx },
-      ]
+    ? [...hookLane, { label: "video", height: LANE_HEIGHT.chapters }, ...sfxRow]
     : [
         { label: "frames", height: LANE_HEIGHT.frames },
         ...hookLane,
         { label: "markers", height: LANE_HEIGHT.markers },
+        ...sfxRow,
       ];
   return [
     { label: "", height: LANE_HEIGHT.ruler },
@@ -139,7 +159,8 @@ export function Timeline(props: TimelineProps) {
   // The view also reaches the mp4's end: takes and game audio stay in mp4 seconds.
   const durationS =
     props.durationS > 0 ? Math.max(props.durationS + Math.max(0, shiftS), laneEndS) : 0;
-  const lanes = lanesOf(!!hook, chapterLane);
+  const sfxLane = chapterLane || !!props.sfx;
+  const lanes = lanesOf(!!hook, chapterLane, sfxLane);
   const playheadS = usePlayhead(props.video);
   const { playing } = useVideoClock(props.video);
   const areaRef = useRef<HTMLDivElement>(null);
@@ -264,21 +285,25 @@ export function Timeline(props: TimelineProps) {
   }
   const framesH = chapterLane ? 0 : LANE_HEIGHT.frames;
   const chapterLaneTop = LANE_HEIGHT.ruler + (withHook ? LANE_HEIGHT.hook : 0);
-  const sfx = useMemo(
+  // Baked mode: where the render put its sounds, from the chapter events.
+  // Narration mode: the session's cues (mp4 seconds, like the takes).
+  const sfxProps = props.sfx;
+  const bakedSfx = useMemo(
     () =>
-      chapterLane && chapters
+      !sfxProps && chapterLane && chapters
         ? sfxCues(
             chapters.lay,
             shiftS,
             gameMarkers.map((m) => m.at_s),
-          )
+          ).map((c, i) => ({ id: `baked-${i}`, kind: c.kind, at_s: c.at_s, volume: 1, muted: false }))
         : [],
-    [chapterLane, chapters, shiftS, gameMarkers],
+    [sfxProps, chapterLane, chapters, shiftS, gameMarkers],
   );
   const seekSfx = useMemo(
-    () => (s: number) => seekLane(Math.max(0, s - shiftS)),
-    [seekLane, shiftS],
+    () => (sfxProps ? onSeek : (s: number) => seekLane(Math.max(0, s - shiftS))),
+    [sfxProps, onSeek, seekLane, shiftS],
   );
+  const noSelect = useCallback(() => {}, []);
   const hookPlayheadS = hookView && hookLay ? trackTimeOf(playheadS, hookLay, hookView) : null;
 
   return (
@@ -388,7 +413,19 @@ export function Timeline(props: TimelineProps) {
               ) : (
                 <MarkersLane view={view} markers={markers} shiftS={shiftS} onSeek={seekLane} />
               )}
-              {chapterLane && <SfxLane view={view} cues={sfx} onSeek={seekSfx} />}
+              {sfxLane && (
+                <SfxLane
+                  view={view}
+                  cues={sfxProps ? sfxProps.cues : bakedSfx}
+                  editable={!!sfxProps}
+                  selectedId={sfxProps?.selectedId ?? null}
+                  onSelect={sfxProps?.onSelect ?? noSelect}
+                  onMove={sfxProps?.onMove ?? noSelect}
+                  overRemoved={sfxProps?.overRemoved}
+                  onSeek={seekSfx}
+                  disabled={!!props.disabled}
+                />
+              )}
               <TakesLane
                 view={view}
                 takes={props.takes}
@@ -411,11 +448,8 @@ export function Timeline(props: TimelineProps) {
                 onSeek={props.onSeek}
                 getPlayheadS={getPlayheadS}
                 disabled={!!props.disabled}
-                deselect={!!hook?.selectedId || !!chapters?.selectedId || !!props.selectedTakeId}
-                onSelectRegion={() => {
-                  hook?.onSelect(null);
-                  chapters?.onSelect(null);
-                }}
+                selectedId={props.selectedRegionId}
+                onSelect={props.onSelectRegion}
               />
               {gameMarkers.map((m, i) => {
                 const x = sToPx(view, m.at_s);

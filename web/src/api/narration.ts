@@ -21,6 +21,8 @@ import type {
   Peaks,
   RebaseResult,
   SessionView,
+  SfxCue,
+  SfxSound,
   Storyboard,
   TakeEdit,
   TargetRef,
@@ -110,6 +112,21 @@ export function putGameRegions(
     method: "PUT",
     body: regions,
   });
+}
+
+/** PUT /sfx — replace the SFX lane's cues (narration mode). */
+export function putSfx(target: TargetRef, cues: SfxCue[]): Promise<SessionView> {
+  return request<SessionView>(`${basePath(target)}/sfx`, { method: "PUT", body: cues });
+}
+
+/** DELETE /sfx — back to the render's sounds (the lane is seeded again). */
+export function resetSfx(target: TargetRef): Promise<SessionView> {
+  return request<SessionView>(`${basePath(target)}/sfx`, { method: "DELETE" });
+}
+
+/** GET /narration/sfx-library — the sounds the lane can place. */
+export function getSfxLibrary(): Promise<SfxSound[]> {
+  return request<SfxSound[]>("/api/v1/narration/sfx-library");
 }
 
 /** PUT /camera-regions — replace the camera-override regions. */

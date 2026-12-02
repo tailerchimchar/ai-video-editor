@@ -10,6 +10,8 @@ import { MixPanel } from "@/components/narration/MixPanel";
 import { RecordControls } from "@/components/narration/RecordControls";
 import { StoryboardPanel } from "@/components/narration/StoryboardPanel";
 import { SuggestionsPanel } from "@/components/narration/SuggestionsPanel";
+import { RegionInspector } from "@/components/narration/RegionInspector";
+import { SfxAddRow, SfxBakedNote, SfxInspector } from "@/components/narration/SfxInspector";
 import { TakeInspector } from "@/components/narration/TakeInspector";
 import { Timeline } from "@/components/narration/timeline/Timeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
@@ -31,6 +33,10 @@ import { useMediaDevices } from "@/hooks/useMediaDevices";
 import { useMediaStream } from "@/hooks/useMediaStream";
 import { useMixPreview } from "@/hooks/useMixPreview";
 import { useNarrationSession } from "@/hooks/useNarrationSession";
+import { useSfxBuffers } from "@/hooks/useSfxBuffers";
+import { useSfxKeys } from "@/hooks/useSfxKeys";
+import { useSfxLibrary } from "@/hooks/useSfxLibrary";
+import { addCue, moveCue, patchCue, removeCue, type SfxClip } from "@/lib/sfxEdits";
 import { usePeaks } from "@/hooks/usePeaks";
 import { useStoryboard } from "@/hooks/useStoryboard";
 import { useTakeBuffers } from "@/hooks/useTakeBuffers";
@@ -43,7 +49,13 @@ import { travel } from "@/lib/editHistory";
 import { layout, toClips, type TrackClip } from "@/lib/hookTrack";
 import { clampRegions } from "@/lib/regions";
 import { effectiveStart, overRemovedIds } from "@/lib/takeEdits";
-import type { GameAudioRegion, RebaseResult, SessionView, TargetRef } from "@/types/narration";
+import type {
+  GameAudioRegion,
+  RebaseResult,
+  SessionView,
+  SfxCue,
+  TargetRef,
+} from "@/types/narration";
 
 /**
  * `/narrate/:kind/:key` — record voice (and optionally camera) takes over
@@ -106,9 +118,33 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   const peaks = usePeaks(target);
   const audio = useAudioContext();
   const { buffers, waveforms } = useTakeBuffers(view, audio.ctx);
-  // The full mix (game audio + every take, ducked) plays through Web Audio.
-  useMixPreview({ video, session: view?.session, buffers, enabled: !capture.recording, audio });
+  // The SFX lane (narration mode: the join left the sounds to this page).
+  const sfxMode = view?.sfx_mode ?? "baked";
+  const narrationSfx = sfxMode === "narration";
+  const sfxLibrary = useSfxLibrary(narrationSfx);
+  const sfxBuffers = useSfxBuffers(sfxLibrary.data, audio.ctx);
+  const sessionSfx = view?.session.sfx;
+  const cues = useMemo(() => sessionSfx ?? [], [sessionSfx]);
+  const sfxOverRemovedList = view?.sfx_over_removed;
+  const sfxOverRemoved = useMemo(
+    () => new Set(sfxOverRemovedList ?? []),
+    [sfxOverRemovedList],
+  );
+  // The full mix (game audio + every take and sfx cue, ducked) plays through Web Audio.
+  const { playSound } = useMixPreview({
+    video,
+    session: view?.session,
+    buffers,
+    enabled: !capture.recording,
+    audio,
+    sfx: narrationSfx ? cues : undefined,
+    sfxBuffers,
+    library: sfxLibrary.data,
+  });
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
+  const [selectedSfxId, setSelectedSfxId] = useState<string | null>(null);
+  const sfxClipboard = useRef<SfxClip | null>(null);
 
   // The hook track and the body chapters (joined videos whose map has a hook
   // block), with one undo history for both (D32); one selection on the
@@ -142,26 +178,33 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     () => (hookView ? layout(hookClips, hookView, hookPicks.extra) : null),
     [hookClips, hookView, hookPicks.extra],
   );
+  // One selection on the whole timeline: a take, a hook clip, a chapter, a region or a cue.
+  const clearOthers = (keep: "take" | "hook" | "chapter" | "region" | "sfx") => {
+    if (keep !== "take") setSelectedTakeId(null);
+    if (keep !== "hook") setSelectedHookId(null);
+    if (keep !== "chapter") setSelectedChapterId(null);
+    if (keep !== "region") setSelectedRegionId(null);
+    if (keep !== "sfx") setSelectedSfxId(null);
+  };
   const selectTake = (takeId: string | null) => {
     setSelectedTakeId(takeId);
-    if (takeId) {
-      setSelectedHookId(null);
-      setSelectedChapterId(null);
-    }
+    if (takeId) clearOthers("take");
   };
   const selectHook = (pickId: string | null) => {
     setSelectedHookId(pickId);
-    if (pickId) {
-      setSelectedTakeId(null);
-      setSelectedChapterId(null);
-    }
+    if (pickId) clearOthers("hook");
   };
   const selectChapter = (pieceId: string | null) => {
     setSelectedChapterId(pieceId);
-    if (pieceId) {
-      setSelectedTakeId(null);
-      setSelectedHookId(null);
-    }
+    if (pieceId) clearOthers("chapter");
+  };
+  const selectRegion = (regionId: string | null) => {
+    setSelectedRegionId(regionId);
+    if (regionId) clearOthers("region");
+  };
+  const selectSfx = (cueId: string | null) => {
+    setSelectedSfxId(cueId);
+    if (cueId) clearOthers("sfx");
   };
   const changeHook = (clips: TrackClip[]) => void hookPicks.setPicks(clips);
   const travelHistory = (dir: "undo" | "redo") =>
@@ -169,6 +212,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
       picks: hookPicks.saveStep,
       chapters: chapterEdits.saveStep,
       regions: (value, back) => narration.saveGameRegions.mutate(value, { onError: back }),
+      sfx: (value, back) => narration.saveSfx.mutate(value, { onError: back }),
     });
   useUndoKeys({
     enabled: true,
@@ -225,11 +269,37 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     history.record("regions", clamped);
     narration.saveGameRegions.mutate(clamped);
   };
-  /** A relock moved every region on the server: the history's current step takes the new list. */
-  const recordRelocked = (v: SessionView) => history.record("regions", v.session.game_regions);
+  /** A relock moved every region and cue on the server: the history's current step takes the new lists. */
+  const recordRelocked = (v: SessionView) => {
+    history.recordBoth({ regions: v.session.game_regions, sfx: v.session.sfx ?? [] });
+  };
   const seek = (s: number) => {
     if (video) video.currentTime = s;
   };
+  // The SFX cues are a part of the same history: seeded as loaded, one step per change.
+  const sfxSeeded = useRef(false);
+  useEffect(() => {
+    if (sessionSfx && narrationSfx && !sfxSeeded.current) {
+      sfxSeeded.current = true;
+      history.seed("sfx", sessionSfx);
+    }
+  }, [sessionSfx, narrationSfx, history]);
+  const changeSfx = (next: SfxCue[]) => {
+    history.record("sfx", next);
+    narration.saveSfx.mutate(next);
+  };
+  const getPlayheadS = () => video?.currentTime ?? 0;
+  useSfxKeys({
+    enabled: narrationSfx,
+    recording: capture.recording,
+    selectedId: selectedSfxId,
+    cues,
+    clipboard: sfxClipboard,
+    getPlayheadS,
+    durationS,
+    onChange: changeSfx,
+    onSelect: selectSfx,
+  });
 
   // Record = arm the devices, start the take once the stream is live; the
   // devices are released when the take ends (or permission is refused).
@@ -309,11 +379,16 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     narration.splitTake,
     narration.saveMix,
     narration.saveGameRegions,
+    narration.saveSfx,
+    narration.resetSfx,
     narration.removeTake,
   ];
   const failure = failed.find((m) => m.error)?.error;
   const editError = failure ? (failure as Error).message : null;
   const selectedTake = session.takes.find((t) => t.id === selectedTakeId);
+  const selectedRegion = regions.find((g) => g.id === selectedRegionId);
+  const selectedSfx = narrationSfx ? cues.find((c) => c.id === selectedSfxId) : undefined;
+  const sfxSounds = sfxLibrary.data ?? [];
   const selectedHook = hookLay?.hooks.find((h) => h.clip.id === selectedHookId);
 
   return (
@@ -372,7 +447,20 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             markers={view.markers}
             regions={regions}
             mix={session.mix}
+            selectedRegionId={selectedRegionId}
+            onSelectRegion={selectRegion}
             onRegionsChange={changeRegions}
+            sfx={
+              narrationSfx
+                ? {
+                    cues,
+                    selectedId: selectedSfxId,
+                    onSelect: selectSfx,
+                    onMove: (id, atS) => changeSfx(moveCue(cues, id, atS, durationS)),
+                    overRemoved: sfxOverRemoved,
+                  }
+                : undefined
+            }
             hook={
               hookView && {
                 hook: hookView,
@@ -477,7 +565,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               onClose={() => selectHook(null)}
             />
           )}
-          {hookView && !selectedHook && !selectedTake && (
+          {hookView && !selectedHook && !selectedTake && !selectedRegion && !selectedSfx && (
             <StoryboardPanel
               storyboard={storyboard.data}
               hook={hookView}
@@ -487,6 +575,17 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               chapters={chaptersView}
               onApplyChapters={chapterEdits.editable ? chapterEdits.apply : undefined}
               onRestore={chapterEdits.editable ? chapterEdits.restore : undefined}
+            />
+          )}
+
+          {selectedRegion && (
+            <RegionInspector
+              key={selectedRegion.id}
+              region={selectedRegion}
+              regions={regions}
+              video={video}
+              onChange={changeRegions}
+              onDeselect={() => setSelectedRegionId(null)}
             />
           )}
 
@@ -506,8 +605,38 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               }}
               onSplit={(atS) => narration.splitTake.mutate({ takeId: selectedTake.id, atS })}
               onDelete={() => narration.removeTake.mutate(selectedTake.id)}
+              onDeselect={() => setSelectedTakeId(null)}
             />
           )}
+
+          {narrationSfx && (
+            <SfxAddRow
+              library={sfxLibrary.data}
+              onAdd={(sound) =>
+                changeSfx(addCue(cues, sound.kind, getPlayheadS(), sound.default_volume, durationS))
+              }
+              onReset={() =>
+                narration.resetSfx.mutate(undefined, {
+                  onSuccess: (v) => history.record("sfx", v.session.sfx ?? []),
+                })
+              }
+            />
+          )}
+          {selectedSfx && (
+            <SfxInspector
+              key={selectedSfx.id}
+              cue={selectedSfx}
+              sound={sfxSounds.find((s) => s.kind === selectedSfx.kind)}
+              overRemoved={sfxOverRemoved.has(selectedSfx.id)}
+              onEdit={(patch) => changeSfx(patchCue(cues, selectedSfx.id, patch))}
+              onPlay={() => playSound(selectedSfx.kind, selectedSfx.volume)}
+              onDelete={() => {
+                changeSfx(removeCue(cues, selectedSfx.id));
+                setSelectedSfxId(null);
+              }}
+            />
+          )}
+          {!narrationSfx && chapterEdits.editable && <SfxBakedNote />}
 
           <MixPanel mix={session.mix} onSave={(mix) => narration.saveMix.mutate(mix)} />
 

@@ -84,9 +84,29 @@ class _Region(BaseModel):
 
 
 class GameAudioRegion(_Region):
-    """A stretch of video where the game audio plays at `level`."""
+    """A stretch of video where the game audio plays at `level` (silent while
+    `muted`; the level is kept for the unmute)."""
 
     level: float = Field(..., ge=0.0, le=2.0)
+    muted: bool = False
+
+
+class SfxCue(BaseModel):
+    """One sound effect on the narration page's SFX lane (joined videos
+    whose map says `options.sfx == "narration"`). `at_s` is the video second
+    the sound's *hit* lands on (the bell of the ka-ching, the whoosh's peak);
+    the file's `hit_s` is subtracted at mix time. `anchor`: the chapter (or
+    hook piece) the cue sits over, so a re-join relocks it like a take;
+    `at_game`: a whoosh's game (its round) or "outro", relocked to that
+    piece's new start."""
+
+    id: str = Field(..., pattern=KEY_PATTERN)
+    kind: str
+    at_s: float = Field(..., ge=0.0)
+    volume: float = Field(default=1.0, ge=0.0, le=2.0)
+    muted: bool = False
+    anchor: TakeAnchor | None = None
+    at_game: str | None = None
 
 
 class CameraRegion(_Region):
@@ -151,6 +171,10 @@ class NarrationSession(BaseModel):
     game_regions: list[GameAudioRegion] = []
     camera_regions: list[CameraRegion] = []
     pinned_intro_s: float | None = None
+    # The SFX lane (narration mode only): the cues, and the keys of every
+    # render event ever seeded, so a deleted cue stays deleted after a re-join.
+    sfx: list[SfxCue] = []
+    sfx_seen: list[str] = []
 
 
 class PixelBox(BaseModel):

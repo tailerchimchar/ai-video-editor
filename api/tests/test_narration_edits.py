@@ -136,6 +136,16 @@ def test_shift_session_clamps_at_zero_and_moves_regions():
     assert s.takes[0].start_s == 1.0
 
 
+def test_shift_session_moves_cues():
+    from ai_video_editor.narration.models import SfxCue
+
+    s = NarrationSession(
+        target={"kind": "story", "key": "r1"}, sfx=[SfxCue(id="c", kind="kill", at_s=2.0)]
+    )
+    assert shift_session(s, 3.0).sfx[0].at_s == 5.0
+    assert shift_session(s, -3.0).sfx[0].at_s == 0.0
+
+
 def test_region_requires_end_after_start():
     with pytest.raises(ValueError):
         GameAudioRegion(id="g", start_s=2, end_s=2, level=1)

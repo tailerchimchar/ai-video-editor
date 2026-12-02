@@ -81,12 +81,39 @@ export interface AudioMix {
   duck_release_ms: number;
 }
 
-/** A span where the game audio is scaled by `level`. */
+/** A span where the game audio is scaled by `level` (silent while `muted`; the level is kept). */
 export interface GameAudioRegion {
   id: string;
   start_s: number;
   end_s: number;
   level: number;
+  muted: boolean;
+}
+
+/**
+ * One sound on the SFX lane (narration mode). `at_s` is where the sound's
+ * hit lands; `anchor` / `at_game` are the server's pins for a re-join.
+ */
+export interface SfxCue {
+  id: string;
+  kind: string;
+  at_s: number;
+  /** Linear gain, 0..2. */
+  volume: number;
+  muted: boolean;
+  anchor?: TakeAnchor | null;
+  at_game?: string | null;
+}
+
+/** A library sound the lane can place (`GET /narration/sfx-library`). */
+export interface SfxSound {
+  kind: string;
+  label: string;
+  /** `/workspace/...` static url of the file. */
+  url: string;
+  /** Seconds into the file where the sound should land on its moment. */
+  hit_s: number;
+  default_volume: number;
 }
 
 /** A span where the camera box is overridden. */
@@ -131,6 +158,9 @@ export interface NarrationSession {
   game_regions: GameAudioRegion[];
   camera_regions: CameraRegion[];
   pinned_intro_s: number | null;
+  /** The SFX lane's cues and the render events already seeded (narration mode). */
+  sfx?: SfxCue[];
+  sfx_seen?: string[];
 }
 
 /** A resolved box in output pixels. */
@@ -154,6 +184,10 @@ export interface SessionView {
   game: string;
   /** The video changed since the takes were recorded. */
   stale: boolean;
+  /** "baked": the sounds are in the video (SFX row read only); "narration": the session's lane. */
+  sfx_mode?: "baked" | "narration";
+  /** Cue ids whose footage or piece the current join no longer has. */
+  sfx_over_removed?: string[];
   /** Current camera box (owner overrides applied) for a 1920x1080 frame. */
   camera_px: PixelBox;
   /** Game-profile default box for a 1920x1080 frame. */

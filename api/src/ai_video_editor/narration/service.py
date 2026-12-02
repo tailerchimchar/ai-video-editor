@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pydantic import BaseModel
 
 from ..config import settings
-from . import anchors, targets
+from . import anchors, sfx_service, targets
 from .edits import (
     TakeTooShortError,
     apply_edit,
@@ -34,6 +34,7 @@ from .models import (
     Marker,
     NarrationSession,
     PixelBox,
+    SfxCue,
     Take,
     TakeEdit,
     TargetRef,
@@ -68,18 +69,46 @@ class SessionView(BaseModel):
     # Ids of takes whose anchor no longer resolves in the current join map
     # (their chapter was dropped or that footage trimmed away): drawn red.
     over_removed: list[str] = []
+    # Who owns the sound effects: "baked" (in the video; the SFX row is read
+    # only) or "narration" (the session's `sfx` lane, mixed at export).
+    sfx_mode: str = "baked"
+    # Sfx cue ids whose footage or piece the current join map no longer has.
+    sfx_over_removed: list[str] = []
 
 
 def _current_fingerprint(ref: TargetRef, target: NarrationTarget) -> str:
     return targets.fingerprint(target.video_path(ref.key))
 
 
+def _join_map(ref: TargetRef, target: NarrationTarget):
+    getter = getattr(target, "join_map", None)
+    return getter(ref.key) if getter is not None else None
+
+
 def _anchor_map(ref: TargetRef, target: NarrationTarget):
     """The target's join map when it supports take anchors (v3), else None.
     Targets without `join_map` (or story rounds) never anchor."""
-    getter = getattr(target, "join_map", None)
-    jm = getter(ref.key) if getter is not None else None
+    jm = _join_map(ref, target)
     return jm if anchors.anchors_supported(jm) else None
+
+
+def sfx_mode(ref: TargetRef, target: NarrationTarget) -> str:
+    """ "narration" when the join map hands the sounds to the page, else "baked"."""
+    jm = _join_map(ref, target)
+    return jm.options.sfx if jm is not None else "baked"
+
+
+def _seed_sfx(ref: TargetRef, target: NarrationTarget, session: NarrationSession) -> bool:
+    """In narration mode, add every render event the lane has not seen."""
+    if sfx_mode(ref, target) != "narration":
+        return False
+    jm = _anchor_map(ref, target)
+    if jm is None:
+        return False
+    from ..story.join import whoosh_asset
+
+    plans = sfx_service.load_plans(jm)
+    return sfx_service.seed_session(session, jm, plans, whoosh=whoosh_asset().is_file())
 
 
 def _reanchor(takes: list[Take], jm, before: list[Take] | None = None) -> list[Take]:
@@ -116,11 +145,7 @@ def load_or_create(
     anchor get one from the current map (only while not stale; saved once)."""
     session = store.load(ref)
     if session is None:
-        session = NarrationSession(
-            target=ref,
-            game=target.game(ref.key),
-            video_fingerprint=_current_fingerprint(ref, target),
-        )
+        session = _new_session(ref, target)
         store.save(session)
     elif any(t.anchor is None for t in session.takes) and not is_stale(ref, target, session):
         jm = _anchor_map(ref, target)
@@ -129,7 +154,15 @@ def load_or_create(
             if takes != session.takes:
                 session.takes = takes
                 store.save(session)
+    if _seed_sfx(ref, target, session):
+        store.save(session)
     return session
+
+
+def _new_session(ref: TargetRef, target: NarrationTarget) -> NarrationSession:
+    return NarrationSession(
+        target=ref, game=target.game(ref.key), video_fingerprint=_current_fingerprint(ref, target)
+    )
 
 
 def is_stale(ref: TargetRef, target: NarrationTarget, session: NarrationSession) -> bool:
@@ -196,7 +229,18 @@ def build_view(
         suggested_shift_s=_suggested_shift(ref, target, session),
         markers=sorted(target.markers(ref.key) + load_cues(store, ref), key=lambda m: m.at_s),
         over_removed=_over_removed(ref, target, session),
+        sfx_mode=sfx_mode(ref, target),
+        sfx_over_removed=_sfx_over_removed(ref, target, session),
     )
+
+
+def _sfx_over_removed(
+    ref: TargetRef, target: NarrationTarget, session: NarrationSession
+) -> list[str]:
+    if not session.sfx:
+        return []
+    jm = _anchor_map(ref, target)
+    return [] if jm is None else sfx_service.over_removed(session.sfx, jm)
 
 
 def _over_removed(ref: TargetRef, target: NarrationTarget, session: NarrationSession) -> list[str]:
@@ -342,6 +386,42 @@ def set_game_regions(
     return session
 
 
+def set_sfx(
+    ref: TargetRef,
+    target: NarrationTarget,
+    store: NarrationStore,
+    cues: list[SfxCue],
+) -> NarrationSession:
+    """Replace the SFX lane (narration mode only). New or moved cues get the
+    anchor of their second; render events the lane has not seen yet are
+    added on top (a re-join the page has not refetched). Raises ValueError
+    in baked mode or on a kind the library has no sound for."""
+    if sfx_mode(ref, target) != "narration":
+        raise ValueError("the sounds are baked into this video: re-join with --sfx narration")
+    unknown = sorted({c.kind for c in cues} - sfx_service.KINDS)
+    if unknown:
+        raise ValueError(f"unknown sfx kind(s): {', '.join(unknown)}")
+    # load without seeding: a cue seeded here and then replaced would burn its key
+    session = store.load(ref) or _new_session(ref, target)
+    cues = sorted(cues, key=lambda c: c.at_s)
+    jm = _anchor_map(ref, target)
+    session.sfx = sfx_service.reanchor(cues, jm, session.sfx) if jm is not None else cues
+    _seed_sfx(ref, target, session)
+    store.save(session)
+    return session
+
+
+def reset_sfx(ref: TargetRef, target: NarrationTarget, store: NarrationStore) -> NarrationSession:
+    """Back to the render's sounds: forget every cue and every seen event, then
+    seed again (narration mode)."""
+    session = load_or_create(ref, target, store)
+    session.sfx = []
+    session.sfx_seen = []
+    _seed_sfx(ref, target, session)
+    store.save(session)
+    return session
+
+
 def set_camera_regions(
     ref: TargetRef,
     target: NarrationTarget,
@@ -386,7 +466,11 @@ def relock(
                 t.model_copy(update={"start_s": start, "anchor": anchors.anchor_at(jm, start)})
             )
         session.takes = _reanchor(takes, jm)
+        # cues: anchored ones follow their footage, whooshes their game; the
+        # rest already moved with `shift_session`
+        session.sfx, _ = sfx_service.relock_cues(session.sfx, jm, 0.0)
     session.video_fingerprint = _current_fingerprint(ref, target)
     session.pinned_intro_s = target.intro_s(ref.key)
+    _seed_sfx(ref, target, session)  # events new to this join get their cue
     store.save(session)
     return session

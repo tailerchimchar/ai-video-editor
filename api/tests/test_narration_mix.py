@@ -8,7 +8,7 @@ import pytest
 
 from ai_video_editor.config import settings
 from ai_video_editor.narration.camera_windows import CameraWindow
-from ai_video_editor.narration.mix import TakeInput, export_cmd
+from ai_video_editor.narration.mix import SfxInput, TakeInput, export_cmd
 from ai_video_editor.narration.models import AudioMix, GameAudioRegion, PixelBox
 
 VIDEO = Path("story.mp4")
@@ -208,3 +208,59 @@ def test_window_trim_uses_media_in():
     wins = [_win(take, 1, 15.0, 20.0)]
     fc = _graph(export_cmd(VIDEO, [take], OUT, mix=AudioMix(), camera_windows=wins))
     assert "trim=start=7.0:end=12.0" in fc
+
+
+def test_muted_region_is_silent():
+    regions = [GameAudioRegion(id="r1", start_s=5, end_s=9, level=0.5, muted=True)]
+    fc = _graph(
+        export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), game_regions=regions)
+    )
+    assert "volume=0:enable='between(t,5.0,9.0)'" in fc
+    assert "volume=0.5:enable" not in fc
+
+
+# --- sfx cues (spec-narrate-sfx-lane §6.3.7) ---
+
+
+def _sfx(name: str, at: float, hit: float = 0.0, vol: float = 1.0) -> SfxInput:
+    return SfxInput(path=Path(name), at_s=at, hit_s=hit, volume=vol)
+
+
+def test_graph_unchanged_without_sfx():
+    cmd = export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix())
+    fc = _graph(cmd)
+    assert "[game0]" not in fc and "[s1]" not in fc
+    assert cmd == export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), sfx=())
+
+
+def test_sfx_input_order_and_delay():
+    takes = [_take("a.webm", 1.0, 2.0)]
+    cmd = export_cmd(VIDEO, takes, OUT, mix=AudioMix(), sfx=[_sfx("k.wav", 10.0, 0.12, 0.8)])
+    assert _inputs(cmd) == ["story.mp4", "a.webm", "k.wav"]
+    fc = _graph(cmd)
+    assert "[2:a]adelay=9880|9880,volume=0.8,aformat=channel_layouts=stereo[s1]" in fc
+
+
+def test_sfx_after_region_levels():
+    regions = [GameAudioRegion(id="r1", start_s=5, end_s=9, level=0.5, muted=True)]
+    cmd = export_cmd(
+        VIDEO,
+        [_take("a.webm", 1.0, 2.0)],
+        OUT,
+        mix=AudioMix(),
+        game_regions=regions,
+        sfx=[_sfx("k.wav", 6.0)],
+    )
+    fc = _graph(cmd)
+    assert "[0:a]volume=1.0,volume=0:enable='between(t,5.0,9.0)'[game0]" in fc
+    assert "[game0][s1]amix=inputs=2:normalize=0:duration=first[game]" in fc
+    assert "[game][keyp]sidechaincompress" in fc
+
+
+def test_sfx_negative_delay_clamps():
+    fc = _graph(
+        export_cmd(
+            VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), sfx=[_sfx("k.wav", 0.05, 0.2)]
+        )
+    )
+    assert "adelay=0|0,volume=1.0" in fc

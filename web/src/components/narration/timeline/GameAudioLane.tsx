@@ -22,10 +22,9 @@ interface GameAudioLaneProps {
   getPlayheadS: () => number;
   /** While recording: no keys. */
   disabled?: boolean;
-  /** Something else on the timeline got selected: drop the region selection. */
-  deselect?: boolean;
-  /** A region got selected. */
-  onSelectRegion?: () => void;
+  /** The page owns the selection (one selection on the whole timeline). */
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
 }
 
 type DragKind = "create" | "head" | "tail" | "press";
@@ -75,18 +74,9 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<Drag | null>(null);
   const [draft, setDraft] = useState<GameAudioRegion[] | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { selectedId } = props;
   const shown = draft ?? regions;
-  // One selection on the timeline: something else selected clears ours, and
-  // selecting a region tells the timeline (so one Delete removes one thing).
-  const { deselect, onSelectRegion } = props;
-  useEffect(() => {
-    if (deselect) setSelectedId(null);
-  }, [deselect]);
-  const selectRegion = (id: string) => {
-    setSelectedId(id);
-    onSelectRegion?.();
-  };
+  const selectRegion = (id: string | null) => props.onSelect(id);
 
   // The API's peaks are absolute; scale so the loudest moment fills the lane.
   const normalised = useMemo(() => {
@@ -129,11 +119,11 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
       const action = editKeyOf(e, !!p.disabled);
       if (!action) return;
       if (action === "escape") {
-        setSelectedId(null);
+        p.onSelect(null);
       } else if (action === "delete") {
         e.preventDefault();
         p.onRegionsChange(p.regions.filter((r) => r.id !== selectedId));
-        setSelectedId(null);
+        p.onSelect(null);
       } else if (action === "split") {
         const next = splitRegion(p.regions, selectedId, p.getPlayheadS(), newRegionId);
         if (next) p.onRegionsChange(next);
@@ -169,6 +159,7 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
         start_s: Math.min(d.anchorS, s),
         end_s: Math.max(d.anchorS, s),
         level: NEW_LEVEL,
+        muted: false,
       };
       return [...regions, r];
     }
@@ -208,7 +199,7 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
       return;
     }
     if (!d.regionId) {
-      setSelectedId(null);
+      selectRegion(null);
       props.onSeek(d.anchorS);
       return;
     }
@@ -246,15 +237,16 @@ export const GameAudioLane = memo(function GameAudioLane(props: GameAudioLanePro
           <div
             key={r.id}
             data-region-id={r.id}
-            title={`game audio ${Math.round(r.level * 100)}% · click for the next level, Delete removes`}
+            title={`game audio ${r.muted ? "muted" : `${Math.round(r.level * 100)}%`} · click for the next level, Delete removes`}
             className={cn(
               "absolute inset-y-0 cursor-pointer border-x border-warn bg-warn-glow",
               selected && "z-10 outline outline-1 outline-warn",
+              r.muted && "opacity-60",
             )}
             style={{ left, width: Math.max(2, width) }}
           >
             <span className="pointer-events-none absolute left-1.5 top-0.5 font-mono text-[10px] text-warn">
-              {Math.round(r.level * 100)}%
+              {r.muted ? "muted" : `${Math.round(r.level * 100)}%`}
             </span>
             {width >= 12 && (
               <>

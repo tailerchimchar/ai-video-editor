@@ -12,6 +12,9 @@
     PUT    /narration/{kind}/{key}/mix              ducking and gains
     PUT    /narration/{kind}/{key}/game-regions     per-stretch game audio level
     PUT    /narration/{kind}/{key}/camera-regions   per-stretch camera box
+    PUT    /narration/{kind}/{key}/sfx              the SFX lane's cues (narration mode)
+    DELETE /narration/{kind}/{key}/sfx              back to the render's sounds
+    GET    /narration/sfx-library                   the sounds the lane can place
     POST   /narration/{kind}/{key}/relock           accept the current video as the takes' video
     POST   /narration/{kind}/{key}/export           background job -> narrated.mp4
     GET    /narration/{kind}/{key}/hook             the hook track (edits if any, else rendered)
@@ -47,7 +50,7 @@ from ..database import get_db
 from ..edits import _run_ffmpeg
 from ..jobs import finish_job
 from ..models import RankResponse
-from ..narration import chapter_service, hook_service, service, strips, targets
+from ..narration import chapter_service, hook_service, service, sfx_service, strips, targets
 from ..narration.edits import OverlapError, TakeTooShortError
 from ..narration.export import export_narration, probe_frame_size
 from ..narration.models import (
@@ -60,6 +63,7 @@ from ..narration.models import (
     Marker,
     NarrationSession,
     Peaks,
+    SfxCue,
     Take,
     TakeEdit,
     TargetRef,
@@ -161,6 +165,12 @@ def _view(
     return service.build_view(ref, target, store, session)
 
 
+# -- sfx library (no target) --------------------------------------------
+@router.get("/sfx-library", response_model=list[sfx_service.SfxSound])
+async def get_sfx_library() -> list[sfx_service.SfxSound]:
+    return sfx_service.library()
+
+
 # -- session ------------------------------------------------------------
 @router.get("/{kind}/{key}", response_model=SessionView)
 async def get_session(
@@ -206,6 +216,22 @@ async def put_camera_regions(
     except OverlapError as exc:
         raise HTTPException(422, str(exc)) from exc
     return _view(ref, target, store, session)
+
+
+@router.put("/{kind}/{key}/sfx", response_model=SessionView)
+async def put_sfx(
+    body: list[SfxCue], ref: RefDep, target: TargetDep, store: StoreDep
+) -> SessionView:
+    try:
+        session = service.set_sfx(ref, target, store, body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return _view(ref, target, store, session)
+
+
+@router.delete("/{kind}/{key}/sfx", response_model=SessionView)
+async def delete_sfx(ref: RefDep, target: TargetDep, store: StoreDep) -> SessionView:
+    return _view(ref, target, store, service.reset_sfx(ref, target, store))
 
 
 class RelockBody(BaseModel):

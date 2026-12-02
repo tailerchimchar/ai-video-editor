@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from ai_video_editor.config import settings
 from ai_video_editor.story import render
-from ai_video_editor.story.planner import Chapter
+from ai_video_editor.story.planner import Chapter, StoryPlan
 
 
 @pytest.fixture
@@ -74,3 +75,41 @@ def test_no_entries_returns_part_unchanged(sfx_seams, tmp_path):
 def test_death_default_settings():
     assert settings.story_death_sfx is True
     assert settings.story_death_sfx_volume == 0.9
+
+
+@pytest.fixture
+def story_seams(monkeypatch):
+    """render_story without ffmpeg: parts and the concat are stubbed."""
+
+    def run(cmd, timeout):
+        Path(cmd[-1]).write_bytes(b"x")
+        return True, None
+
+    def concat(parts, out_path):
+        Path(out_path).write_bytes(b"x")
+        return True, None
+
+    monkeypatch.setattr(render, "_run_ffmpeg", run)
+    monkeypatch.setattr(render, "_concat", concat)
+    monkeypatch.setattr(render, "level_audio", lambda story: None)
+    monkeypatch.setattr(render, "_probe_audio_count", lambda p: 1)
+
+
+def _story_plan() -> StoryPlan:
+    return StoryPlan(
+        asset_id="a1", chapters=[_ch([110.0])], total_s=30.0, mic_stream=None, audio="mixed"
+    )
+
+
+def test_sfx_false_skips_mix_and_marks_plan(sfx_seams, story_seams, tmp_path):
+    out_dir = tmp_path / "out"
+    render.render_story("src.mp4", _story_plan(), out_dir, cards=False, sfx=False)
+    assert sfx_seams == []
+    assert json.loads((out_dir / "story.json").read_text(encoding="utf-8"))["sfx_baked"] is False
+
+
+def test_sfx_default_mixes_and_marks_plan(sfx_seams, story_seams, tmp_path):
+    out_dir = tmp_path / "out"
+    render.render_story("src.mp4", _story_plan(), out_dir, cards=False)
+    assert len(sfx_seams) == 1
+    assert json.loads((out_dir / "story.json").read_text(encoding="utf-8"))["sfx_baked"] is True

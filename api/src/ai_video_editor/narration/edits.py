@@ -103,7 +103,7 @@ def punch_in(takes: list[Take], new: Take, new_id: Callable[[], str]) -> list[Ta
 
 
 def shift_session(session: NarrationSession, shift_s: float) -> NarrationSession:
-    """Move every take and region by `shift_s`, clamping at 0 (relock).
+    """Move every take, region and sfx cue by `shift_s`, clamping at 0 (relock).
 
     A take's effective start (`start_s + offset_s`) is clamped too: when a
     negative shift would put it before 0, `start_s` is raised so it lands on 0
@@ -126,11 +126,15 @@ def shift_session(session: NarrationSession, shift_s: float) -> NarrationSession
             )
         return out
 
+    cues = [
+        c.model_copy(update={"at_s": round(max(0.0, c.at_s + shift_s), 3)}) for c in session.sfx
+    ]
     return session.model_copy(
         update={
             "takes": takes,
             "game_regions": _shift(session.game_regions),
             "camera_regions": _shift(session.camera_regions),
+            "sfx": cues,
         }
     )
 

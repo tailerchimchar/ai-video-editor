@@ -219,6 +219,7 @@ def test_apply_edits_reorders_and_passes_offsets(ws):
     assert second.end_s == 2.0 and second.mode == "play"
     assert kw["subscribe_after"] == 2 and kw["outro"] is True
     assert kw["music_start_s"] == 3.0 and kw["title"] == "Series" and kw["hook_title"] == "T"
+    assert kw["sfx"] == "baked"
     assert r.renders == []  # 125 + 2 is inside the chapter (130)
 
 
@@ -236,7 +237,7 @@ def test_apply_edits_extends_the_chapter_once_and_renders_that_round(ws):
     assert isinstance(ext, Extend) and ext.source == "clip_edit"
     assert ext.before_s == 4.0 and ext.after_s == 5.0  # 96..135 vs 100..130
     assert ext.at == 105.0  # game clock of the midpoint (115 - 10)
-    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
     assert load_requests(ws / "story" / R2).requests == []
     plan = _plan("a1")  # the re-render grew the chapter
     plan.chapters[0] = plan.chapters[0].model_copy(update={"start_s": 96.0, "end_s": 135.0})
@@ -247,7 +248,7 @@ def test_apply_edits_extends_the_chapter_once_and_renders_that_round(ws):
     r2.run()
     [ext2] = load_requests(ws / "story" / R1).requests
     assert ext2.before_s == 5.0 and ext2.after_s == 5.0
-    assert r2.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r2.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
 
 
 def test_apply_edits_keeps_other_requests_and_drops_stale_managed_ones(ws):
@@ -266,7 +267,7 @@ def test_apply_edits_keeps_other_requests_and_drops_stale_managed_ones(ws):
     r = Rec()
     r.run()
     assert [type(x).__name__ for x in load_requests(d).requests] == ["Drop"]
-    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
 
 
 def test_apply_edits_skips_unknown_chapters_and_says_so(ws):
@@ -478,8 +479,8 @@ def test_apply_renders_missing_rounds_first(ws):
     r = Rec()
     r.run()
     assert r.renders == [
-        {"asset_id": "a1", "round": R1, "plays": True},
-        {"asset_id": "a2", "round": R2, "plays": True},
+        {"asset_id": "a1", "round": R1, "plays": True, "sfx": True},
+        {"asset_id": "a2", "round": R2, "plays": True, "sfx": True},
     ]
     assert f"rendering {R1} (no story.mp4 on this machine)" in r.said
     assert f"rendering {R2} (no story.mp4 on this machine)" in r.said
@@ -650,7 +651,7 @@ def test_apply_writes_one_cut_per_changed_chapter_and_renders_once(ws3):
     assert cut.windows == [(190.0, 205.0), (205.0, 220.0)]
     assert cut.split_from == f"{R1}:p2"
     assert load_requests(ws3 / "story" / R2).requests == []
-    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
     plan = _load_plan(R1)
     assert [(c.title, c.start_s, c.end_s, c.play_id) for c in plan.chapters[1:]] == [
         ("b", 200.0, 215.0, "p2"),
@@ -671,7 +672,7 @@ def test_apply_replaces_the_cut_on_the_next_run(ws3):
     _run(ws3, r)
     [cut] = load_requests(ws3 / "story" / R1).requests
     assert cut.at == 205.0 and cut.windows == [(205.0, 220.0)]  # composed, never stacked
-    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
     assert [(c.start_s, c.end_s) for c in _load_plan(R1).chapters] == [
         (100.0, 130.0),
         (215.0, 230.0),
@@ -753,7 +754,7 @@ def test_apply_widens_the_cut_piece_for_a_hook_extend(ws3):
     reqs = load_requests(ws3 / "story" / R1).requests
     assert [type(x).__name__ for x in reqs] == ["Cut"]  # no Extend: the cut covers it
     assert reqs[0].windows == [(90.0, 98.0), (98.0, 125.0)]
-    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True}]
+    assert r.renders == [{"asset_id": "a1", "round": R1, "plays": True, "sfx": True}]
 
 
 def test_apply_hook_extend_and_chapter_cut_in_one_round(ws3):
@@ -791,3 +792,31 @@ def test_apply_edits_refuses_a_missing_intro(ws):
     _edits(ws, [])
     with pytest.raises(StoryRenderError, match="intro video missing on this machine"):
         Rec().run(force=True)
+
+
+def _set_map_sfx(root: Path, sfx: str) -> None:
+    jm = _map(root)
+    jm.options.sfx = sfx
+    (root / "story" / f"{STEM}.join.json").write_text(jm.model_dump_json(), encoding="utf-8")
+
+
+def test_rerenders_rounds_whose_sfx_disagrees(ws):
+    _set_map_sfx(ws, "narration")
+    _edits(ws, [EditPick(id="A", chapter_id=f"{R1}:p1"), EditPick(id="B", chapter_id=f"{R2}:p1")])
+    r = Rec()
+    r.run()
+    assert sorted(x["round"] for x in r.renders) == sorted([R1, R2])
+    assert all(x["sfx"] is False for x in r.renders)
+    [(_, _, kw)] = r.joins
+    assert kw["sfx"] == "narration"
+    assert any("without the baked sounds" in m for m in r.said)
+
+
+def test_sfx_flag_without_edits_file_uses_fresh_edits(ws):
+    r = Rec()
+    r.run(sfx="narration")
+    assert sorted(x["round"] for x in r.renders) == sorted([R1, R2])
+    [(rounds, _, kw)] = r.joins
+    assert rounds == [R1, R2] and kw["sfx"] == "narration"
+    assert [p.id for p in kw["hook"]] == ["A", "B"]  # the map's own picks, unchanged
+    assert load_edits(STEM) is None

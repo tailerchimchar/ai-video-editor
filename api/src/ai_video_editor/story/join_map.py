@@ -122,6 +122,10 @@ class JoinOptions(BaseModel):
     # a ready-made cold open played instead of the montage hook (WORKSPACE-relative
     # when it lives there, so the laptop and the PC resolve the same file)
     intro: str | None = None
+    # who owns the sound effects: "baked" = the story render mixed the ka-ching /
+    # death sounds and the join the whoosh; "narration" = none of them are in the
+    # video, the narration page's SFX lane adds them at export
+    sfx: Literal["baked", "narration"] = "baked"
 
 
 class JoinMap(BaseModel):

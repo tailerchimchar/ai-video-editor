@@ -172,6 +172,9 @@ class JoinBody(BaseModel):
     intro: str | None = None
     apply_edits: str | None = None  # joined stem: re-join from its hook edits
     force_edits: bool = False
+    # who owns the sounds: "baked" (in the video) or "narration" (the narrate
+    # page's SFX lane); None = the map's (apply_edits) or baked (a new join)
+    sfx: Literal["baked", "narration"] | None = None
 
 
 async def _run_join_job(job_id: str, body: JoinBody) -> None:
@@ -180,7 +183,9 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
         await db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
         await db.commit()
         if body.apply_edits:
-            out = await asyncio.to_thread(apply_edits, body.apply_edits, force=body.force_edits)
+            out = await asyncio.to_thread(
+                apply_edits, body.apply_edits, force=body.force_edits, sfx=body.sfx
+            )
             await finish_job(db, job_id, output_path=str(out), job_type="story_join")
             return
         out = await asyncio.to_thread(
@@ -194,6 +199,7 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
             outro=body.outro,
             music_start_s=body.music_start_s,
             intro=intro_path(body.intro) if body.intro else None,
+            sfx=body.sfx or "baked",
         )
         await finish_job(db, job_id, output_path=str(out), job_type="story_join")
     except Exception as exc:
@@ -213,7 +219,7 @@ async def join(body: JoinBody) -> RankResponse:
         given = [
             f
             for f in JoinBody.model_fields
-            if f not in ("apply_edits", "force_edits", "rounds")
+            if f not in ("apply_edits", "force_edits", "rounds", "sfx")
             and getattr(body, f) != getattr(defaults, f)
         ]
         if given:

@@ -112,10 +112,10 @@ def _rebased(
     return round(base_s - lo, 3), round(hi - base_e, 3)
 
 
-def _render_plan(render, rnd: str, plan: StoryPlan) -> None:
+def _render_plan(render, rnd: str, plan: StoryPlan, *, sfx: bool = True) -> None:
     # stories cut from plays keep their play ids only when re-rendered from plays
     plays = True if any(c.play_id for c in plan.chapters) else None
-    render(asset_id=plan.asset_id, round=rnd, plays=plays)
+    render(asset_id=plan.asset_id, round=rnd, plays=plays, sfx=sfx)
 
 
 def _check_chapter_edits(jm: JoinMap, edits: HookEdits) -> dict[str, list[ChapterPiece]]:
@@ -275,8 +275,13 @@ def apply_edits(
     say: Callable[[str], None] = print,
     render=None,
     join=None,
+    sfx: str | None = None,
 ) -> Path:
+    """`sfx` ("baked" | "narration") switches the join's sound ownership for
+    this apply (the new map records it); None keeps the map's. Given without
+    an edits file, the map's own picks are re-joined as they are."""
     from .cli import render_round
+    from .hook_edits import fresh_edits
     from .join import _load_plan, default_out, intro_path, join_stories, story_path
 
     render = render or render_round
@@ -285,8 +290,12 @@ def apply_edits(
     jm = _load_map(video_stem)
     assert jm.hook is not None
     edits = load_edits(video_stem)
+    if edits is None and sfx is not None:
+        edits = fresh_edits(jm, video_stem)
     if edits is None:
         raise StoryRenderError("no edits file")
+    wanted_sfx = sfx or jm.options.sfx
+    wanted_baked = wanted_sfx == "baked"
     digest = base_digest(jm.hook, jm)
     if edits.base_digest != digest and not force:
         raise StoryRenderError(
@@ -379,14 +388,17 @@ def apply_edits(
             say(f"rendering {rnd} (no story.mp4 on this machine)")
         elif marker.is_file():
             say(f"rendering {rnd} (plan changed since the last render on this machine)")
+        elif plans.setdefault(rnd, _load_plan(rnd)).sfx_baked != wanted_baked:
+            how = "with" if wanted_baked else "without"
+            say(f"re-rendering {rnd} ({how} the baked sounds)")
         else:
             continue
-        _render_plan(render, rnd, _load_plan(rnd))
+        _render_plan(render, rnd, _load_plan(rnd), sfx=wanted_baked)
         marker.unlink(missing_ok=True)
         plans[rnd] = _load_plan(rnd)  # the render rewrote story.json
     for rnd in touched:
         say(f"re-rendering {rnd} for the edited clips and chapters")
-        _render_plan(render, rnd, plans[rnd])
+        _render_plan(render, rnd, plans[rnd], sfx=wanted_baked)
         (story_path(rnd).parent / "story.stale").unlink(missing_ok=True)
         plans[rnd] = _load_plan(rnd)
 
@@ -432,6 +444,7 @@ def apply_edits(
         hook_title=edits.hook.title if edits.hook.title is not None else jm.hook.title,
         outro=jm.options.outro,
         music_start_s=jm.options.music_start_s,
+        sfx=wanted_sfx,
         **({"intro": intro} if intro is not None else {}),
     )
     delete_edits(video_stem)

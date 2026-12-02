@@ -7,7 +7,9 @@ import {
   putCameraRegions,
   putGameRegions,
   putMix,
+  putSfx,
   relock,
+  resetSfx,
   splitTake,
   startExport,
   uploadTake,
@@ -20,6 +22,7 @@ import type {
   GameAudioRegion,
   NarrationSession,
   SessionView,
+  SfxCue,
   TakeEdit,
   TargetRef,
   UploadTakeArgs,
@@ -125,6 +128,19 @@ export function useNarrationSession(target: TargetRef) {
     onSuccess: setView,
   });
 
+  /** Optimistic like the regions: a moved cue stays put while it saves. */
+  const saveSfx = useMutation({
+    mutationFn: (cues: SfxCue[]) => putSfx(target, cues),
+    onMutate: (cues) => optimistic((s) => ({ ...s, sfx: cues })),
+    onError: rollback,
+    onSuccess: setView,
+  });
+
+  const resetSfxLane = useMutation({
+    mutationFn: () => resetSfx(target),
+    onSuccess: setView,
+  });
+
   const exportVideo = useMutation({
     mutationFn: (force: boolean = false) => startExport(target, force),
   });
@@ -141,6 +157,8 @@ export function useNarrationSession(target: TargetRef) {
     saveMix,
     saveGameRegions,
     saveCameraRegions,
+    saveSfx,
+    resetSfx: resetSfxLane,
     exportVideo,
   };
 }

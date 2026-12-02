@@ -35,3 +35,7 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - Footage an extend adds is not in the mp4 yet: the lane hatches it ("renders on apply") and the preview holds the last frame there.
 - Takes follow their chapter after a re-join; a take over footage that was removed turns red. After an unrelated re-join, "rebase" keeps the edits that still fit and lists the rest.
 - Same loop as the hook: edit on the PC, `story-join --apply-edits <stem>`, `story-push <stem>`. Needs a map joined on this code (v3); an older map shows the chapters read-only.
+
+## Who owns the sounds (owner 2026-12-01)
+- `--sfx baked` (default): the story render mixes the ka-ching / death sounds into each chapter and the join adds the whoosh; the narrate page's sfx row is read-only.
+- `--sfx narration`: none of them are in the video; the narrate page's SFX lane owns them (see [[Narration]]) and the narration export mixes them in. Each round's `story.json` remembers how it was rendered (`sfx_baked`), so `--apply-edits` re-renders any round that disagrees with the map and nothing is doubled or lost. `story-join --apply-edits <stem> --sfx narration` switches an existing video over, with or without pending edits (no edits file = the map's own picks re-joined as they are). MCP: `story_join(sfx=...)`. The map records it in `options.sfx`; it travels with story-push like the other options.

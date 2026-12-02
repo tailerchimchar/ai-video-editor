@@ -186,3 +186,15 @@ describe("game-audio regions are a part of the one history", () => {
     expect(step?.changed).toEqual({ picks: [clip("a", 3)] });
   });
 });
+
+describe("sfx part", () => {
+  it("records its own step and names only sfx as changed", () => {
+    const h = createEditHistory<TrackClip[], Chapters, unknown[], { id: string }[]>();
+    h.seed("picks", []);
+    h.seed("sfx", [{ id: "a" }]);
+    h.record("sfx", [{ id: "a" }, { id: "b" }]);
+    const step = h.undo();
+    expect(step?.changed).toEqual({ sfx: [{ id: "a" }] });
+    expect(h.redo()?.changed).toEqual({ sfx: [{ id: "a" }, { id: "b" }] });
+  });
+});
