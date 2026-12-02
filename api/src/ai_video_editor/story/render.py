@@ -716,8 +716,12 @@ def render_story(
     out_dir = Path(out_dir)
     parts_dir = out_dir / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
-    plan = plan.model_copy(update={"sfx_baked": sfx})
-    (out_dir / "story.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+    plan_file = out_dir / "story.json"
+    # `sfx_baked` describes story.mp4: until this render finishes, the file on
+    # disk is still the old one, so the flag written now is the old one too
+    # (a render that dies leaves the truth; the next apply-edits re-renders).
+    plan = plan.model_copy(update={"sfx_baked": _previous_sfx_baked(plan_file, plan)})
+    plan_file.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
 
     audio_count = _probe_audio_count(asset_path)  # probed once for every chapter
     has_audio = audio_count != 0
@@ -771,6 +775,17 @@ def render_story(
     if not ok:
         raise StoryRenderError(f"concat failed: {err}")
     level_audio(story)
+    plan = plan.model_copy(update={"sfx_baked": sfx})
+    plan_file.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
     if review:
         _review(story, plan, out_dir)
     return story
+
+
+def _previous_sfx_baked(plan_file: Path, plan: StoryPlan) -> bool:
+    """How the story.mp4 next to `plan_file` was rendered, from the plan
+    written with it; the incoming plan's flag when there is none."""
+    try:
+        return bool(json.loads(plan_file.read_text(encoding="utf-8")).get("sfx_baked", True))
+    except (OSError, ValueError, AttributeError):
+        return plan.sfx_baked

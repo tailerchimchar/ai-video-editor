@@ -113,3 +113,15 @@ def test_sfx_default_mixes_and_marks_plan(sfx_seams, story_seams, tmp_path):
     render.render_story("src.mp4", _story_plan(), out_dir, cards=False)
     assert len(sfx_seams) == 1
     assert json.loads((out_dir / "story.json").read_text(encoding="utf-8"))["sfx_baked"] is True
+
+
+def test_failed_render_keeps_the_previous_sfx_baked(sfx_seams, story_seams, monkeypatch, tmp_path):
+    """story.json must only say "without the sounds" once story.mp4 really is:
+    a render that dies (an ffmpeg timeout while the owner games) leaves the
+    old flag, so the next apply-edits still re-renders the round."""
+    out_dir = tmp_path / "out"
+    render.render_story("src.mp4", _story_plan(), out_dir, cards=False)  # baked, succeeded
+    monkeypatch.setattr(render, "_run_ffmpeg", lambda cmd, timeout: (False, "timed out"))
+    with pytest.raises(render.StoryRenderError):
+        render.render_story("src.mp4", _story_plan(), out_dir, cards=False, sfx=False)
+    assert json.loads((out_dir / "story.json").read_text(encoding="utf-8"))["sfx_baked"] is True
