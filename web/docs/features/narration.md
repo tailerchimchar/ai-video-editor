@@ -37,13 +37,35 @@ Kinds:
      restores trimmed audio, up to the end of the recording);
    - the **take** panel on the right: gain, **mute** (a muted take is grey
      and left out of the export), **split at playhead** (playhead inside the
-     take), the nudge with **reset**, **delete**.
+     take, 0.3 s from either end; **S** or **Ctrl+S** does the same, **Escape**
+     deselects; Delete stays a button because a removed take cannot be
+     undone), the nudge with **reset**, **delete**.
 6. **Shape the game audio** on the game lane: drag on empty space to draw a
    region (starts at 50%), click it to step 100% → 50% → 25% → 10% → 0%, drag its
    edges to resize, **S** (or **Ctrl+S**) splits the selected one at the playhead (each
    half keeps the level, then click one), **Delete** removes the selected
    one, **Ctrl+Z** undoes any of it (one history with the hook and chapters).
-   Regions never overlap (a new one stops at its neighbours).
+   The selected region's panel on the right has a **level** slider,
+   **mute** / **unmute** (the level is kept, like a take's gain), **split at
+   playhead** and **delete**. Regions never overlap (a new one stops at its
+   neighbours).
+6b. **Sound effects** on the sfx row. Baked mode (the default join): the row
+   only shows where the render put the ka-ching, death and whoosh sounds.
+   Narration mode (`story-join --sfx narration`, or `--apply-edits <stem>
+   --sfx narration` to switch an existing video over; the PC re-renders the
+   rounds without the sounds, ~1 min each): the page owns them. The lane
+   seeds one cue per render event (exactly where the render had it, slow-mo
+   included), then: click a tick = select, drag = move, **Delete** removes,
+   **Ctrl+C** / **Ctrl+V** copies it to the playhead (paste works with
+   nothing selected too), **Escape** deselects; the **sfx** panel sets the
+   volume (in dB, kill seeds at 0.8, death 0.9, whoosh 1.0), **mute**,
+   **play** (the sound alone) and **delete**; **add at playhead** places a
+   new ka-ching / death / whoosh; **reset to the render's** forgets every
+   change. A deleted cue stays deleted after a re-join; new kills from an
+   extended chapter still get one. Cues follow their footage like takes
+   (anchors); one whose chapter was dropped turns red. The export mixes the
+   cues after the region levels and before the duck, so a muted region
+   keeps its ka-ching and the sounds duck under the voice as before.
 7. **Mix** panel: **voice** (your level), **game** (the game's level outside
    regions), **duck** (how hard the game drops while you talk; 1 = off). The
    game lane draws the result: quieter inside regions, a dip (blue band)
@@ -166,7 +188,8 @@ Supabase or any other service.
 
 Playing the video plays the whole mix in the browser (Web Audio): the video's
 own audio through the game gain and region levels, plus every unmuted take
-scheduled at its place, with the game ducked while narration is loud. It
+scheduled at its place, plus (narration mode) every unmuted sfx cue after the
+region gain and before the duck, with the game ducked while narration is loud. It
 re-schedules on seek, rate change and edits, and the takes are silent while
 recording. The browser duck is an approximation; the export is the reference.
 `window.__mixPreview` exposes `{scheduled, duck}` for debugging.
@@ -182,11 +205,17 @@ recording. The browser duck is an approximation; the export is the reference.
 | `src/lib/takeEdits.ts`                       | pure trim / split / nudge / punch-in, mirroring the API                                  |
 | `src/lib/waveform.ts`                        | pure peaks: envelope of a decoded take, peaks per pixel column                           |
 | `src/lib/mixSchedule.ts`                     | pure: which takes play when, region level at a time                                      |
-| `src/lib/regions.ts`                         | pure: clamp game-audio regions to the video's end; split one at the playhead             |
+| `src/lib/regions.ts`                         | pure: clamp game-audio regions to the video's end; split one at the playhead; mute       |
+| `src/lib/sfxEdits.ts`                        | pure: add / move / patch / remove / copy-paste sfx cues, clamped to the video            |
+| `src/hooks/useSfxLibrary.ts`                 | the sounds the lane can place (`GET /narration/sfx-library`)                             |
+| `src/hooks/useSfxBuffers.ts`                 | decode each library sound once for the preview                                           |
+| `src/hooks/useSfxKeys.ts`                    | Delete / Ctrl+C / Ctrl+V / Escape for the selected cue; the page's clipboard             |
+| `src/components/narration/SfxInspector.tsx`  | the selected cue (volume, mute, play, delete), the add-at-playhead row, the baked note   |
+| `src/components/narration/RegionInspector.tsx` | the selected game-audio region: level, mute, split, delete                             |
 | `src/lib/hookTrack.ts`                       | pure hook track maths: settle, trim, drop, split, layout, seek, changes                  |
 | `src/lib/history.ts`                         | pure undo / redo history                                                                 |
 | `src/lib/editHistory.ts`                     | pure: one history of `{picks, chapters}`, which part a step changed, `travel`            |
-| `src/lib/editKeys.ts`                        | pure: the editing keys (undo, redo, split, delete, escape) and the typing guard          |
+| `src/lib/editKeys.ts`                        | pure: the editing keys (undo, redo, split, delete, escape, copy, paste) and the typing guard |
 | `src/lib/chapterEdits.ts`                    | pure chapter rules (mirror of `story/chapter_edits.py`), body layout, seek, changes text |
 | `src/lib/bodyPreview.ts`                     | pure: the edited body as play / hold segments, seeks, what the player does next          |
 | `src/hooks/useEditHistory.ts`                | the page's one undo history                                                              |
@@ -207,14 +236,14 @@ recording. The browser duck is an approximation; the export is the reference.
 | `src/hooks/usePlayhead.ts`                   | rAF video time for the playhead                                                          |
 | `src/hooks/useTakeCapture.ts`                | the record/stop sync rule with the video                                                 |
 | `src/hooks/useAudioContext.ts`               | the page's `AudioContext`, made on the first gesture                                     |
-| `src/hooks/useMixPreview.ts`                 | Web Audio preview: game audio + every take, ducking and regions                          |
+| `src/hooks/useMixPreview.ts`                 | Web Audio preview: game audio + every take and sfx cue, ducking and regions; `playSound` |
 | `src/hooks/useTakeBuffers.ts`                | fetch + decode each take's media once                                                    |
 | `src/hooks/useFrameStrip.ts`, `usePeaks.ts`  | frame sprite + game peaks queries                                                        |
 | `src/hooks/useDebouncedDraft.ts`             | slider value shown at once, saved after a pause                                          |
 | `src/hooks/useNarrationSession.ts`           | TanStack query + mutations (take edits and regions optimistic)                           |
 | `src/hooks/useJob.ts`                        | export job polling                                                                       |
 | `src/components/narration/timeline/*`        | the timeline: `Timeline` + one file per lane ([`timeline.md`](./timeline.md))            |
-| `src/components/narration/TakeInspector.tsx` | the selected take: gain, mute, split, nudge, delete                                      |
+| `src/components/narration/TakeInspector.tsx` | the selected take: gain, mute, split (button or S), nudge, delete                        |
 | `src/components/narration/MixPanel.tsx`      | voice / game / duck sliders                                                              |
 | `src/components/narration/*` (rest)          | RecordControls, CameraBoxEditor, CameraSettings, ExportPanel, SliderRow, LiveStreamVideo |
 | `src/pages/NarrationPage.tsx`                | composes the above; kind/key from the route                                              |

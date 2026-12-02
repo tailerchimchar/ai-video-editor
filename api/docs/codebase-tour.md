@@ -64,6 +64,21 @@ is the "offset". Getting it wrong = clips full of walking, no kills.
 - The real long-term fix is **CV detection** (see roadmap): find kills
   from the pixels, and the offset question disappears.
 
+## Sound effects: baked or the narration page's (2026-12-01)
+
+Two owners, chosen per join (`JoinOptions.sfx`). Baked: `story/render.py`
+`_with_sfx` mixes the ka-ching / death on each chapter part, `story/join.py`
+adds the whoosh at every swipe. Narration: `render_story(sfx=False)` skips
+the mix and writes `StoryPlan.sfx_baked=False`, the join passes no whoosh,
+and `narration/sfx_service.py` seeds `SfxCue`s into the session (chapter
+events through the story plans and `effect_time_map`, hook-pick events,
+one whoosh per piece start + 0.25 s), keyed in `sfx_seen` so a deleted cue
+never comes back and a new kill still gets one. `narration/mix.py` adds the
+cues to the game bus after the region levels, before the sidechain duck.
+`story/apply_edits.py` re-renders any round whose `sfx_baked` disagrees
+with the map, so switching a video over is one `--apply-edits --sfx
+narration`.
+
 ## Where to poke when fine-tuning
 
 - Clip length / context: `HIGHLIGHT_PRE_SECONDS` / `_POST_SECONDS`.

@@ -21,7 +21,7 @@ game       ▁▂▃▅▆▅▃▂▁▂▃▅ with dips under the takes, [25%]
 | ruler   | a labelled tick every 1–300 s (≥ 80 px apart), minor ticks between                                                                                                                                                                   | click or drag = seek / scrub                        |
 | frames  | one video frame per `every_s`; zoomed out only every n-th frame, zoomed in a frame repeats across its span                                                                                                                           | click = seek                                        |
 | video (chapters) | joined videos with a v3 map: the frames lane and the chapters lane are ONE lane (owner 2026-11-30: frames alone could not be clicked to split) — the frames sit under the chapter blocks. A finished intro (`story-join --intro`, `HookView.intro`; with an older API: no picks, no edits, intro > 0, `lib/hookTrack.ts` `fixedIntroOf`) is a locked `intro` block at 0:00: no hook lane and nothing slides (before, the page read the intro as a deleted hook and slid every lane 17.9 s left of the playhead) |  |
-| sfx | under the video lane: one tick per sound the render adds, labelled when there is room — green ka-ching on owner kills, red death sting on owner deaths (chapter events, `story/render.py`), grey whoosh on each swipe into a game (`story/join.py`). Read only; follows the chapter edits. New effects (a gong) = one entry in `lib/sfxCues.ts` `SFX` | click = seek |
+| sfx | under the video lane: one tick per sound effect, labelled when there is room — green ka-ching on owner kills, red death sting on owner deaths, grey whoosh on each swipe. Baked mode (`SessionView.sfx_mode`): where the render put them (chapter events, `story/render.py`; `story/join.py`), read only, follows the chapter edits. Narration mode (`story-join --sfx narration`): the session's cues (`session.sfx`, mp4 seconds like the takes), selected = thick tick with a white outline, muted = faded, red = its footage was removed by the re-join (`sfx_over_removed`). New effects (a gong) = one entry in `lib/sfxCues.ts` `SFX` and one in the API library | baked: click = seek; narration: click a tick = select, drag it = move (saved on release), click elsewhere = deselect + seek |
 | chapters | joined videos with a v3 map, in place of the markers lane: one block per chapter piece as it will render (see [CHAPTERS lane](#chapters-lane-joined-videos-with-a-v3-map)); under the blocks one row of game starts, inserts and cues | click a block = select + seek; drag an edge = trim / extend |
 | markers | top row: game starts (accent, plus a hairline through every lane, tagged `game N` at the bottom), chapters, inserts (dashed); bottom row: cues. Markers at the same second merge into one label; a label is cut where the next one starts, full text in the tooltip | click a marker = seek to it; click elsewhere = seek |
 | takes   | one block per take at its effective start (`start_s + offset_s`): waveform, blue border, green border = has camera, grey = muted, white outline = selected                                                                           | see below                                           |
@@ -152,6 +152,23 @@ chapters  [The opening ······|/////|][p01 ▌▌|][p02 ▌][The end (lock)
 - Regions are clamped to the video's end, both as drawn and when saved;
   any left shorter than 0.2 s are dropped (`lib/regions.ts`). A positive
   shift-relock or a shorter re-render can otherwise leave them past the end.
+- The selection lives in the page (`selectedRegionId`), like the takes and
+  chapters, so the region panel (`RegionInspector`: level slider, mute /
+  unmute with the level kept, split, delete) and the lane agree. A muted
+  region draws "muted" and faded; the preview and the export play it silent.
+
+## SFX cues (narration mode)
+
+- The page owns the cues (`session.sfx`); the lane only draws and reports
+  pointer work (`onSelect`, `onMove`). Keys are the page's `useSfxKeys`:
+  **Delete / Backspace** removes the selected cue, **Ctrl+C** keeps its kind
+  and volume, **Ctrl+V** pastes one at the playhead (and selects it; works
+  with nothing selected), **Escape** deselects. No S: a cue has no length.
+- Every change sends the whole list (`PUT .../sfx`), optimistic, and is one
+  step of the page's undo history (a fourth part next to picks, chapters
+  and regions). A relock replaces the history's current list.
+- A moved or pasted cue loses its anchor; the API re-anchors it where it
+  now sits, so the next re-join carries it with its footage.
 
 ## Rendering
 
@@ -183,7 +200,8 @@ for "split at playhead".
 | `ChaptersLane.tsx`   | chapter pieces, edge drags with lock, ticks, hatched ranges, drop / split keys, sub-marker row      |
 | `TakesLane.tsx`      | take blocks, waveform envelopes per recording                                                       |
 | `TakeBlock.tsx`      | one take: canvas waveform (visible part only), nudge / trim drag, red when `over_removed`           |
-| `GameAudioLane.tsx`  | canvas peaks as mixed, regions and their drags, Delete key                                          |
+| `GameAudioLane.tsx`  | canvas peaks as mixed, regions and their drags, Delete key (selection from the page)                |
+| `SfxLane.tsx`        | sfx ticks: read only in baked mode; select and drag in narration mode                               |
 | `HookLane.tsx`       | hook clips on the track, edge / body drags, split, delete                                           |
 | `HookPreviewLine.tsx` | intro / video-length / playhead line under the timeline (the drop ghost lives in `HookLane`)      |
 | `Playhead.tsx`       | the playhead line                                                                                   |

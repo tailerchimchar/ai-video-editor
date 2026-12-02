@@ -1,6 +1,8 @@
 # Spec: narrate page — take split key, region mute, editable SFX lane
 
-Status: design, awaiting the owner's approval · 2026-12-01 · extends
+Status: built 2026-12-01 on `feat/narrate-sfx-lane` (plan
+`docs/superpowers/plans/2026-12-01-narrate-sfx-lane.md`); approved by the owner
+2026-12-01 ("approved, go build it here") · extends
 `spec-narration-v2.md` (§4.3 timeline, §4.8 / D10 "SFX applied in the
 narration export") and `spec-clip-edits-phase2.md` (§4.8 take anchors).
 
