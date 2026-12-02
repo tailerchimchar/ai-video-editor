@@ -516,7 +516,10 @@ class Settings(BaseSettings):
     supabase_s3_secret_access_key: str = ""
     storage_outplayed_bucket: str = "outplayed"
     storage_workspace_bucket: str = "workspace"
-    # Self-imposed budget across both buckets (Pro includes 100 GB); an
+    # Finished cuts (the narrated export per video), one folder per stem:
+    # docs/specs/spec-finished-archive.md. Written by `finished-publish` only.
+    storage_finished_bucket: str = "finished"
+    # Self-imposed budget across the managed buckets (Pro includes 100 GB); an
     # upload that would push the total past it is refused.
     storage_max_total_gb: float = 100.0
 

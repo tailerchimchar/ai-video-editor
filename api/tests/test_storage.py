@@ -171,3 +171,43 @@ def test_upload_sync_label_failure_does_not_fail_the_upload(tmp_path: Path, monk
     result = cloud._upload_sync(vod, "League of Legends/s/v.mp4", _asset())
     assert result["already_uploaded"] is True
     assert result["label"] is None
+
+
+# --- the finished bucket (spec-finished-archive F1) -------------------------
+
+
+def test_finished_keys():
+    assert storage.finished_key("joined_x", "joined_x.mp4") == "joined_x/joined_x.mp4"
+    assert storage.finished_meta_key("joined_x") == "joined_x/joined_x.meta.json"
+
+
+def test_managed_buckets_include_finished():
+    assert "finished" in storage.managed_buckets()
+
+
+def test_finished_budget_subtracts_replaced():
+    assert storage.projected_total(10, 4, 5) == 11
+
+
+class _BucketlessS3:
+    """head_bucket 404s until create_bucket ran."""
+
+    def __init__(self) -> None:
+        self.created: list[tuple[str, bool]] = []
+
+    def head_bucket(self, **kw):
+        from botocore.exceptions import ClientError
+
+        if (kw["Bucket"], False) in self.created:
+            return {}
+        raise ClientError({"Error": {"Code": "404"}}, "HeadBucket")
+
+    def create_bucket(self, **kw):
+        self.created.append((kw["Bucket"], bool(kw.get("ACL") == "public-read")))
+
+
+def test_ensure_bucket_creates_private_bucket_once():
+    s3 = _BucketlessS3()
+    storage.ensure_bucket(s3, "finished")
+    storage.ensure_bucket(s3, "finished")
+    assert s3.created == [("finished", False)]
