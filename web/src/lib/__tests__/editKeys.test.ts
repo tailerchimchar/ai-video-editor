@@ -25,6 +25,14 @@ describe("editKeyOf", () => {
     expect(editKeyOf(k("Delete", { ctrlKey: true }), false)).toBeNull();
   });
 
+  it("copy and paste", () => {
+    expect(editKeyOf(k("c", { ctrlKey: true }), false)).toBe("copy");
+    expect(editKeyOf(k("v", { metaKey: true }), false)).toBe("paste");
+    expect(editKeyOf(k("c"), false)).toBeNull();
+    const input = { tagName: "INPUT" } as unknown as EventTarget;
+    expect(editKeyOf(k("c", { ctrlKey: true, target: input }), false)).toBeNull();
+  });
+
   it("never fires while typing or recording", () => {
     const input = { tagName: "INPUT" } as unknown as EventTarget;
     const area = { tagName: "TEXTAREA" } as unknown as EventTarget;

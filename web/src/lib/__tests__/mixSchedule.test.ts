@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Take } from "@/types/narration";
-import { isVoiceAt, regionLevelAt, scheduleFrom } from "../mixSchedule";
+import { isVoiceAt, regionLevelAt, scheduleFrom, scheduleSfxFrom } from "../mixSchedule";
 
 const take = (id: string, start: number, dur: number, extra: Partial<Take> = {}): Take => ({
   id,
@@ -46,5 +46,36 @@ describe("mixSchedule", () => {
     expect(isVoiceAt(takes, 2)).toBe(true);
     expect(isVoiceAt(takes, 5)).toBe(false);
     expect(isVoiceAt(takes, 12)).toBe(false);
+  });
+});
+
+describe("scheduleSfxFrom", () => {
+  const sounds = new Map([["kill", { hitS: 0.12, durationS: 0.5 }]]);
+  const cue = (id: string, at_s: number, extra = {}) => ({
+    id,
+    kind: "kill",
+    at_s,
+    volume: 0.8,
+    muted: false,
+    ...extra,
+  });
+  it("starts the file so its hit lands on the cue", () => {
+    const [s] = scheduleSfxFrom([cue("a", 10)], sounds, 5);
+    expect(s).toMatchObject({ cueId: "a", kind: "kill", offsetS: 0, gain: 0.8 });
+    expect(s?.whenS).toBeCloseTo(4.88);
+  });
+  it("joins a sound already playing at its offset", () => {
+    const [s] = scheduleSfxFrom([cue("a", 10)], sounds, 10);
+    expect(s?.whenS).toBe(0);
+    expect(s?.offsetS).toBeCloseTo(0.12);
+  });
+  it("skips muted, finished and unknown sounds", () => {
+    const cues = [
+      cue("m", 10, { muted: true }),
+      cue("done", 1),
+      cue("odd", 12, { kind: "gong" }),
+      cue("ok", 20),
+    ];
+    expect(scheduleSfxFrom(cues, sounds, 5).map((s) => s.cueId)).toEqual(["ok"]);
   });
 });
