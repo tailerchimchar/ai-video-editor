@@ -39,7 +39,15 @@ changes with the part of the video, the voice stays his own.
   hype words only in the hook, coaching language in lane, no jokes written for
   fights (they come from the reaction take), one closing line at most.
 
-## How the owner records (2026-11-27)
+## Cue-sheet style (owner 2026-11-30, interview)
+- **Funny = hype + dry self-roast.** Loud reactions on the plays ("OH he's dead"), deadpan about himself between them ("Master 1250. Grandmaster is a myth."). He said he isn't funny enough for crude jokes: so no crude bits, the humour is in the reactions and the self-roast.
+- **Jokes may land on:** himself, his teammates, enemy champions (champion names only, never a player).
+- **Format:** bullet prompts of a few words per beat, said in his own words; never full sentences to read.
+- **Language:** light swearing ("damn", "what the hell"), nothing heavy.
+- **Why a cue sheet:** his live commentary is quiet and post-commentary feels like work; prompts per chapter mean ~10 short takes, silence between them is fine (about 30% voice).
+- **Update (owner 2026-12-01): written jokes are out.** Cue sheet v2 read "too AI... too little... no natural flow"; he'd rather "get in a groove". With friends he's the shotcaller: quiet, then one loud word, and they laugh and joke together. So he records watch-and-react or rambles the whole thing like a friend is on call, and we trim it down to the best parts. The cue sheet shrinks to a fact card (clocks, champions, what happened) so he's never stuck. No scripted lines, and never write him jokes.
+
+
 - **In pieces, not one take.** Seek to a spot, record, stop; many short takes, each pinned to the second it started at.
 - **Record over a mistake.** A new take replaces what it covers; older takes under it are trimmed, split or dropped, nothing else moves.
 - **Fix on the timeline:** trim the edges, split, nudge (±3 s) against the picture, mute, gain per take.
@@ -68,3 +76,15 @@ changes with the part of the video, the voice stays his own.
   distracted by Valorant and bowling).
 - Not built yet: the announcer voice track, image / sticker overlays, graph-paper
   card, LP bar. The hook montage and title already exist ([[Story-join]]).
+
+## After the narrated export (owner 2026-12-02, first narrated story)
+- **Captions only on the funny lines**, TikTok style: one word at a time, **white** Impact with a black outline, **at the bottom, just above the ability bar** (owner: "right above my abilities/summoner spells"). A quote gets its attribution revealed after the last word (Sun Tzu: "— SUN TZU", gong, then "(probably)"). Labels like "LESSON #1" stay gold at the top.
+- **He picks the effects:** propose a timestamped list from the transcript; he approves each item. Don't add effects he didn't pick.
+- **Misspoke? Don't re-record:** a "*E 🤓" style correction on the caption line at the word.
+- **Buying an item:** don't zoom into the shop (owner: "zooming in on the cull isn't good"). Show only the item icon, top centre, with its name, and a ka-ching.
+- **Zoom on an outplay:** hold about 5 s, not 3 ("ended too early").
+- **"I'd normally play that better" moments:** a big translucent side-eye that fades in and out over the gameplay (he asked for the dog side-eye meme; we used the 😒 emoji until he gives us an image).
+- **End card:** an LP thermometer, not a line of text: start, now (+gain), Grandmaster and Challenger, with how far away each is.
+- **Slow-mo can't go in after export:** voice and ka-chings are baked in. Use a zoom, or add the slow-mo on the PC before exporting.
+- **No "sorry for the mic" line.** **His voice must be clearly louder than the game** (owner: "my voice should def be louder than the main audio"). Fix it at the source on the PC: Windows mic input level, take gain / `narration_gain` up, `game_gain` down, duck ratio up, then export. After export only an EQ and compressor can help (speech band +5 dB at 2.8 kHz, low cut at 120 Hz, -14 LUFS).
+- **Open gap:** the polish (captions layer, icon pop, zoom, SFX, voice EQ) is `scripts/polish_narrated_xky.py`, a one-off. It needs an MCP tool. drawtext still segfaults on the laptop, so it uses PIL PNG states in a qtrle layer and renders at a constant 30 fps (mixing video and audio filters in one ffmpeg graph froze the intro).
