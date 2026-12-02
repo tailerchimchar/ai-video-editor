@@ -86,6 +86,8 @@ class Uploader(Protocol):
 
     def prune(self, *, subfolder: str, older_than_days: int) -> int: ...
 
+    def list_files(self, *, subfolder: str, prefix: str) -> list[dict]: ...
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -222,6 +224,31 @@ class DriveUploader:
             {"name": name, "parents": [parent]}, Path(path).read_bytes(), content_type
         )
 
+    # -- list ---------------------------------------------------------
+    def list_files(self, *, subfolder: str, prefix: str) -> list[dict]:
+        """`{id, name, size}` of the files in `subfolder` whose name starts
+        with `prefix` (name order). Read-only: the caller decides what to do."""
+        parent = self._subfolder_id(subfolder)
+        q = (
+            f"'{_q_escape(parent)}' in parents and trashed=false "
+            f"and name contains '{_q_escape(prefix)}'"
+        )
+        out: list[dict] = []
+        page_token: str | None = None
+        while True:
+            params = {"q": q, "fields": "nextPageToken, files(id,name,size)"}
+            if page_token:
+                params["pageToken"] = page_token
+            body = _check(
+                self._client.get(FILES_URL, params=params, headers=self._headers()), "list"
+            ).json()
+            for f in body.get("files", []):
+                if str(f.get("name", "")).startswith(prefix):
+                    out.append({"id": f["id"], "name": f["name"], "size": int(f.get("size", 0))})
+            page_token = body.get("nextPageToken")
+            if not page_token:
+                return sorted(out, key=lambda f: f["name"])
+
     # -- prune --------------------------------------------------------
     def prune(self, *, subfolder: str, older_than_days: int) -> int:
         parent = self._subfolder_id(subfolder)
@@ -263,6 +290,9 @@ class GuardedUploader:
 
     def prune(self, *, subfolder: str, older_than_days: int) -> int:
         return self._inner.prune(subfolder=subfolder, older_than_days=older_than_days)
+
+    def list_files(self, *, subfolder: str, prefix: str) -> list[dict]:
+        return self._inner.list_files(subfolder=subfolder, prefix=prefix)
 
 
 def uploader_from_settings() -> Uploader | None:

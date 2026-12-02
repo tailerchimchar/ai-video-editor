@@ -43,6 +43,8 @@ story-render = "ai_video_editor.story.cli:main"
 story-join = "ai_video_editor.story.join:main"
 story-push = "ai_video_editor.story.data_sync:main_push"
 story-pull = "ai_video_editor.story.data_sync:main_pull"
+finished-publish = "ai_video_editor.story.finished:main_publish"
+finished-list = "ai_video_editor.story.finished:main_list"
 
 [dependency-groups]
 dev = [
