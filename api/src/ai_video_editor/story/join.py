@@ -490,10 +490,14 @@ def join_stories(
     music_start_s: float = 0.0,
     intro: Path | None = None,
     sfx: str = "baked",
+    render=None,
 ) -> Path:
     """Join each round's story.mp4 with a right-to-left swipe and a whoosh
     (when WORKSPACE/sfx/whoosh.wav exists and `sfx` is "baked"; with
-    "narration" the narration page's SFX lane owns every sound) between games. Overlay the
+    "narration" the narration page's SFX lane owns every sound) between games.
+    A round whose story was rendered the other way (`StoryPlan.sfx_baked`)
+    is re-rendered first (`render`: `cli.render_round` by default), so the
+    sounds are never doubled or lost. Overlay the
     subscribe animation in the game after `subscribe_after` (None, an
     out-of-range value or a missing asset: no overlay). `hook`: chapters
     for the cold open (`hook_title` pops over the first); `outro`: add the
@@ -508,6 +512,7 @@ def join_stories(
     for r, s in zip(rounds, stories, strict=True):
         if not s.is_file():
             raise StoryRenderError(f"story video missing for round {r}: {s}")
+    _rerender_for_sfx(rounds, sfx == "baked", render)
     out.parent.mkdir(parents=True, exist_ok=True)
     work = parts_dir(out)
     asset = subscribe_asset()
@@ -578,6 +583,24 @@ def join_stories(
         ),
     )
     return out
+
+
+def _rerender_for_sfx(rounds: list[str], baked: bool, render=None) -> None:
+    """Re-render every round whose story carries the sounds the other way.
+    A round without a readable plan is left alone (nothing to compare)."""
+    for r in rounds:
+        try:
+            plan = _load_plan(r)
+        except (OSError, ValueError, StoryRenderError):
+            continue
+        if plan.sfx_baked == baked:
+            continue
+        if render is None:
+            from .cli import render_round
+
+            render = render_round
+        plays = True if any(c.play_id for c in plan.chapters) else None
+        render(asset_id=plan.asset_id, round=r, plays=plays, sfx=baked)
 
 
 def intro_ref(path: Path) -> str:

@@ -379,6 +379,8 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     narration.splitTake,
     narration.saveMix,
     narration.saveGameRegions,
+    narration.saveSfx,
+    narration.resetSfx,
     narration.removeTake,
   ];
   const failure = failed.find((m) => m.error)?.error;

@@ -107,6 +107,17 @@ def test_seed_slowmo_shifts_later_kills():
     assert ("kill", 215.0) in _kills(cues)  # 190 + 20 + 5 s of slow-mo stretch
 
 
+def test_seed_contiguous_chapters_use_the_piece_own_chapter():
+    # after a split applied as a cut the plan holds (240, 300) and (300, 330) back to back
+    plans = dict(_plans())
+    plans["r1"] = _plan(
+        "a1",
+        [(50.0, 200.0, (), ()), (240.0, 300.0, (250.0,), ()), (300.0, 330.0, (305.0,), ())],
+    )
+    cues, _ = _seed(_jm(_raw()), plans, whoosh=False)
+    assert ("kill", 195.0) in _kills(cues)
+
+
 def test_seed_drops_events_outside_the_piece():
     raw = _raw()
     _ch(raw, "r1:p02")["rec_end_s"] = 304.0  # trimmed before the kill

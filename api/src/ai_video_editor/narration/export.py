@@ -19,6 +19,7 @@ from . import targets
 from .camera_windows import BoxFor, CameraWindow, windows_for
 from .mix import SfxInput, TakeInput, export_cmd
 from .models import CameraBox, NarrationSession, PixelBox, SfxCue, TargetRef
+from .service import sfx_mode
 from .sfx_service import SfxSound, library
 from .store import NarrationStore
 from .targets import NarrationTarget
@@ -104,7 +105,9 @@ def export_narration(
             game_regions=session.game_regions,
             camera_windows=windows,
             rounded=session.camera.rounded,
-            sfx=_sfx_inputs(session.sfx, {s.kind: s for s in library()}),
+            sfx=_sfx_inputs(session.sfx, {s.kind: s for s in library()})
+            if sfx_mode(ref, target) == "narration"
+            else (),
         ),
         run,
     )

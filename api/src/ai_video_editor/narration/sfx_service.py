@@ -78,8 +78,10 @@ def event_key(round_: str, kind: str, rec_s: float) -> str:
 
 
 def _plan_chapter(plan: StoryPlan, rec_s: float) -> Chapter | None:
+    """The plan chapter whose window holds `rec_s`; a piece starting exactly
+    where a chapter ends belongs to the next one (chapters cut back to back)."""
     for ch in plan.chapters:
-        if ch.start_s - _EPS <= rec_s < ch.end_s + _EPS:
+        if ch.start_s - _EPS <= rec_s < ch.end_s - _EPS:
             return ch
     return None
 

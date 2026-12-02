@@ -145,11 +145,7 @@ def load_or_create(
     anchor get one from the current map (only while not stale; saved once)."""
     session = store.load(ref)
     if session is None:
-        session = NarrationSession(
-            target=ref,
-            game=target.game(ref.key),
-            video_fingerprint=_current_fingerprint(ref, target),
-        )
+        session = _new_session(ref, target)
         store.save(session)
     elif any(t.anchor is None for t in session.takes) and not is_stale(ref, target, session):
         jm = _anchor_map(ref, target)
@@ -161,6 +157,12 @@ def load_or_create(
     if _seed_sfx(ref, target, session):
         store.save(session)
     return session
+
+
+def _new_session(ref: TargetRef, target: NarrationTarget) -> NarrationSession:
+    return NarrationSession(
+        target=ref, game=target.game(ref.key), video_fingerprint=_current_fingerprint(ref, target)
+    )
 
 
 def is_stale(ref: TargetRef, target: NarrationTarget, session: NarrationSession) -> bool:
@@ -390,15 +392,21 @@ def set_sfx(
     store: NarrationStore,
     cues: list[SfxCue],
 ) -> NarrationSession:
-    """Replace the SFX lane. New or moved cues get the anchor of their second
-    (joined v3 maps). Raises ValueError on a kind the library has no sound for."""
+    """Replace the SFX lane (narration mode only). New or moved cues get the
+    anchor of their second; render events the lane has not seen yet are
+    added on top (a re-join the page has not refetched). Raises ValueError
+    in baked mode or on a kind the library has no sound for."""
+    if sfx_mode(ref, target) != "narration":
+        raise ValueError("the sounds are baked into this video: re-join with --sfx narration")
     unknown = sorted({c.kind for c in cues} - sfx_service.KINDS)
     if unknown:
         raise ValueError(f"unknown sfx kind(s): {', '.join(unknown)}")
-    session = load_or_create(ref, target, store)
+    # load without seeding: a cue seeded here and then replaced would burn its key
+    session = store.load(ref) or _new_session(ref, target)
     cues = sorted(cues, key=lambda c: c.at_s)
     jm = _anchor_map(ref, target)
     session.sfx = sfx_service.reanchor(cues, jm, session.sfx) if jm is not None else cues
+    _seed_sfx(ref, target, session)
     store.save(session)
     return session
 

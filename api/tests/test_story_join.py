@@ -174,6 +174,30 @@ def test_narration_sfx_drops_whoosh(ws, fakes, tmp_path):
     assert fakes["map"][1].sfx == "narration"
 
 
+def test_narration_sfx_rerenders_baked_rounds(ws, fakes, tmp_path):
+    from ai_video_editor.story.planner import StoryPlan
+
+    rendered = []
+    for r in (R1, R2):
+        _story(ws, r)
+        plan = StoryPlan(asset_id=r, chapters=[], total_s=1.0, mic_stream=None, audio="mixed")
+        (ws / "story" / r / "story.json").write_text(plan.model_dump_json(), encoding="utf-8")
+
+    def render(asset_id, round, *, plays=None, sfx=True):
+        rendered.append((round, sfx))
+        p = ws / "story" / round / "story.json"
+        plan = StoryPlan.model_validate_json(p.read_text(encoding="utf-8"))
+        p.write_text(plan.model_copy(update={"sfx_baked": sfx}).model_dump_json(), encoding="utf-8")
+
+    join.join_stories([R1, R2], tmp_path / "j.mp4", sfx="narration", render=render)
+    assert rendered == [(R1, False), (R2, False)]
+    rendered.clear()
+    join.join_stories([R1, R2], tmp_path / "k.mp4", sfx="narration", render=render)
+    assert rendered == []  # already without the sounds
+    join.join_stories([R1, R2], tmp_path / "l.mp4", sfx="baked", render=render)
+    assert rendered == [(R1, True), (R2, True)]  # and back
+
+
 def test_cli_sfx_flag_reaches_apply_edits(ws, monkeypatch):
     from ai_video_editor.story import apply_edits as ae
 

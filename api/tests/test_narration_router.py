@@ -24,9 +24,13 @@ class FakeTarget:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.intro = 0.0
+        self.jm = None  # a join map makes the target "joined-like" (anchors, sfx mode)
 
     def intro_s(self, key: str) -> float | None:
         return self.intro
+
+    def join_map(self, key: str):
+        return self.jm
 
     def markers(self, key: str) -> list[Marker]:
         return [Marker(at_s=13.8, label="Xayah", kind="game")]
@@ -452,7 +456,71 @@ def test_video_url_version_changes_when_the_video_is_replaced(client, video):
 
 
 # --- sfx lane -----------------------------------------------------------------
-def test_put_sfx_sorts_and_returns_view(client, video):
+@pytest.fixture
+def narration_mode(fake_target, sandbox):
+    """Make the fake target a narration-mode joined video: a v3 map with one
+    game / one chapter (rec 100-130 at video 0-30) and its story plan."""
+    from ai_video_editor.config import settings
+    from ai_video_editor.story.join_map import JoinChapter, JoinGame, JoinMap, JoinOptions
+    from ai_video_editor.story.planner import Chapter, StoryPlan
+
+    def make(kills=()):
+        plan = StoryPlan(
+            asset_id="a1",
+            chapters=[
+                Chapter(
+                    title="t", start_s=100.0, end_s=130.0, kind="fight", kill_times_s=list(kills)
+                )
+            ],
+            total_s=30.0,
+            mic_stream=None,
+            audio="mixed",
+            sfx_baked=False,
+        )
+        story = Path(settings.workspace_dir) / "story" / "r1" / "story.json"
+        story.parent.mkdir(parents=True, exist_ok=True)
+        story.write_text(plan.model_dump_json(), encoding="utf-8")
+        fake_target.jm = JoinMap(
+            schema_version=3,
+            video="v.mp4",
+            title="T",
+            duration_s=30.0,
+            games=[
+                JoinGame(
+                    round="r1",
+                    label="r1",
+                    video_start_s=0.0,
+                    story_start_s=0.0,
+                    video_end_s=30.0,
+                    story_json=str(story),
+                    digest_json=None,
+                    chapters=[
+                        JoinChapter(
+                            id="r1:p01",
+                            title="t",
+                            kind="fight",
+                            video_start_s=0.0,
+                            video_end_s=30.0,
+                            rec_start_s=100.0,
+                            rec_end_s=130.0,
+                            game_start_s=100.0,
+                            game_end_s=130.0,
+                            kills=len(kills),
+                            deaths=0,
+                            kill_times_s=list(kills),
+                        )
+                    ],
+                )
+            ],
+            options=JoinOptions(sfx="narration"),
+        )
+        return fake_target.jm
+
+    return make
+
+
+def test_put_sfx_sorts_and_returns_view(client, video, narration_mode):
+    narration_mode()
     cues = [
         {"id": "b", "kind": "death", "at_s": 9.0, "volume": 0.9},
         {"id": "a", "kind": "kill", "at_s": 2.0},
@@ -462,10 +530,12 @@ def test_put_sfx_sorts_and_returns_view(client, video):
     body = r.json()
     assert [c["id"] for c in body["session"]["sfx"]] == ["a", "b"]
     assert body["session"]["sfx"][0]["muted"] is False
-    assert body["sfx_mode"] == "baked" and body["sfx_over_removed"] == []
+    assert body["session"]["sfx"][0]["anchor"]["chapter_id"] == "r1:p01"
+    assert body["sfx_mode"] == "narration" and body["sfx_over_removed"] == []
 
 
-def test_put_sfx_unknown_kind_422(client, video):
+def test_put_sfx_unknown_kind_422(client, video, narration_mode):
+    narration_mode()
     r = client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "gong", "at_s": 2.0}])
     assert r.status_code == 422 and "gong" in r.json()["detail"]
     assert (
@@ -476,10 +546,39 @@ def test_put_sfx_unknown_kind_422(client, video):
     )
 
 
-def test_delete_sfx_clears(client, video):
+def test_put_sfx_in_baked_mode_is_422(client, video):
+    r = client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "kill", "at_s": 2.0}])
+    assert r.status_code == 422 and "baked" in r.json()["detail"]
+    assert _state(client)["sfx_mode"] == "baked"
+
+
+def test_delete_sfx_clears(client, video, narration_mode):
+    narration_mode()
     client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "kill", "at_s": 2.0}])
     r = client.delete(f"{BASE}/sfx")
     assert r.status_code == 200 and r.json()["session"]["sfx"] == []
+
+
+def test_sfx_seeds_in_narration_mode(client, video, narration_mode):
+    narration_mode(kills=[110.0])
+    s = _state(client)
+    assert s["sfx_mode"] == "narration"
+    assert [(c["kind"], c["at_s"]) for c in s["session"]["sfx"]] == [("kill", 10.0)]
+    assert s["session"]["sfx_seen"] == ["r1:kill:110.000"]
+    # delete it: it stays deleted on the next load
+    assert client.put(f"{BASE}/sfx", json=[]).json()["session"]["sfx"] == []
+    assert _state(client)["session"]["sfx"] == []
+    # reset: seeded again
+    assert [c["at_s"] for c in client.delete(f"{BASE}/sfx").json()["session"]["sfx"]] == [10.0]
+
+
+def test_put_sfx_keeps_events_seeded_in_the_same_call(client, video, narration_mode):
+    """A PUT before the page refetched a re-join: the new event is added on
+    top of the client's list, never seeded-then-discarded."""
+    narration_mode(kills=[110.0])
+    r = client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "death", "at_s": 20.0}])
+    sfx = r.json()["session"]["sfx"]
+    assert [(c["kind"], c["at_s"]) for c in sfx] == [("kill", 10.0), ("death", 20.0)]
 
 
 def test_sfx_library_lists_kinds(client, sandbox, monkeypatch):
