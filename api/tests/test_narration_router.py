@@ -449,3 +449,57 @@ def test_video_url_version_changes_when_the_video_is_replaced(client, video):
     os.utime(video, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
     second = client.get(BASE).json()["video_url"]
     assert first.split("?")[0] == second.split("?")[0] and first != second
+
+
+# --- sfx lane -----------------------------------------------------------------
+def test_put_sfx_sorts_and_returns_view(client, video):
+    cues = [
+        {"id": "b", "kind": "death", "at_s": 9.0, "volume": 0.9},
+        {"id": "a", "kind": "kill", "at_s": 2.0},
+    ]
+    r = client.put(f"{BASE}/sfx", json=cues)
+    assert r.status_code == 200
+    body = r.json()
+    assert [c["id"] for c in body["session"]["sfx"]] == ["a", "b"]
+    assert body["session"]["sfx"][0]["muted"] is False
+    assert body["sfx_mode"] == "baked" and body["sfx_over_removed"] == []
+
+
+def test_put_sfx_unknown_kind_422(client, video):
+    r = client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "gong", "at_s": 2.0}])
+    assert r.status_code == 422 and "gong" in r.json()["detail"]
+    assert (
+        client.put(
+            f"{BASE}/sfx", json=[{"id": "a", "kind": "kill", "at_s": 2.0, "volume": 3}]
+        ).status_code
+        == 422
+    )
+
+
+def test_delete_sfx_clears(client, video):
+    client.put(f"{BASE}/sfx", json=[{"id": "a", "kind": "kill", "at_s": 2.0}])
+    r = client.delete(f"{BASE}/sfx")
+    assert r.status_code == 200 and r.json()["session"]["sfx"] == []
+
+
+def test_sfx_library_lists_kinds(client, sandbox, monkeypatch):
+    from ai_video_editor.narration import sfx_service
+
+    ws = sandbox / "ws"
+    (ws / "sfx").mkdir(parents=True)
+    k, d = ws / "sfx" / "kaching.wav", ws / "sfx" / "death.wav"
+    k.write_bytes(b"k")
+    d.write_bytes(b"d")
+    monkeypatch.setattr(sfx_service.settings, "workspace_dir", ws)
+    monkeypatch.setattr(sfx_service, "kaching_path", lambda: k)
+    monkeypatch.setattr(sfx_service, "death_path", lambda: d)
+    monkeypatch.setattr(sfx_service, "whoosh_asset", lambda: ws / "sfx" / "whoosh.wav")
+    monkeypatch.setattr(sfx_service, "sfx_hit_s", lambda p: 0.12 if p == k else 0.0)
+    r = client.get("/api/v1/narration/sfx-library")
+    assert r.status_code == 200
+    assert [
+        (s["kind"], s["label"], s["url"], s["hit_s"], s["default_volume"]) for s in r.json()
+    ] == [
+        ("kill", "ka-ching", "/workspace/sfx/kaching.wav", 0.12, 0.8),
+        ("death", "death", "/workspace/sfx/death.wav", 0.0, 0.9),
+    ]

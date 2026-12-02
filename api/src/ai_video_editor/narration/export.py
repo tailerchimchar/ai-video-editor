@@ -13,11 +13,13 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from ..config import settings
 from ..edits import _run_ffmpeg
 from . import targets
 from .camera_windows import BoxFor, CameraWindow, windows_for
-from .mix import TakeInput, export_cmd
-from .models import CameraBox, NarrationSession, PixelBox, TargetRef
+from .mix import SfxInput, TakeInput, export_cmd
+from .models import CameraBox, NarrationSession, PixelBox, SfxCue, TargetRef
+from .sfx_service import SfxSound, library
 from .store import NarrationStore
 from .targets import NarrationTarget
 
@@ -102,9 +104,30 @@ def export_narration(
             game_regions=session.game_regions,
             camera_windows=windows,
             rounded=session.camera.rounded,
+            sfx=_sfx_inputs(session.sfx, {s.kind: s for s in library()}),
         ),
         run,
     )
+    return out
+
+
+def _sfx_inputs(cues: list[SfxCue], sounds: dict[str, SfxSound]) -> list[SfxInput]:
+    """Unmuted cues with a library sound, in time order; the sound's file
+    is its `/workspace/...` url under the workspace."""
+    out = []
+    for c in sorted(cues, key=lambda c: c.at_s):
+        sound = sounds.get(c.kind)
+        if c.muted or sound is None:
+            continue
+        rel = sound.url.removeprefix("/workspace/")
+        out.append(
+            SfxInput(
+                path=Path(settings.workspace_dir) / rel,
+                at_s=c.at_s,
+                hit_s=sound.hit_s,
+                volume=c.volume,
+            )
+        )
     return out
 
 

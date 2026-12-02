@@ -23,9 +23,11 @@ from ai_video_editor.narration.models import (
     GameAudioRegion,
     NarrationSession,
     PixelBox,
+    SfxCue,
     Take,
     TargetRef,
 )
+from ai_video_editor.narration.sfx_service import SfxSound
 
 REF = TargetRef(kind="fake", key="round1")
 BOX = PixelBox(x=100, y=60, w=320, h=180)
@@ -357,3 +359,35 @@ def test_real_ffmpeg_export_mixes_voice_and_camera(tmp_path, monkeypatch):
     print(f"duration={float(duration):.3f}s cam_diff@1.5={during:.1f} "
           f"cam_diff@3.0={after:.1f} 1kHz_onset={onset:.2f}s "
           f"440Hz_ducked/tail={game[80:95].mean() / tail:.2f}")  # fmt: skip
+
+
+# --- sfx cues -> export inputs ---
+
+
+def _sounds() -> dict[str, SfxSound]:
+    return {
+        "kill": SfxSound(
+            kind="kill",
+            label="ka-ching",
+            url="/workspace/sfx/kaching.wav",
+            hit_s=0.12,
+            default_volume=0.8,
+        )
+    }
+
+
+def test_muted_cue_skipped(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    cues = [
+        SfxCue(id="a", kind="kill", at_s=10.0, volume=0.8),
+        SfxCue(id="b", kind="kill", at_s=12.0, muted=True),
+    ]
+    out = export_mod._sfx_inputs(cues, _sounds())
+    assert [(i.at_s, i.hit_s, i.volume) for i in out] == [(10.0, 0.12, 0.8)]
+    assert out[0].path == tmp_path / "sfx" / "kaching.wav"
+
+
+def test_unknown_kind_skipped(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    cues = [SfxCue(id="a", kind="gong", at_s=10.0), SfxCue(id="b", kind="kill", at_s=3.0)]
+    assert [i.at_s for i in export_mod._sfx_inputs(cues, _sounds())] == [3.0]

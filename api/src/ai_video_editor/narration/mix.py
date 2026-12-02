@@ -2,7 +2,8 @@
 docs/specs/spec-narration.md). No I/O: reads only `settings` for the binary
 and encoder, so every branch is unit-testable without ffmpeg.
 
-Input order: `-i video`, then one `-i` per take (take k is input k + 1).
+Input order: `-i video`, then one `-i` per take (take k is input k + 1),
+then one `-i` per sfx cue.
 The graph has two independent halves:
 
 - audio: every take delayed to its second, mixed into the narration; the
@@ -38,6 +39,17 @@ class TakeInput:
     gain: float = 1.0
 
 
+@dataclass(frozen=True)
+class SfxInput:
+    """One sound effect: its file, the video second its hit lands on, where
+    in the file that hit is, and its gain."""
+
+    path: Path
+    at_s: float
+    hit_s: float
+    volume: float
+
+
 def export_cmd(
     video: Path,
     takes: list[TakeInput],
@@ -47,15 +59,17 @@ def export_cmd(
     game_regions: Sequence[GameAudioRegion] = (),
     camera_windows: Sequence[CameraWindow] = (),
     rounded: bool = True,
+    sfx: Sequence[SfxInput] = (),
 ) -> list[str]:
     """argv mixing `takes` over `video` (game audio scaled by `mix.game_gain`
-    and per-region levels, then ducked under the voice; one camera overlay per
-    window; video stream copied when there are no windows). `rounded` masks
-    the camera's corners."""
+    and per-region levels, `sfx` added on top, then ducked under the voice;
+    one camera overlay per window; video stream copied when there are no
+    windows). `rounded` masks the camera's corners."""
     if not takes:
         raise ValueError("no takes to mix")
-    inputs = [arg for p in (video, *(t.path for t in takes)) for arg in ("-i", p.as_posix())]
-    graph = [*_audio_graph(takes, mix, game_regions)]
+    paths = (video, *(t.path for t in takes), *(s.path for s in sfx))
+    inputs = [arg for p in paths for arg in ("-i", p.as_posix())]
+    graph = [*_audio_graph(takes, mix, game_regions, sfx)]
     if camera_windows:
         graph += _camera_graph(camera_windows, rounded)
         video_out = ["-map", "[vout]", "-map", "[aout]", *_video_encode_opts()]
@@ -78,11 +92,15 @@ def export_cmd(
 
 
 def _audio_graph(
-    takes: list[TakeInput], mix: AudioMix, game_regions: Sequence[GameAudioRegion]
+    takes: list[TakeInput],
+    mix: AudioMix,
+    game_regions: Sequence[GameAudioRegion],
+    sfx: Sequence[SfxInput] = (),
 ) -> list[str]:
     """Takes → [narr] (the voice) and [key] (the ducking sidechain);
-    game audio [0:a] → [game] (gain, region levels), ducked by [key]
-    and summed with [narr] → [aout]."""
+    game audio [0:a] → [game] (gain, region levels, then the sfx cues on
+    top: a muted region keeps its ka-ching), ducked by [key] and summed
+    with [narr] → [aout]. Without cues the graph is exactly the old one."""
     chains = []
     for k, take in enumerate(takes, start=1):
         ms = round(take.start_s * 1000)
@@ -100,7 +118,19 @@ def _audio_graph(
         f",volume={0 if r.muted else r.level}:enable='between(t,{r.start_s},{r.end_s})'"
         for r in sorted(game_regions, key=lambda r: r.start_s)
     )
-    chains.append(f"[0:a]volume={mix.game_gain}{levels}[game]")
+    if sfx:
+        first = len(takes) + 1  # inputs: the video, the takes, then the cues
+        for i, cue in enumerate(sfx, start=1):
+            ms = max(0, round((cue.at_s - cue.hit_s) * 1000))
+            chains.append(
+                f"[{first + i - 1}:a]adelay={ms}|{ms},volume={cue.volume},"
+                f"aformat=channel_layouts=stereo[s{i}]"
+            )
+        cues = "".join(f"[s{i}]" for i in range(1, len(sfx) + 1))
+        chains.append(f"[0:a]volume={mix.game_gain}{levels}[game0]")
+        chains.append(f"[game0]{cues}amix=inputs={len(sfx) + 1}:normalize=0:duration=first[game]")
+    else:
+        chains.append(f"[0:a]volume={mix.game_gain}{levels}[game]")
     # apad keeps the key alive after the last take so the ducked original
     # is not cut short when the narration ends before the video does.
     chains.append(

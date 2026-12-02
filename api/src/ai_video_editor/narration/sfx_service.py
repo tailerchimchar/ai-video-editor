@@ -13,7 +13,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ..config import settings
-from ..story.join import SWIPE_S
+from ..sfx_library import death_path, kaching_path, sfx_hit_s
+from ..story.join import SWIPE_S, _whoosh_peak, whoosh_asset
 from ..story.join_map import JoinMap
 from ..story.planner import Chapter, StoryPlan
 from ..story.render import effect_time_map
@@ -34,6 +35,37 @@ class SfxSound(BaseModel):
     url: str  # /workspace/... (static mount)
     hit_s: float
     default_volume: float
+
+
+def _url(path: Path) -> str:
+    """The static-mount url of a workspace file."""
+    try:
+        rel = Path(path).resolve().relative_to(Path(settings.workspace_dir).resolve())
+    except ValueError:
+        return Path(path).as_posix()
+    return "/workspace/" + rel.as_posix()
+
+
+def library() -> list[SfxSound]:
+    """The sounds the lane can place: ka-ching (kill), death, and the whoosh
+    when WORKSPACE/sfx/whoosh.wav exists. The first two are synthesised on
+    first use, as the story render does."""
+    out: list[SfxSound] = []
+    sounds = (
+        ("kill", "ka-ching", kaching_path(), False),
+        ("death", "death", death_path(), False),
+        ("whoosh", "whoosh", whoosh_asset(), True),
+    )
+    for kind, label, path, peak in sounds:
+        if not Path(path).is_file():
+            continue
+        hit = _whoosh_peak(Path(path)) if peak else sfx_hit_s(Path(path))
+        out.append(
+            SfxSound(
+                kind=kind, label=label, url=_url(path), hit_s=hit, default_volume=SEED_VOLUMES[kind]
+            )
+        )
+    return out
 
 
 def new_cue_id() -> str:
