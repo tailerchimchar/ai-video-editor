@@ -489,9 +489,11 @@ def join_stories(
     music: Path | None = None,
     music_start_s: float = 0.0,
     intro: Path | None = None,
+    sfx: str = "baked",
 ) -> Path:
     """Join each round's story.mp4 with a right-to-left swipe and a whoosh
-    (when WORKSPACE/sfx/whoosh.wav exists) between games. Overlay the
+    (when WORKSPACE/sfx/whoosh.wav exists and `sfx` is "baked"; with
+    "narration" the narration page's SFX lane owns every sound) between games. Overlay the
     subscribe animation in the game after `subscribe_after` (None, an
     out-of-range value or a missing asset: no overlay). `hook`: chapters
     for the cold open (`hook_title` pops over the first); `outro`: add the
@@ -540,7 +542,7 @@ def join_stories(
         out,
         work,
         swipe_s=swipe_s,
-        whoosh=(wh.as_posix(), _whoosh_peak(wh)) if wh.is_file() else None,
+        whoosh=(wh.as_posix(), _whoosh_peak(wh)) if wh.is_file() and sfx == "baked" else None,
         subscribe=(asset.as_posix(), sub_at) if sub_at is not None else None,
     )
     sub = (subscribe_after, _asset_duration(asset), asset) if sub_at is not None else None
@@ -572,6 +574,7 @@ def join_stories(
             outro=outro,
             music_start_s=music_start_s,
             intro=intro_ref(Path(intro)) if intro is not None else None,
+            sfx=sfx,  # type: ignore[arg-type]
         ),
     )
     return out
@@ -680,6 +683,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--outro", action="store_true", help="add the end card after the last game")
     ap.add_argument("--music", help="outro music file (default WORKSPACE/music/outro.*)")
     ap.add_argument("--music-start", type=float, default=0.0, help="seconds into the music")
+    ap.add_argument(
+        "--sfx",
+        choices=["baked", "narration"],
+        default=None,
+        help="baked (default): the ka-ching, death and whoosh sounds are in the video; "
+        "narration: left out, the narration page's SFX lane adds them at export. "
+        "With --apply-edits it switches the join over (rounds re-render as needed)",
+    )
     args = ap.parse_args(argv)
     if args.apply_edits:
         if args.rounds:
@@ -694,7 +705,7 @@ def main(argv: list[str] | None = None) -> int:
         from .apply_edits import apply_edits
 
         try:
-            print(apply_edits(args.apply_edits, force=args.force_edits))
+            print(apply_edits(args.apply_edits, force=args.force_edits, sfx=args.sfx))
         except (StoryRenderError, ValueError) as e:
             print(f"story-join: {e}", file=sys.stderr)
             return 1
@@ -717,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
             music=Path(args.music) if args.music else None,
             music_start_s=args.music_start,
             intro=Path(args.intro) if args.intro else None,
+            sfx=args.sfx or "baked",
         )
     except (StoryRenderError, ValueError) as e:
         print(f"story-join: {e}", file=sys.stderr)

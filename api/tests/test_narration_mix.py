@@ -212,6 +212,8 @@ def test_window_trim_uses_media_in():
 
 def test_muted_region_is_silent():
     regions = [GameAudioRegion(id="r1", start_s=5, end_s=9, level=0.5, muted=True)]
-    fc = _graph(export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), game_regions=regions))
+    fc = _graph(
+        export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), game_regions=regions)
+    )
     assert "volume=0:enable='between(t,5.0,9.0)'" in fc
     assert "volume=0.5:enable" not in fc

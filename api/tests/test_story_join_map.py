@@ -387,3 +387,16 @@ def test_v2_maps_without_the_v3_fields_still_parse():
     assert old.schema_version == 2 and old.games[0].rec_duration_s is None
     c = old.games[0].chapters[0]
     assert (c.id, c.rec_start_s, c.rec_end_s, c.video_end_s, c.split_from) == (None,) * 5
+
+
+def test_options_sfx_default_and_roundtrip():
+    import pytest
+
+    from ai_video_editor.story.join_map import JoinOptions
+
+    assert JoinOptions.model_validate({"outro": True}).sfx == "baked"
+    assert JoinOptions.model_validate_json(JoinOptions(sfx="narration").model_dump_json()).sfx == (
+        "narration"
+    )
+    with pytest.raises(ValueError):
+        JoinOptions(sfx="loud")

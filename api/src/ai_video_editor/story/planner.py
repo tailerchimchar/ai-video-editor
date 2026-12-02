@@ -127,6 +127,10 @@ class StoryPlan(BaseModel):
     over_budget: bool = False
     # Title cards before each chapter; plays-based plans use dip transitions instead.
     cards: bool = True
+    # How story.mp4 was rendered: with the ka-ching / death sounds mixed in
+    # (the default) or without them, for a join whose narration page owns
+    # the sounds (`story-join --sfx narration`). A story.json without it is baked.
+    sfx_baked: bool = True
 
 
 def _label(text: str) -> str:

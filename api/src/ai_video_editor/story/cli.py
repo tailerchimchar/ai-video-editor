@@ -370,8 +370,10 @@ def render_round(
     source: str | None = None,
     review: bool = False,
     say: Callable[[str], None] = _log.info,
+    sfx: bool = True,
 ) -> Path:
     """Plan and render one round's story; shared by the CLI and the API job.
+    `sfx` False renders without the kill / death sounds (`story-join --sfx narration`).
 
     `plays`: True forces the frozen plays file (error without it), False forces
     the panel beats, None follows `PLAYS_DRIVE_CUTS`. Raises `StoryInputError`
@@ -436,6 +438,7 @@ def render_round(
         cards=not no_cards and not use_plays,
         review=review,
         items=items,
+        sfx=sfx,
     )
     budget = ", over_budget: protected chapters alone exceed the max" if plan.over_budget else ""
     say(f"{story} ({len(plan.chapters)} chapters, {plan.total_s:.0f}s, audio={plan.audio}{budget})")

@@ -705,15 +705,18 @@ def render_story(
     cards: bool = True,
     review: bool = False,
     items: dict[int, ItemInfo] | None = None,
+    sfx: bool = True,
 ) -> Path:
     """Write `out_dir/story.json`, `out_dir/parts/` and `out_dir/story.mp4`.
     With `review`, also `out_dir/critique.md`. Chapters carrying `broll`
     inserts render with item cutaways (icons from `items`); chapters
     carrying `effects` render them per time range (not both: broll wins).
-    Raises StoryRenderError."""
+    `sfx` False leaves the kill / death sounds out (the narration page adds
+    them); the written plan records it as `sfx_baked`. Raises StoryRenderError."""
     out_dir = Path(out_dir)
     parts_dir = out_dir / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
+    plan = plan.model_copy(update={"sfx_baked": sfx})
     (out_dir / "story.json").write_text(plan.model_dump_json(indent=2), encoding="utf-8")
 
     audio_count = _probe_audio_count(asset_path)  # probed once for every chapter
@@ -741,7 +744,7 @@ def render_story(
             )
         if ch.effects and not ch.broll:
             _render_effect_chapter(asset_path, ch, i, part, mic_mutes=ch.mic_mutes, **common)
-            parts.append(_with_sfx(part, ch, i).as_posix())
+            parts.append((_with_sfx(part, ch, i) if sfx else part).as_posix())
             continue
         if ch.broll:
             cmd = broll_chapter_cmd(
@@ -761,7 +764,7 @@ def render_story(
         ok, err = _run_ffmpeg(cmd, chapter_timeout(ch.start_s, ch.end_s))
         if not ok:
             raise StoryRenderError(f"chapter {i} ({ch.title!r}) failed: {err}")
-        parts.append(_with_sfx(part, ch, i).as_posix())
+        parts.append((_with_sfx(part, ch, i) if sfx else part).as_posix())
 
     story = out_dir / "story.mp4"
     ok, err = _concat(parts, story.as_posix())

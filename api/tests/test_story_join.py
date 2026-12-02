@@ -164,6 +164,27 @@ def test_whoosh_peak_lands_mid_swipe(ws, fakes, tmp_path):
     assert "amix=inputs=5:duration=longest:normalize=0" in g  # 3 games + 2 whooshes
 
 
+def test_narration_sfx_drops_whoosh(ws, fakes, tmp_path):
+    for r in (R1, R2):
+        _story(ws, r)
+    _asset(ws, join.WHOOSH_ASSET)
+    join.join_stories([R1, R2], tmp_path / "j.mp4", subscribe_after=None, sfx="narration")
+    g = _graph(_audio(fakes))
+    assert "asplit" not in g and "amix=inputs=2:" in g
+    assert fakes["map"][1].sfx == "narration"
+
+
+def test_cli_sfx_flag_reaches_apply_edits(ws, monkeypatch):
+    from ai_video_editor.story import apply_edits as ae
+
+    seen = {}
+    monkeypatch.setattr(ae, "apply_edits", lambda stem, **kw: seen.update(kw) or Path("o"))
+    assert join.main(["--apply-edits", "joined_x", "--sfx", "narration"]) == 0
+    assert seen["sfx"] == "narration"
+    assert join.main(["--apply-edits", "joined_x"]) == 0
+    assert seen["sfx"] is None
+
+
 def test_missing_story_names_it(ws, fakes, tmp_path):
     _story(ws, R1)
     with pytest.raises(StoryRenderError, match=R2):
