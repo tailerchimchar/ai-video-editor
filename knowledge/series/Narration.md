@@ -45,6 +45,7 @@ changes with the part of the video, the voice stays his own.
 - **Format:** bullet prompts of a few words per beat, said in his own words; never full sentences to read.
 - **Language:** light swearing ("damn", "what the hell"), nothing heavy.
 - **Why a cue sheet:** his live commentary is quiet and post-commentary feels like work; prompts per chapter mean ~10 short takes, silence between them is fine (about 30% voice).
+- **Update (owner 2026-12-01): written jokes are out.** Cue sheet v2 read "too AI... too little... no natural flow"; he'd rather "get in a groove". With friends he's the shotcaller: quiet, then one loud word, and they laugh and joke together. So he records watch-and-react or rambles the whole thing like a friend is on call, and we trim it down to the best parts. The cue sheet shrinks to a fact card (clocks, champions, what happened) so he's never stuck. No scripted lines, and never write him jokes.
 
 
 - **In pieces, not one take.** Seek to a spot, record, stop; many short takes, each pinned to the second it started at.
