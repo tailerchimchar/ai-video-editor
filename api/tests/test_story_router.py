@@ -209,7 +209,7 @@ def test_join_passes_a_workspace_intro(client, sandbox, monkeypatch):
 def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
     seen: dict = {}
 
-    def fake_apply(stem, *, force=False):
+    def fake_apply(stem, *, force=False, sfx=None):
         seen.update(stem=stem, force=force)
         return Path(settings.workspace_dir) / "story" / "joined_x.mp4"
 
@@ -231,3 +231,42 @@ def test_join_apply_edits_runs_the_job(client, sandbox, monkeypatch):
         time.sleep(0.05)
     assert job["status"] == "completed", job
     assert seen == {"stem": "joined_x", "force": True}
+
+
+def _wait(client, job_id: str) -> dict:
+    for _ in range(50):
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        if job["status"] in ("completed", "failed"):
+            return job
+        time.sleep(0.05)
+    return job
+
+
+def test_join_sfx_reaches_join_and_apply_edits(client, sandbox, monkeypatch):
+    story = Path(settings.workspace_dir) / "story"
+    for r in ("a", "b"):
+        (story / r).mkdir(parents=True)
+        (story / r / "story.mp4").write_bytes(b"x")
+    seen: dict = {}
+
+    def fake_join(rounds, out, **kw):
+        seen.update(kw)
+        return out
+
+    def fake_apply(stem, *, force=False, sfx=None):
+        seen.update(stem=stem, apply_sfx=sfx)
+        return Path("o.mp4")
+
+    monkeypatch.setattr(story_router, "join_stories", fake_join)
+    monkeypatch.setattr(story_router, "apply_edits", fake_apply)
+    job = client.post("/api/v1/story/join", json={"rounds": ["a", "b"], "sfx": "narration"})
+    assert _wait(client, job.json()["job_id"])["status"] == "completed"
+    assert seen["sfx"] == "narration"
+    job = client.post("/api/v1/story/join", json={"apply_edits": "joined_x", "sfx": "narration"})
+    assert job.status_code == 200
+    assert _wait(client, job.json()["job_id"])["status"] == "completed"
+    assert seen["stem"] == "joined_x" and seen["apply_sfx"] == "narration"
+    assert (
+        client.post("/api/v1/story/join", json={"rounds": ["a", "b"], "sfx": "loud"}).status_code
+        == 422
+    )

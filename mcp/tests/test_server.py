@@ -527,3 +527,44 @@ def test_story_apply_suggestions_error_text():
     with _patch_client(handler):
         out = server.story_apply_suggestions("r1")
     assert out["status"] == "failed" and "no suggestions" in out["error"]
+
+
+def test_narration_sfx_tools_hit_the_lane_routes():
+    seen: list[tuple[str, str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode() if request.content else None
+        seen.append((request.method, request.url.path, body))
+        return httpx.Response(
+            200, json=[{"kind": "kill"}] if "library" in request.url.path else {"session": {}}
+        )
+
+    with _patch_client(handler):
+        out = server.narration_set_sfx("joined", "j1", [{"id": "a", "kind": "kill", "at_s": 2.0}])
+        server.narration_reset_sfx("joined", "j1")
+        lib = server.narration_sfx_library()
+
+    assert out == {"session": {}} and lib == [{"kind": "kill"}]
+    assert [(m, p) for m, p, _ in seen] == [
+        ("PUT", "/api/v1/narration/joined/j1/sfx"),
+        ("DELETE", "/api/v1/narration/joined/j1/sfx"),
+        ("GET", "/api/v1/narration/sfx-library"),
+    ]
+    assert '"kind":"kill"' in seen[0][2].replace(" ", "")
+
+
+def test_story_join_forwards_sfx():
+    import json as _json
+
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            bodies.append(_json.loads(request.content))
+            return httpx.Response(200, json={"job_id": "j"})
+        return httpx.Response(200, json={"status": "completed", "output_path": "/x.mp4"})
+
+    with _patch_client(handler):
+        server.story_join(apply_edits="joined_x", sfx="narration")
+        server.story_join(rounds=["a", "b"])
+    assert bodies[0]["sfx"] == "narration" and bodies[1]["sfx"] is None

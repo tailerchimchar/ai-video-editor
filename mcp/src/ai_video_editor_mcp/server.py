@@ -2407,6 +2407,7 @@ def story_join(
     apply_edits: str | None = None,
     force_edits: bool = False,
     intro: str | None = None,
+    sfx: str | None = None,
 ) -> dict:
     """Join several rendered stories (round folder names, in game order) into
     one video: each game swipes in right-to-left with a whoosh, and the like &
@@ -2435,6 +2436,13 @@ def story_join(
     refuses when the map changed since the edits unless `force_edits=True`.
     Pass no `rounds` with it.
 
+    `sfx="narration"` leaves the ka-ching, death and whoosh sounds out of the
+    video: the narrate page's SFX lane owns them (select, delete, copy,
+    paste, soften) and the narration export mixes them in. With `apply_edits`
+    it switches an existing join over (rounds re-render as needed, with or
+    without pending edits). `"baked"` (the default for a new join) keeps
+    them in the video; None with `apply_edits` keeps the map's choice.
+
     Never mix solo-queue and team (ACL) games in one join. Heavy ffmpeg
     work: one at a time. Job-based; waits for completion.
     """
@@ -2450,6 +2458,7 @@ def story_join(
         "subscribe_after": subscribe_after,
         "title": title,
         "intro": intro,
+        "sfx": sfx,
     }
     with _client() as c:
         r = c.post(f"{API}/story/join", json=body)
@@ -2692,6 +2701,39 @@ def narration_set_camera_regions(kind: str, key: str, regions: list[dict]) -> di
     An empty list clears them. Returns the session."""
     with _client() as c:
         return _narration_result(c.put(_narration_url(kind, key, "/camera-regions"), json=regions))
+
+
+@mcp.tool()
+def narration_set_sfx(kind: str, key: str, cues: list[dict]) -> dict:
+    """Replace the SFX lane of a joined video in narration mode (`story_join`
+    with `sfx="narration"`; the session view's `sfx_mode`). Each cue is
+    `{"id", "kind", "at_s", "volume", "muted"}`: kind one of
+    `narration_sfx_library`'s (kill = ka-ching, death, whoosh), `at_s` the
+    joined-video second the sound's hit lands on, volume 0-2 (kill seeds at
+    0.8, death 0.9, whoosh 1.0). Deleting a seeded cue keeps it deleted after
+    a re-join. Returns the session."""
+    with _client() as c:
+        return _narration_result(c.put(_narration_url(kind, key, "/sfx"), json=cues))
+
+
+@mcp.tool()
+def narration_reset_sfx(kind: str, key: str) -> dict:
+    """Back to the render's sounds: every cue the owner deleted, moved or
+    softened is forgotten and the lane is seeded again. Returns the session."""
+    with _client() as c:
+        return _narration_result(c.delete(_narration_url(kind, key, "/sfx")))
+
+
+@mcp.tool()
+def narration_sfx_library() -> list[dict]:
+    """The sounds the SFX lane can place: `[{kind, label, url, hit_s,
+    default_volume}]` (ka-ching, death, and the whoosh when the owner's
+    whoosh.wav is in the workspace)."""
+    with _client() as c:
+        r = c.get(f"{API}/narration/sfx-library")
+        if r.status_code != 200:
+            return [{"status": "failed", "error": r.text}]
+        return r.json()
 
 
 @mcp.tool()
