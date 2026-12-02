@@ -31,8 +31,8 @@ usually say what kind of video; later you should suggest the format yourself
 
 | System | Job |
 |---|---|
-| Supabase | Raw VODs only |
-| ai-video-editor-data (private git) | Story JSON synced between laptop and PC; never video, transcripts or prose |
+| Supabase | Raw VODs (`outplayed`) and finished cuts (`finished`, one version per video) |
+| ai-video-editor-data (private git) | Story JSON, per-game catalog and finished-video manifests synced between laptop and PC; never video, transcripts or prose |
 | Google Drive | Shorts, edited and trimmed videos, mainly for the Grok editor bot |
 | FastAPI (`api/`) | Backend: APIs, MCP server (`mcp/`), rate limits, retries, backoff. Local now, maybe Railway later |
 | Web (`web/`) | Frontend: videos, compilations, narration recording |

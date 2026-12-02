@@ -52,6 +52,13 @@ assets/<recording-stem>/mic.json     # {stream_index, method, activity}: no spee
 joined/<stem>.join.json              # join map v2
 joined/<stem>.chapters.txt
 joined/<stem>.edits.json             # the PC's pending hook edits, when present
+# added 2026-12-02 by spec-finished-archive.md (catalog + archive):
+rounds/<round>/digest.json           # panel digest, refused when a speech key is found
+assets/<recording-stem>/match.json   # Riot summary: champion, K/D/A, result, length; no identities
+assets/<recording-stem>/highlights.json  # highlight clips cut from the recording
+pool/<YYYY-MM>.json                  # month pool index, asset ids -> recording stems
+joined/<stem>.session.json           # narration session (takes stay local); pull writes it only when absent or with --session
+finished/<stem>.json                 # finished-video manifest, written by finished-publish
 ```
 
 `<round>` is the story round name (for example `2026-11-26_0033_xayah_…`),

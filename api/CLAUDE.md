@@ -25,7 +25,14 @@ Code is public (`ai-video-editor`). The queue repo is for the bots. The data rep
 `ai-video-editor-data` is private and holds story JSON synced between the laptop
 and the PC (`story-push`, `story-pull`); it sits beside the code checkout, or set
 `DATA_DIR`. The allowlist of what may travel lives in `story/data_sync.py`. No
-API route and no MCP tool touch it, and the bots never see it.
+API route and no MCP tool touch it, and the bots never see it. Besides the
+story plans it carries the **per-game catalog** (`rounds/<round>/digest.json`,
+`assets/<stem>/match.json` Riot summary without identities,
+`assets/<stem>/highlights.json`, `pool/<YYYY-MM>.json`, the joined narration
+session) and the **finished-video manifests** (`finished/<stem>.json`, written
+by `finished-publish`), so a later montage can find every game and moment
+without the laptop: `docs/specs/spec-finished-archive.md`. `finished-list`
+prints the catalog.
 
 ## Candidate sources
 
@@ -83,7 +90,7 @@ timeline). Gotchas:
 
 | Store | Holds | Who can read it |
 |---|---|---|
-| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). `workspace` bucket = a one-off 2026-11-23 snapshot, not kept in sync. | The owner and this PC only. |
+| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, not kept in sync. | The owner and this PC only. |
 | **Google Drive** (dedicated bot account, `drive.file` scope) | Clips, digests, previews, renders for the Grok Bot team (`grokbot/drive.py`). | The Grok bots, via their Drive connector. |
 | **Local disk** | Everything else (working files, regenerable). | — |
 
@@ -146,6 +153,11 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
    under `renders/story/<round>/`. Publishing emits `round.published`, which
    wakes the Grok bots: while they are frozen, run it with
    `GROKBOT_WEBHOOK_URL=` empty and send the event later.
+8b. Archive, on the PC after the narrated export: `finished-publish <stem>`
+   (`--dry-run` first; `--drive` for a bot copy, which lists older Drive
+   copies and deletes nothing; `--title`/`--youtube` later edit the manifest
+   only). The mp4 goes to the `finished` bucket, the manifest and the
+   narration session to the data repo. Nothing automatic, no route, no tool.
 9. Month pool → monthly montage (royalty-free music only, once the
    precision gate passes).
 
