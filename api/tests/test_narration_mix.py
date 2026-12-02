@@ -208,3 +208,10 @@ def test_window_trim_uses_media_in():
     wins = [_win(take, 1, 15.0, 20.0)]
     fc = _graph(export_cmd(VIDEO, [take], OUT, mix=AudioMix(), camera_windows=wins))
     assert "trim=start=7.0:end=12.0" in fc
+
+
+def test_muted_region_is_silent():
+    regions = [GameAudioRegion(id="r1", start_s=5, end_s=9, level=0.5, muted=True)]
+    fc = _graph(export_cmd(VIDEO, [_take("a.webm", 1.0, 2.0)], OUT, mix=AudioMix(), game_regions=regions))
+    assert "volume=0:enable='between(t,5.0,9.0)'" in fc
+    assert "volume=0.5:enable" not in fc

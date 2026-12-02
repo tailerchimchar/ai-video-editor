@@ -31,10 +31,15 @@ describe("mixSchedule", () => {
     expect(s[1]).toEqual({ takeId: "late", whenS: 10, offsetS: 0, durationS: 5, gain: 2 });
   });
   it("regionLevelAt", () => {
-    const r = [{ id: "r", start_s: 5, end_s: 10, level: 0.5 }];
+    const r = [{ id: "r", start_s: 5, end_s: 10, level: 0.5, muted: false }];
     expect(regionLevelAt(r, 0.8, 5)).toBeCloseTo(0.4);
     expect(regionLevelAt(r, 0.8, 10)).toBe(0.8);
     expect(regionLevelAt(r, 0.8, 1)).toBe(0.8);
+  });
+  it("a muted region is silent whatever its level", () => {
+    const r = [{ id: "r", start_s: 5, end_s: 10, level: 0.5, muted: true }];
+    expect(regionLevelAt(r, 0.8, 6)).toBe(0);
+    expect(regionLevelAt(r, 0.8, 11)).toBe(0.8);
   });
   it("isVoiceAt", () => {
     const takes = [take("a", 0, 5), take("m", 10, 5, { muted: true })];

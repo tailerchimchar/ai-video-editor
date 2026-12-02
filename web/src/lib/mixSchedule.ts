@@ -45,10 +45,11 @@ export function scheduleFrom(takes: Take[], nowS: number): Scheduled[] {
   return out.sort((a, b) => a.whenS - b.whenS);
 }
 
-/** Game-audio gain at `tS`: the region's level scales `gameGain`. */
+/** Game-audio gain at `tS`: the region's level scales `gameGain`; a muted region is 0. */
 export function regionLevelAt(regions: GameAudioRegion[], gameGain: number, tS: number): number {
   const r = regions.find((g) => g.start_s <= tS && tS < g.end_s);
-  return r ? gameGain * r.level : gameGain;
+  if (!r) return gameGain;
+  return r.muted ? 0 : gameGain * r.level;
 }
 
 /** Is an unmuted take speaking at `tS`? */

@@ -84,9 +84,11 @@ class _Region(BaseModel):
 
 
 class GameAudioRegion(_Region):
-    """A stretch of video where the game audio plays at `level`."""
+    """A stretch of video where the game audio plays at `level` (silent while
+    `muted`; the level is kept for the unmute)."""
 
     level: float = Field(..., ge=0.0, le=2.0)
+    muted: bool = False
 
 
 class CameraRegion(_Region):

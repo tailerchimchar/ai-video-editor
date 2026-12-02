@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { GameAudioRegion } from "@/types/narration";
-import { clampRegions, MIN_REGION_S, splitRegion } from "../regions";
+import { clampRegions, MIN_REGION_S, splitRegion, toggleMute } from "../regions";
 
 const r = (id: string, start_s: number, end_s: number): GameAudioRegion => ({
   id,
   start_s,
   end_s,
   level: 0.5,
+  muted: false,
 });
 
 describe("clampRegions", () => {
@@ -42,5 +43,18 @@ describe("splitRegion", () => {
   });
   it("accepts a split exactly MIN_REGION_S inside the edge", () => {
     expect(splitRegion(regions, "a", 10 + MIN_REGION_S, () => "n")).toHaveLength(3);
+  });
+});
+
+describe("toggleMute", () => {
+  it("flips one region's muted flag and keeps its level", () => {
+    const out = toggleMute([r("a", 0, 5), r("b", 10, 15)], "b");
+    expect(out[0]).toEqual(r("a", 0, 5));
+    expect(out[1]).toEqual({ ...r("b", 10, 15), muted: true });
+    expect(toggleMute(out, "b")[1]).toEqual(r("b", 10, 15));
+  });
+  it("split halves keep muted", () => {
+    const out = splitRegion([{ ...r("a", 0, 5), muted: true }], "a", 2, () => "n");
+    expect(out?.map((g) => g.muted)).toEqual([true, true]);
   });
 });

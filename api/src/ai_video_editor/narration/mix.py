@@ -97,7 +97,7 @@ def _audio_graph(
         f"volume={mix.narration_gain},asplit=2[narr][key]"
     )
     levels = "".join(
-        f",volume={r.level}:enable='between(t,{r.start_s},{r.end_s})'"
+        f",volume={0 if r.muted else r.level}:enable='between(t,{r.start_s},{r.end_s})'"
         for r in sorted(game_regions, key=lambda r: r.start_s)
     )
     chains.append(f"[0:a]volume={mix.game_gain}{levels}[game]")

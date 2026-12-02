@@ -10,6 +10,7 @@ import { MixPanel } from "@/components/narration/MixPanel";
 import { RecordControls } from "@/components/narration/RecordControls";
 import { StoryboardPanel } from "@/components/narration/StoryboardPanel";
 import { SuggestionsPanel } from "@/components/narration/SuggestionsPanel";
+import { RegionInspector } from "@/components/narration/RegionInspector";
 import { TakeInspector } from "@/components/narration/TakeInspector";
 import { Timeline } from "@/components/narration/timeline/Timeline";
 import { VideoPlayer } from "@/components/VideoPlayer";
@@ -109,6 +110,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   // The full mix (game audio + every take, ducked) plays through Web Audio.
   useMixPreview({ video, session: view?.session, buffers, enabled: !capture.recording, audio });
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
 
   // The hook track and the body chapters (joined videos whose map has a hook
   // block), with one undo history for both (D32); one selection on the
@@ -147,6 +149,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     if (takeId) {
       setSelectedHookId(null);
       setSelectedChapterId(null);
+      setSelectedRegionId(null);
     }
   };
   const selectHook = (pickId: string | null) => {
@@ -154,6 +157,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     if (pickId) {
       setSelectedTakeId(null);
       setSelectedChapterId(null);
+      setSelectedRegionId(null);
     }
   };
   const selectChapter = (pieceId: string | null) => {
@@ -161,6 +165,15 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
     if (pieceId) {
       setSelectedTakeId(null);
       setSelectedHookId(null);
+      setSelectedRegionId(null);
+    }
+  };
+  const selectRegion = (regionId: string | null) => {
+    setSelectedRegionId(regionId);
+    if (regionId) {
+      setSelectedTakeId(null);
+      setSelectedHookId(null);
+      setSelectedChapterId(null);
     }
   };
   const changeHook = (clips: TrackClip[]) => void hookPicks.setPicks(clips);
@@ -314,6 +327,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
   const failure = failed.find((m) => m.error)?.error;
   const editError = failure ? (failure as Error).message : null;
   const selectedTake = session.takes.find((t) => t.id === selectedTakeId);
+  const selectedRegion = regions.find((g) => g.id === selectedRegionId);
   const selectedHook = hookLay?.hooks.find((h) => h.clip.id === selectedHookId);
 
   return (
@@ -372,6 +386,8 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
             markers={view.markers}
             regions={regions}
             mix={session.mix}
+            selectedRegionId={selectedRegionId}
+            onSelectRegion={selectRegion}
             onRegionsChange={changeRegions}
             hook={
               hookView && {
@@ -477,7 +493,7 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               onClose={() => selectHook(null)}
             />
           )}
-          {hookView && !selectedHook && !selectedTake && (
+          {hookView && !selectedHook && !selectedTake && !selectedRegion && (
             <StoryboardPanel
               storyboard={storyboard.data}
               hook={hookView}
@@ -487,6 +503,17 @@ function NarrationWorkspace({ target }: { target: TargetRef }) {
               chapters={chaptersView}
               onApplyChapters={chapterEdits.editable ? chapterEdits.apply : undefined}
               onRestore={chapterEdits.editable ? chapterEdits.restore : undefined}
+            />
+          )}
+
+          {selectedRegion && (
+            <RegionInspector
+              key={selectedRegion.id}
+              region={selectedRegion}
+              regions={regions}
+              video={video}
+              onChange={changeRegions}
+              onDeselect={() => setSelectedRegionId(null)}
             />
           )}
 

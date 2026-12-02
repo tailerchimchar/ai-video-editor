@@ -81,12 +81,13 @@ export interface AudioMix {
   duck_release_ms: number;
 }
 
-/** A span where the game audio is scaled by `level`. */
+/** A span where the game audio is scaled by `level` (silent while `muted`; the level is kept). */
 export interface GameAudioRegion {
   id: string;
   start_s: number;
   end_s: number;
   level: number;
+  muted: boolean;
 }
 
 /** A span where the camera box is overridden. */

@@ -48,3 +48,8 @@ export function splitRegion(
   }
   return out;
 }
+
+/** Flip one region's mute; its level is kept for the unmute. */
+export function toggleMute(regions: GameAudioRegion[], id: string): GameAudioRegion[] {
+  return regions.map((g) => (g.id === id ? { ...g, muted: !g.muted } : g));
+}

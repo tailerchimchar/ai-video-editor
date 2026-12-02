@@ -51,6 +51,8 @@ interface TimelineProps {
   peaks: Peaks | undefined;
   markers: Marker[];
   regions: GameAudioRegion[];
+  selectedRegionId: string | null;
+  onSelectRegion: (id: string | null) => void;
   mix: AudioMix;
   onRegionsChange: (regions: GameAudioRegion[]) => void;
 
@@ -411,11 +413,8 @@ export function Timeline(props: TimelineProps) {
                 onSeek={props.onSeek}
                 getPlayheadS={getPlayheadS}
                 disabled={!!props.disabled}
-                deselect={!!hook?.selectedId || !!chapters?.selectedId || !!props.selectedTakeId}
-                onSelectRegion={() => {
-                  hook?.onSelect(null);
-                  chapters?.onSelect(null);
-                }}
+                selectedId={props.selectedRegionId}
+                onSelect={props.onSelectRegion}
               />
               {gameMarkers.map((m, i) => {
                 const x = sToPx(view, m.at_s);
