@@ -58,3 +58,12 @@ changes with the part of the video, the voice stays his own.
 - **Hook (owner 2026-11-27):** a montage of the best plays played through; the voice carries the 10/0 stat and one credential sentence over it; opening line only, no op.gg card. Built as `--hook-mode play` in [[Story-join]].
 - **Editing the hook on the page (owner 2026-11-28):** trim, extend, move, split, delete hook clips on the timeline; see [[Story-join]].
 - **Timeline like a normal editor (owner 2026-11-30):** frames and chapters are one video lane; **S** splits whatever is selected (chapter, hook clip, audio region); a row under the video shows every sound effect the render adds (ka-ching, death, whoosh) so he can see where they land. Future effects (gong, skadoosh) go on that row too.
+
+## After the narrated export (owner 2026-12-02, first narrated story)
+- **Captions only on the funny lines**, TikTok style: one word at a time, big white Impact with a black outline, upper middle. A quote gets its attribution revealed after the last word (the Sun Tzu bit: "— SUN TZU", gong, then "(probably)").
+- **He picks the effects:** propose a timestamped list from the transcript and he approves each item. Don't add effects he didn't pick.
+- **Misspoke? Don't re-record:** a "*E 🤓" style correction on screen at the word.
+- **Items bought off-centre or too fast** get a 2 s freeze-zoom on the shop.
+- **Slow-mo can't go in after export:** voice and ka-chings are baked in. Use a zoom, or add the slow-mo on the PC before exporting.
+- **No "sorry for the mic" line.** Fix it in the polish instead: his export came out about -35 dB mean, so normalise it to -14 LUFS (high-pass, light denoise).
+- **Open gap:** the polish (captions, freeze-zoom, zoom, SFX, loudnorm) was a scratch script, `polish.py`. It needs an MCP tool, and drawtext still segfaults on the laptop, so it uses PIL PNGs and a qtrle caption layer.
