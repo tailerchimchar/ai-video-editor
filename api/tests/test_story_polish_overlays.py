@@ -176,11 +176,11 @@ def test_label_wraps_long_text_to_lines_within_the_frame(records, fonts):
     assert len(items) == 1 and items[0].image.width <= 1700 and items[0].image.height > 100
 
 
-def test_wasted_draws_red_text_centered(records, fonts):
-    items = _items(records, fonts, Wasted(at_s=10.0, until_s=12.5))
-    assert (
-        len(items) == 1 and items[0].x is None and items[0].start == 10.3 and items[0].end == 12.5
-    )
+def test_wasted_text_lands_with_the_grey_and_is_gta_sized(records, fonts):
+    items = _items(records, fonts, Wasted(at_s=10.0))
+    assert len(items) == 1 and items[0].x is None
+    assert items[0].start == 12.35 and items[0].end == 14.8  # grey_after_s, until = at + 4.8
     im = items[0].image
+    assert 100 < im.height < 200 and im.width < 900  # lowercase "wasted", not a banner
     reds = [im.getpixel((x, im.height // 2)) for x in range(0, im.width, 3)]
-    assert any(p[0] > 150 and p[1] < 60 and p[3] == 255 for p in reds)
+    assert any(p[0] > 150 and p[1] < 90 and p[3] == 255 for p in reds)

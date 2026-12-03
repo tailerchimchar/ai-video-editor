@@ -74,7 +74,13 @@ def clip_filter(op: ZoomHold | Wasted) -> str:
     if isinstance(op, ZoomHold):
         w, h, x, y = op.crop
         return f"crop={w}:{h}:{x}:{y},scale={FRAME_W}:{FRAME_H}"
-    return "hue=s=0,eq=brightness=-0.06:contrast=1.08"
+    g = f"{op.grey_after_s:.2f}"
+    return (
+        f"setpts={op.slow:.1f}*PTS,"
+        f"hue=s=0:enable='gte(t,{g})',"
+        f"eq=brightness=-0.05:contrast=1.1:enable='gte(t,{g})',"
+        f"noise=alls=12:allf=t:enable='gte(t,{g})'"
+    )
 
 
 def layer_cmds(

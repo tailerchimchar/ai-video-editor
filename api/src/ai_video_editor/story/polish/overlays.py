@@ -35,7 +35,7 @@ FRAME_W, FRAME_H = 1920, 1080
 CAP_Y = 830  # caption baseline: just above the ability bar
 LABEL_Y = 140
 LABEL_MAX_W = 1700
-WASTED_RED = "#B3121F"
+WASTED_RED = "#C9393B"  # the GTA pinkish red
 ITEM_Y = 110
 STICKER_FADE_IN = ((0.0, 0.10), (0.15, 0.2), (0.30, 0.3), (0.45, None))  # None = op alpha
 STICKER_FADE_OUT = (0.3, 0.2, 0.1)  # each 0.2 s, ending at until_s
@@ -228,10 +228,10 @@ def _sticker(op: Sticker, fonts: Fonts) -> list[Item]:
 
 
 def _wasted(op: Wasted, fonts: Fonts) -> list[Item]:
-    """The red WASTED lands 0.3 s after the grey clip starts (the GTA beat)."""
-    word = text_img(op.text, 190, font=fonts.impact, fill=WASTED_RED, stroke=10)
-    y = (FRAME_H - word.height) // 2 - 40
-    return [Item(word, None, y, op.at_s + 0.3, op.until_s)]
+    """The small red lowercase word lands with the grey, on the horn."""
+    word = text_img(op.text, op.text_size, font=fonts.impact, fill=WASTED_RED, stroke=6)
+    y = (FRAME_H - word.height) // 2 - 30
+    return [Item(word, None, y, op.at_s + op.grey_after_s, op.until_s)]
 
 
 def _attribution(op: Attribution, fonts: Fonts) -> list[Item]:

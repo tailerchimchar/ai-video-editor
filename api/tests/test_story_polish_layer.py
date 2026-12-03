@@ -94,12 +94,12 @@ def test_item_bounds_with_sub_millisecond_times_still_draw(tmp_path):
     assert (736.4, 743.872) in drawn and (10.0, 11.0) in drawn
 
 
-def test_wasted_cuts_a_grayscale_clip(tmp_path):
+def test_wasted_clip_is_slowed_then_greys_at_the_horn(tmp_path):
     from ai_video_editor.story.polish.ops import Wasted
 
-    cmds, _layer = layer_cmds(
-        tmp_path / "c.txt", [Wasted(at_s=5.0, until_s=7.5)], Path("s.mp4"), 20.0, tmp_path
-    )
+    cmds, _layer = layer_cmds(tmp_path / "c.txt", [Wasted(at_s=5.0)], Path("s.mp4"), 20.0, tmp_path)
     vf = cmds[1][cmds[1].index("-vf") + 1]
-    assert "hue=s=0" in vf and cmds[1][cmds[1].index("-t") + 1] == "2.500"
-    assert "-itsoffset" in cmds[2] and cmds[2][cmds[2].index("-itsoffset") + 1] == "5.000"
+    assert vf.startswith("setpts=2.0*PTS,")  # half speed from the death on
+    assert "hue=s=0:enable='gte(t,2.35)'" in vf and "noise=" in vf  # grey + grain on the horn
+    assert cmds[1][cmds[1].index("-t") + 1] == "4.800"
+    assert cmds[2][cmds[2].index("-itsoffset") + 1] == "5.000"
