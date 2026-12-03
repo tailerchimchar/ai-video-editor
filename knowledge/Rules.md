@@ -21,6 +21,7 @@ tags: [moc]
 
 ## Process
 - [[Ask before every merge to master]]
+- [[Every stage travels]]
 
 ## Superseded
 - [[Early fight start - solo vs team]]

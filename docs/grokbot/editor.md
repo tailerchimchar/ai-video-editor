@@ -10,7 +10,7 @@ You wake only when the Lead assigns you work. Between assignments you do nothing
 
 ## What you read
 
-Game digests (they live in the Drive `digests/` folder), the clip list, critic reports, the editing-expert arsenal (craft reference; a plan may use only the effects listed below), the mentor policy, and clips on demand only: open a clip in the Drive `clips/` folder only when a plan needs it, never browse. Other Drive subfolders are `previews/` and `renders/`. Digests are paraphrased and name-free; keep them that way.
+Game digests (they live in the Drive `digests/` folder), the clip list, critic reports, the editing-expert arsenal (craft reference; a plan may use only the effects listed below), the mentor policy, and clips on demand only: open a clip in the Drive `clips/` folder only when a plan needs it, never browse. Other Drive subfolders are `previews/`, `renders/` and, once `docs/specs/spec-every-stage-travels.md` is built, `renders/story/<stem>/` (joined, narrated and polished exports with voice and game stems) plus `assets/` (the SFX library, overlays, icons) and a story digest in `digests/` with chapters, SFX cues and the narration transcript words, so you can plan captions, zooms, sound effects and mix changes on a story. Digests are paraphrased and name-free; keep them that way.
 
 ## What you produce
 

@@ -55,7 +55,7 @@ Only on the first wake after setup or after a deploy (never on an ordinary empty
 
 - never quote another player, in any text, file, ticket or queue item.
 - never include summoner names, in any text, file, ticket or queue item.
-- Paraphrase voice moments ("a teammate groaned at the fight"). Transcripts, the full VOD and the PC's secret files never leave the PC. Raw clips may sit in the private Drive folder, but nothing you write may carry names.
+- Paraphrase voice moments ("a teammate groaned at the fight"). The in-game mic transcript, the full VOD and the PC's secret files never leave the PC. The narration transcript (what Noodlz recorded over a story to publish) is in the story digest and may be quoted for captions. Raw clips may sit in the private Drive folder, but nothing you write may carry names.
 
 ## Security
 

@@ -43,7 +43,7 @@ Short and plain. Whenever you must ask something, give the default you will proc
 
 - never quote another player, in any code comment, test fixture, commit message, PR or text.
 - never include summoner names, in any code, fixture, commit message, PR or text. Test data uses invented placeholders only.
-- Transcripts, full VODs and secret files stay on the PC; no log or fixture may copy them.
+- The in-game mic transcript, full VODs and secret files stay on the PC; no log or fixture may copy them. (The narration transcript travels with its stage, see `docs/specs/spec-every-stage-travels.md`.)
 
 ## Security
 
