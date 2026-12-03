@@ -124,15 +124,19 @@ def layer_cmds(
         )
         clips.append((z, clip))
     inputs: list[str | Path] = ["-i", text]
-    graph = []
-    prev = "[0:v]"
-    for i, (z, clip) in enumerate(clips, start=1):
-        inputs += ["-itsoffset", f"{z.at_s:.3f}", "-i", clip]
-        graph.append(f"[{i}:v]format=argb[z{i}]")
-        out = f"[o{i}]"
-        graph.append(f"{prev}[z{i}]overlay=0:0:eof_action=pass:format=auto{out}")
-        prev = out
-    graph.append(f"{prev}format=argb[layer]")
+    if not clips:
+        graph = ["[0:v]format=argb[layer]"]
+    else:
+        # The text is split: once as the base the zooms land on, once overlaid
+        # last so captions stay visible during a zoom.
+        graph = ["[0:v]split[t0][t1]"]
+        prev = "[t0]"
+        for i, (z, clip) in enumerate(clips, start=1):
+            inputs += ["-itsoffset", f"{z.at_s:.3f}", "-i", clip]
+            graph.append(f"[{i}:v]format=argb[z{i}]")
+            graph.append(f"{prev}[z{i}]overlay=0:0:eof_action=pass:format=auto[o{i}]")
+            prev = f"[o{i}]"
+        graph.append(f"{prev}[t1]overlay=0:0:eof_action=pass:format=auto,format=argb[layer]")
     cmds.append(
         _ffmpeg(
             *inputs, "-filter_complex", ";".join(graph), "-map", "[layer]", "-c:v", "qtrle", layer

@@ -57,10 +57,14 @@ def session_file(ws: Path, stem: str) -> Path:
     return _work_dir(ws, stem) / "narration" / "session.json"
 
 
-def _work_dir(ws: Path, stem: str) -> Path:
+def work_dir(ws: Path, stem: str) -> Path:
+    """A joined video's work folder or a single round's."""
     if stem.startswith(_JOINED_PREFIX):
         return ws / "story" / "_joined" / stem
     return ws / "story" / stem
+
+
+_work_dir = work_dir
 
 
 def check_fresh(export: Path, session: Path) -> None:

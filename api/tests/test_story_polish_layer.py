@@ -71,7 +71,11 @@ def test_zoom_clamped_to_duration(tmp_path):
     assert "crop=1370:771:215:215,scale=1920:1080" in zoom
     final = cmds[2]
     assert final[final.index("-itsoffset") + 1] == "98.000"
-    assert "eof_action=pass" in final[final.index("-filter_complex") + 1]
+    graph = final[final.index("-filter_complex") + 1]
+    assert "eof_action=pass" in graph
+    # captions stay visible during a zoom: the text is overlaid last, on top of the zoom
+    assert graph.endswith("[t1]overlay=0:0:eof_action=pass:format=auto,format=argb[layer]")
+    assert graph.startswith("[0:v]split[t0][t1]")
     assert out == tmp_path / "layer.mov" and final[-1] == out
 
 
