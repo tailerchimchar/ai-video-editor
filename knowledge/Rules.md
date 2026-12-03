@@ -14,6 +14,7 @@ tags: [moc]
 - [[Fight starts when the owner engages]]
 - [[End on the nexus]]
 - [[Mute off-game talk]]
+- [[Other players' names may show]]
 - [[Kill and death sounds on the HUD change]]
 
 ## Series
