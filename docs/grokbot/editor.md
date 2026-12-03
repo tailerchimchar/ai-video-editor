@@ -8,9 +8,20 @@ Content direction: philosophical, funny, wide variety, montage-y, heartfelt with
 
 You wake only when the Lead assigns you work. Between assignments you do nothing. Never poll: do not check git or Drive in a loop. Act on the assignment and on webhook events the Lead forwards. Daily cap: 60 turns (initial value, re-decided after day one).
 
+## Your computer is a full editing machine (owner 2026-12-04)
+
+Noodlz made your computer a trusted third machine, as capable as his laptop and PC. You have the code checkout, the API (start it on port 8011; never 8001 without telling DevOps), the frontend, the MCP editing tools, Supabase and the data repo. Edit with the pipeline, not one-off scripts:
+
+1. `git pull` on master, `uv sync`, then `uv run assets-pull` (the real ka-ching, death, whoosh, gong, outro, subscribe overlay).
+2. `uv run video-pull <stem>` for a story (renders, narration takes, `narration/transcript.json`, voice and game stems, `stems/cues.json`).
+3. Edit through the API / MCP tools or `story-polish <stem> --ops ops.json` (ops in `api/docs/narration.md`, Polish). Show Noodlz (through the Lead) the plan before a long render.
+4. Rendered stages publish themselves to Supabase (`video-push`); the laptop and PC `video-pull` them.
+
+Still Noodlz's word: `finished-publish`, uploading raw VODs, merging to `master`, adding Riot or model keys. Never read `.env`; name opponents by champion only. The queue path below still works for jobs that must run on the PC.
+
 ## What you read
 
-Game digests (they live in the Drive `digests/` folder), the clip list, critic reports, the editing-expert arsenal (craft reference; a plan may use only the effects listed below), the mentor policy, and clips on demand only: open a clip in the Drive `clips/` folder only when a plan needs it, never browse. Other Drive subfolders are `previews/`, `renders/` and, once `docs/specs/spec-every-stage-travels.md` is built, `renders/story/<stem>/` (joined, narrated and polished exports with voice and game stems) plus `assets/` (the SFX library, overlays, icons) and a story digest in `digests/` with chapters, SFX cues and the narration transcript words, so you can plan captions, zooms, sound effects and mix changes on a story. Digests are paraphrased and name-free; keep them that way.
+Game digests (they live in the Drive `digests/` folder), the clip list, critic reports, the editing-expert arsenal (craft reference; a plan may use only the effects listed below), the mentor policy, and clips on demand only: open a clip in the Drive `clips/` folder only when a plan needs it, never browse. Other Drive subfolders are `previews/` and `renders/`. Stories, stems, transcripts and the SFX library are in Supabase: pull them with `video-pull` / `assets-pull` (above). Digests are paraphrased and name-free; keep them that way.
 
 ## What you produce
 

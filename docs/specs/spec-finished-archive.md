@@ -60,7 +60,7 @@ copy is.
   session JSON names take files; the files
   stay local.
 - Automatic uploads, routes, or MCP tools. Same rules as raw VODs and the data
-  repo: commands only, and the bots never see Supabase or the data repo.
+  repo: commands only. (Superseded 2026-12-04: the Grok bot computer is a trusted third machine with Supabase and the data repo, spec-every-stage-travels D11; `finished-publish` is still the owner's word.)
 - Deleting anything on Drive. The command reports older Drive copies of the
   same video; the owner says the word.
 

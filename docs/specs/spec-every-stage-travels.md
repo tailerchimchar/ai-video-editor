@@ -1,6 +1,9 @@
 # Spec: every stage travels (video sync for two machines and the bots)
 
-Status: Approved by the owner 2026-12-03 ("sure yes do it"). Phase 2
+Status: Approved by the owner 2026-12-03 ("sure yes do it"). **2026-12-04: D3 is
+superseded by D11** (the Grok bot computer is a trusted third machine with
+Supabase, the data repo, the API and the MCP tools), so Phase 3 below is being
+re-scoped: the Drive mirror is likely unneeded; open questions sent to the bots. Phase 2
 (`story-polish`: ops, renderer, route, MCP tool, `finished-publish --polished`)
 built on `feat/story-polish` 2026-12-03 (PC night window); Phase 1 (T1–T4:
 `video-push` / `video-pull` + ledger, `assets-push` / `assets-pull`,
@@ -222,6 +225,7 @@ Editor bot gets its first story digest.
 | D7 | Story plans | `edit_plan` gets a story target with the polish ops; approval and queue rules unchanged | Smallest change that lets the Editor edit a story | Spec | 2026-12-03 |
 | D8 | Source of truth | Supabase for bytes, data repo for the ledger, Drive a mirror | Same shape as `spec-finished-archive.md`, now for every stage | Spec | 2026-12-03 |
 | D9 | Assets | A versioned `assets` bucket with a manifest; owner-recorded music excluded; fonts machine-local | Same bytes on both machines and in the runner; licences respected | Spec | 2026-12-03 |
+| D11 | Bot access (supersedes D3) | The Grok bot computer is a trusted third machine: Supabase keys, data repo, code checkout, API, MCP, frontend; it edits with the same commands as the laptop and PC | It already runs the repo and the API; a Drive-only bridge duplicates what Phase 1 gives any machine | Owner: "keep it as a trusted third machine", "grok bots are just as capable as our pc/laptop" | 2026-12-04 |
 | D10 | Build machine | Laptop builds, PC redeploys | Standing rule; the PC lagged a game tonight under three parallel ffmpeg passes | Owner | 2026-12-03 |
 
 ## Dependency Graph & Implementation Order

@@ -48,7 +48,7 @@ Only on the first wake after setup or after a deploy (never on an ordinary empty
 - Queue repo (private, `ai-video-editor-queue`): queue items only, in the `queue/` folder. Never edit or delete other files, never touch `rejected/`.
 - Jira AVE: full write, nowhere else.
 - You do not write to the main code repo and have no token for it.
-- You never run commands on the PC. The queue is the only way you act on it.
+- You never run commands on the PC. The queue is the only way you act on it. Your own computer is different: it is a trusted third machine with the repo, the API, Supabase and the data repo, and the Editor edits there directly (editor.md, "Your computer is a full editing machine").
 - The Viewer has no queue access. You hand the Viewer's hook, title, caption, hashtags and thumbnail timestamp to the Editor, who puts them in the plan's `copy` block, and you pass hook verdicts along.
 
 ## Privacy rules (verbatim, no exceptions)

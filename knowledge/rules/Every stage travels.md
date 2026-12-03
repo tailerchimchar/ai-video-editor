@@ -8,8 +8,8 @@ video: "[[Xayah Kaisa Yunara - fact card]]"
 
 A render, a join, a narration export or a polish is not finished until its
 output has left the machine: into Supabase (`videos/<stem>/<stage>/`), with a
-ledger line in the data repo, and mirrored to Drive by the PC runner for the
-bots. Nothing waits for a human to copy a file.
+ledger line in the data repo, where all three machines (laptop, PC, Grok
+bots) can pull it. Nothing waits for a human to copy a file.
 
 **What the owner said (2026-12-03):** "anything you make needs to be
 distributed either on drive or supabase. today i couldn't work bc the audio
@@ -31,7 +31,7 @@ checked; a file changed locally is kept unless `--replace`). Shared sounds and
 the outro: `assets-push` / `assets-pull`. A push from a machine that never
 pulled cannot delete the other machine's takes (`--prune` to mean it).
 `--no-publish` (or `VIDEO_AUTO_PUBLISH=0`) skips the upload for one run.
-Still to build: the runner's Drive mirror and story digest for the bots.
+Since 2026-12-04 the Grok bots' computer pulls the same way ([[Grok bots are a third machine]]); a Drive mirror for them is likely not needed.
 
 **Still his word:** `finished-publish` (the posted version) and which raw VODs
 go up. Spec: `docs/specs/spec-every-stage-travels.md`. Replaces the older

@@ -25,7 +25,8 @@ Code is public (`ai-video-editor`). The queue repo is for the bots. The data rep
 `ai-video-editor-data` is private and holds story JSON synced between the laptop
 and the PC (`story-push`, `story-pull`); it sits beside the code checkout, or set
 `DATA_DIR`. The allowlist of what may travel lives in `story/data_sync.py`. No
-API route and no MCP tool touch it, and the bots never see it. Besides the
+API route and no MCP tool touch it. The Grok bot computer is a trusted third
+machine and has a checkout of it too (owner 2026-12-04). Besides the
 story plans it carries the **per-game catalog** (`rounds/<round>/digest.json`,
 `assets/<stem>/match.json` Riot summary without identities,
 `assets/<stem>/highlights.json`, `pool/<YYYY-MM>.json`, the joined narration
@@ -90,7 +91,7 @@ timeline). Gotchas:
 
 | Store | Holds | Who can read it |
 |---|---|---|
-| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Every stage of every video (`videos` bucket, `<stem>/<stage>/…`, one version per stage, auto-published by the producer; spec `docs/specs/spec-every-stage-travels.md`; `video-push` / `video-pull`, ledger `videos/<stem>.json` in the data repo, `story/stages.py`). Shared assets (`assets` bucket, `manifest.json` with sha256: SFX, outro music, subscribe overlay; `assets-push` / `assets-pull`, `assets_sync.py`). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, superseded by `assets`. | The owner's two machines. |
+| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Every stage of every video (`videos` bucket, `<stem>/<stage>/…`, one version per stage, auto-published by the producer; spec `docs/specs/spec-every-stage-travels.md`; `video-push` / `video-pull`, ledger `videos/<stem>.json` in the data repo, `story/stages.py`). Shared assets (`assets` bucket, `manifest.json` with sha256: SFX, outro music, subscribe overlay; `assets-push` / `assets-pull`, `assets_sync.py`). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, superseded by `assets`. | The owner's three machines: laptop, PC, Grok bot computer. |
 | **Google Drive** (dedicated bot account, `drive.file` scope) | Mirror for the Grok Bot team, kept by the PC runner: clips, digests, previews, renders, story stages, assets (`grokbot/drive.py`). | The Grok bots, via their Drive connector. |
 | **Local disk** | Everything else (working files, regenerable). | — |
 
@@ -109,11 +110,12 @@ Rules:
   The allowlist is by named file in `story/stages.py` / `assets_sync.py`,
   pinned by tests; a ledger or manifest name off the list is refused on pull.
   Before a render on a fresh machine: `assets-pull` (SFX, outro, overlay).
-- **Bots never get Supabase access.** S3 keys open every bucket, including
-  full VODs, which the bot rules say never leave the PC. Bots stay on Drive;
-  the PC runner mirrors the bot-facing stages there (`grokbot-mirror`), one
-  version per stage, pruning the previous one. If that ever changes: a
-  separate bucket + short-lived signed URLs in the digest, never keys.
+- **The Grok bot computer is a trusted third machine** (owner 2026-12-04,
+  replaces "bots never get Supabase access"). It holds Supabase keys and the
+  data repo like the laptop and PC, runs the API and the MCP tools, and does
+  all the editing with the same commands. The keys open every bucket, raw VODs
+  included; the owner accepted that. What stays his word on every machine:
+  `finished-publish`, raw VOD uploads, merges, adding keys.
 - **Budget:** `STORAGE_MAX_TOTAL_GB` (default 100, = Pro's included quota)
   is enforced on every upload; the org spend cap is on as the backstop.
   The quota is org-wide, so the `ConXense` project counts against it too.
