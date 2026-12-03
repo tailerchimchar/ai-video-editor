@@ -16,7 +16,7 @@ from ...league.items import icon_path
 from ..finished import work_dir
 from .audio import audio_cmd, cues_for
 from .layer import layer_cmds, states_for, write_ffconcat
-from .ops import CaptionWords, PolishError, PolishPlan, ZoomHold, save_plan
+from .ops import CaptionWords, PolishError, PolishPlan, Wasted, ZoomHold, save_plan
 from .overlays import Fonts, fonts_from_settings, items_for, load_transcript
 
 Runner = Callable[[list], tuple[bool, str | None]]
@@ -128,7 +128,7 @@ def prepare(
         "items": items,
         "states": states,
         "cues": cues_for(plan),
-        "zooms": [op for op in plan.ops if isinstance(op, ZoomHold)],
+        "zooms": [op for op in plan.ops if isinstance(op, ZoomHold | Wasted)],
     }
 
 

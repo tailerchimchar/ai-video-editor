@@ -2477,12 +2477,17 @@ def story_polish(stem: str, ops: list[dict]) -> dict:
     Ops (times in video seconds):
     - caption_words {from_s, until_s, fixes{}}: one white Impact word at a time
       from the narration transcript, just above the ability bar; only funny lines.
-    - label {text, at_s, until_s, color=gold|white}: a tag at the top.
+    - label {text, at_s, until_s, color=gold|white, size=70}: a tag at the top;
+      a long note at size ~56 wraps to lines.
+    - wasted {at_s, until_s?=at+2.5, text="WASTED", sound="wasted", volume}: GTA
+      death: grey video, red WASTED, the wasted sound. Once or twice a video,
+      on the owner's own deaths.
     - zoom_hold {at_s, until_s, crop=[w,h,x,y]}: punch in on an outplay, hold 5 s.
     - item_pop {item, at_s, until_s?, kaching=true}: the item's icon top centre
       with its name and a ka-ching; never the shop.
-    - sticker {emoji="😒", at_s, until_s, size_px, alpha}: a translucent
-      emoji that fades in and out (the side-eye).
+    - sticker {image?, emoji="😒", at_s, until_s, size_px, alpha?, x?, y?}:
+      the side-eye dog (`image="stickers/side_eye_dog.png"`, owner rule) or an
+      emoji, fading in and out; x/y place it (default centred).
     - attribution {text, at_s, until_s, second_text?, second_at_s?, gong}: a
       quote's source after the last word, e.g. "— SUN TZU" then "(probably)".
     - sfx_at {name, at_s, volume}: a library sound (gong, whoosh, death, kaching).

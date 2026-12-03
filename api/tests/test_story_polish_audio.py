@@ -75,3 +75,15 @@ def test_audio_cmd_without_cues_still_limits(tmp_path):
     cmd = audio_cmd(Path("n.mp4"), [], tmp_path / "a.m4a")
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert graph.startswith("[0:a]alimiter=limit=0.95") and "amix" not in graph
+
+
+def test_wasted_adds_its_sound_cue(ws):
+    sfx_dir = ws / "sfx"
+    from ai_video_editor.story.polish.ops import PolishPlan, Wasted
+
+    (sfx_dir / "wasted.wav").write_bytes(b"RIFF")
+    (sfx_dir / "wasted.json").write_text('{"hit_s": 0.2}')
+    cues = cues_for(PolishPlan(stem="s", ops=[Wasted(at_s=10.0)]))
+    assert (
+        len(cues) == 1 and cues[0].at_s == 10.0 and cues[0].hit_s == 0.2 and cues[0].volume == 0.8
+    )
