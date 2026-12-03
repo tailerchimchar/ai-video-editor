@@ -40,6 +40,7 @@ from ..story.join import default_out, intro_path, join_stories
 from ..story.polish.ops import RESERVED_OPS, PolishError, PolishPlan
 from ..story.polish.render import polish
 from ..story.requests import OwnerRequest, StoryRequests, load_requests, save_requests
+from ..story.stages import publish_join, publish_polish
 from ..story.suggest.apply import apply_accepted
 from ..story.suggest.models import SuggestionSet
 from ..story.suggest.service import (
@@ -189,6 +190,7 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
             out = await asyncio.to_thread(
                 apply_edits, body.apply_edits, force=body.force_edits, sfx=body.sfx
             )
+            await asyncio.to_thread(publish_join, body.apply_edits)
             await finish_job(db, job_id, output_path=str(out), job_type="story_join")
             return
         out = await asyncio.to_thread(
@@ -204,6 +206,7 @@ async def _run_join_job(job_id: str, body: JoinBody) -> None:
             intro=intro_path(body.intro) if body.intro else None,
             sfx=body.sfx or "baked",
         )
+        await asyncio.to_thread(publish_join, Path(out).stem)
         await finish_job(db, job_id, output_path=str(out), job_type="story_join")
     except Exception as exc:
         with contextlib.suppress(Exception):
@@ -280,6 +283,7 @@ async def _run_polish_job(job_id: str, stem: str, plan: PolishPlan) -> None:
         await db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
         await db.commit()
         out = await asyncio.to_thread(polish, stem, plan, ws=Path(settings.workspace_dir))
+        await asyncio.to_thread(publish_polish, stem)
         await finish_job(db, job_id, output_path=str(out), job_type="story_polish")
     except (PolishError, Exception) as exc:
         with contextlib.suppress(Exception):

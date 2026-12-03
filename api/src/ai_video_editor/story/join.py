@@ -714,13 +714,18 @@ def main(argv: list[str] | None = None) -> int:
         "narration: left out, the narration page's SFX lane adds them at export. "
         "With --apply-edits it switches the join over (rounds re-render as needed)",
     )
+    ap.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="do not push the rounds and the joined stage to Supabase (VIDEO_AUTO_PUBLISH)",
+    )
     args = ap.parse_args(argv)
     if args.apply_edits:
         if args.rounds:
             ap.error("--apply-edits takes no rounds")
         # picks, mode and title come from the edits file, the options from the map
         join_flags = ("out", "title", "hook", "hook_mode", "hook_title", "outro", "music", "intro")
-        join_flags += ("music_start", "subscribe_after")
+        join_flags += ("music_start", "subscribe_after")  # --no-publish is fine here
         given = [f for f in join_flags if getattr(args, f) != ap.get_default(f)]
         if given:
             flags = ", ".join("--" + f.replace("_", "-") for f in given)
@@ -732,6 +737,8 @@ def main(argv: list[str] | None = None) -> int:
         except (StoryRenderError, ValueError) as e:
             print(f"story-join: {e}", file=sys.stderr)
             return 1
+        if not args.no_publish:
+            print(_publish(args.apply_edits))
         return 0
     if len(args.rounds) < 2:
         ap.error("need at least 2 rounds")
@@ -757,7 +764,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"story-join: {e}", file=sys.stderr)
         return 1
     print(res)
+    if not args.no_publish:
+        print(_publish(Path(out).stem))
     return 0
+
+
+def _publish(stem: str) -> str:
+    from .stages import publish_join
+
+    return publish_join(stem)
 
 
 if __name__ == "__main__":
