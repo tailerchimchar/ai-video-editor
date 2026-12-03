@@ -90,18 +90,25 @@ timeline). Gotchas:
 
 | Store | Holds | Who can read it |
 |---|---|---|
-| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, not kept in sync. | The owner and this PC only. |
-| **Google Drive** (dedicated bot account, `drive.file` scope) | Clips, digests, previews, renders for the Grok Bot team (`grokbot/drive.py`). | The Grok bots, via their Drive connector. |
+| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Every stage of every video (`videos` bucket, `<stem>/<stage>/…`, one version per stage, auto-published by the producer; spec `docs/specs/spec-every-stage-travels.md`, not built yet). Shared assets (`assets` bucket, manifest with sha256). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, superseded by `assets`. | The owner's two machines. |
+| **Google Drive** (dedicated bot account, `drive.file` scope) | Mirror for the Grok Bot team, kept by the PC runner: clips, digests, previews, renders, story stages, assets (`grokbot/drive.py`). | The Grok bots, via their Drive connector. |
 | **Local disk** | Everything else (working files, regenerable). | — |
 
 Rules:
-- **Nothing uploads to Supabase automatically.** A VOD goes up only when
-  the owner asks (`upload_vod_to_cloud` MCP tool → `POST /assets/{id}/cloud`).
-  No bulk sync, no scheduled jobs.
+- **Raw VODs never upload automatically.** A VOD goes up only when the owner
+  asks (`upload_vod_to_cloud` MCP tool → `POST /assets/{id}/cloud`). No bulk
+  sync of recordings.
+- **Every other stage publishes itself** (owner 2026-12-03): `story-join`, the
+  narration export and `story-polish` push their output to `videos/` when they
+  finish (`VIDEO_AUTO_PUBLISH`, `--no-publish` to skip) and write the stage
+  ledger to the data repo; `video-pull <stem>` fetches what the other machine
+  lacks. The narration transcript travels with its stage; the in-game mic
+  transcript (`transcripts` table) and `music/owner_recs/` never do.
 - **Bots never get Supabase access.** S3 keys open every bucket, including
-  full VODs, which the bot rules say never leave the PC. Bots stay on Drive.
-  If that ever changes: a separate bucket + short-lived signed URLs in the
-  digest, never keys — and first verify Grok can watch a video from a URL.
+  full VODs, which the bot rules say never leave the PC. Bots stay on Drive;
+  the PC runner mirrors the bot-facing stages there (`grokbot-mirror`), one
+  version per stage, pruning the previous one. If that ever changes: a
+  separate bucket + short-lived signed URLs in the digest, never keys.
 - **Budget:** `STORAGE_MAX_TOTAL_GB` (default 100, = Pro's included quota)
   is enforced on every upload; the org spend cap is on as the backstop.
   The quota is org-wide, so the `ConXense` project counts against it too.

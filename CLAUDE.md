@@ -31,9 +31,9 @@ usually say what kind of video; later you should suggest the format yourself
 
 | System | Job |
 |---|---|
-| Supabase | Raw VODs (`outplayed`) and finished cuts (`finished`, one version per video) |
-| ai-video-editor-data (private git) | Story JSON, per-game catalog and finished-video manifests synced between laptop and PC; never video, transcripts or prose |
-| Google Drive | Shorts, edited and trimmed videos, mainly for the Grok editor bot |
+| Supabase | Raw VODs (`outplayed`), every stage of every video (`videos`, one version per stage), shared assets (`assets`), finished cuts (`finished`, one version per video) |
+| ai-video-editor-data (private git) | Story JSON, per-game catalog, stage ledgers and finished-video manifests synced between laptop and PC; never video, in-game mic transcripts or prose |
+| Google Drive | Mirror for the Grok bots: clips, digests, previews, renders, story stages and assets, kept by the PC runner |
 | FastAPI (`api/`) | Backend: APIs, MCP server (`mcp/`), rate limits, retries, backoff. Local now, maybe Railway later |
 | Web (`web/`) | Frontend: videos, compilations, narration recording |
 | VLM | Looks at frames and says what is happening |
@@ -63,9 +63,16 @@ usually say what kind of video; later you should suggest the format yourself
 
 - Never read `api/.env`. Keys only in `.env`.
 - Name opponents by champion only.
-- Mic transcripts and VLM prose stay local; owner-recorded music never reaches Drive.
-- Nothing uploads to Supabase automatically, and bots never get Supabase access.
-- Upload to Drive only when Tailer asks. Drive is ~15 GB: keep one version per video.
+- The in-game mic transcript and VLM prose stay local; owner-recorded music never
+  reaches Drive. The narration transcript (words Tailer recorded to publish) travels
+  with its stage (owner 2026-12-03).
+- **Every stage travels** (owner 2026-12-03, `docs/specs/spec-every-stage-travels.md`):
+  a render, join, narration export or polish is finished only when its output is in
+  Supabase (`videos/<stem>/<stage>/`) with a ledger entry in the data repo, and the
+  PC runner has mirrored the bot-facing stages to Drive. Raw VODs and
+  `finished-publish` stay manual. Bots never get Supabase access; the runner is the
+  only bridge.
+- Drive is ~15 GB: one version per stage per video; the mirror prunes the previous one.
 - No destructive actions without asking.
 - When Tailer teaches a rule, write it to `knowledge/` the same day.
 - Update docs in the same commit as the feature change.
