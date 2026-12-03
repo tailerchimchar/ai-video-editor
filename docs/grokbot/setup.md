@@ -144,3 +144,34 @@ Music lives in two folders, each with a `licence.json`:
 Provenance comes from that entry, not the folder: only a `royalty_free` file with an entry (non-empty `licence`) counts as licensed. A file without an entry (including an old flat file in `WORKSPACE\music\` and a `download_music` call without a licence) is `unlicensed` and is not listed by `list_tracks`.
 
 Every render records `music_folder` (`royalty_free`, `owner_recs`, `unlicensed`, or null when there is no music) in its `index.json`; compilations record it in `spec.json`. Every Drive upload (`grokbot-publish-round` and the runner's render uploads) passes one guard: it refuses a file whose sidecar says `owner_recs` or `unlicensed`, a sidecar with music but no `royalty_free` provenance, and a file under `WORKSPACE\shorts\` without `index.json` provenance. Edit plans that pick `owner_recs` or unlicensed music are refused before anything changes. `grokbot-publish-round` checks every file before uploading any and exits 7 on a refusal.
+
+## 12. The Grok bots' computer as an editing machine (owner 2026-12-04)
+
+The bots' Linux computer (Debian 13, no GPU, ~15 GB RAM) is a trusted third machine
+(`knowledge/rules/Grok bots are a third machine.md`). One-time setup; run
+`uv run machine-check --online --api http://127.0.0.1:8011` from `api/` after each step
+until it says `ready to edit`.
+
+1. **Code:** a fresh checkout of master (leave older detached checkouts alone), `cd api && uv sync`.
+2. **Noodlz adds** to `api/.env` (bots never add keys): `SUPABASE_S3_ENDPOINT`,
+   `SUPABASE_S3_REGION`, `SUPABASE_S3_ACCESS_KEY_ID`, `SUPABASE_S3_SECRET_ACCESS_KEY`
+   (the same as the PC; `SUPABASE_KEY` is a different key the pipeline does not use),
+   `WORKSPACE_DIR`, `OUTPLAYED_MEDIA_DIR`, `FFMPEG_VIDEO_CODEC=libx264`. Riot and model
+   keys only if he wants first cuts there; editing needs none.
+3. **GitHub:** Noodlz gives a fine-grained token for `ai-video-editor` (read, PRs),
+   `ai-video-editor-data` (read/write) and the queue repo; `gh auth login` with it.
+4. **Data repo:** `git clone` the private `ai-video-editor-data` **next to** the code
+   checkout (same parent folder), on `main`, or set `DATA_DIR`. `video-push` writes the
+   stage ledger there; `video-pull` reads it.
+5. **Fonts:** Noto Color Emoji and DejaVu are picked up on their own (`api/src/ai_video_editor/fonts.py`).
+   For the Impact look, put `Anton-Regular.ttf` (SIL Open Font License, Google Fonts) in
+   `~/.local/share/fonts/`; without it captions fall back to DejaVu Sans Bold and
+   `machine-check` warns. Do not install the Microsoft core fonts package (it needs a
+   licence accepted).
+6. **Assets:** `uv run assets-pull`.
+7. **API and MCP:** run the API on port 8011 (`uv run uvicorn ai_video_editor.main:app --port 8011`
+   or the existing 8011 script); point the MCP client at `AI_VIDEO_EDITOR_URL=http://127.0.0.1:8011`.
+   Port 8001 is the shared copy: ask DevOps first.
+8. **VODs:** pull a recording with `download_vod_from_cloud` so it lands in
+   `OUTPLAYED_MEDIA_DIR` and the scan indexes it; never edit from a loose folder.
+

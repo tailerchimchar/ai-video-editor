@@ -28,6 +28,8 @@ from pydantic import BaseModel, Field
 from ..anthropic_surface import SpendCapError
 from ..candidates.probe import get_duration_seconds
 from ..config import settings
+from ..fonts import drawtext_fontfile
+from ..fonts import resolve as _resolve_font
 from ..league.map_zones import zone_of
 from ..league.phases import phase_of
 from ..league.play_models import (
@@ -54,7 +56,8 @@ SWEEP_PANELS_PER_CALL = 30
 FRAMES_PER_PANEL = 4
 CONFIRM_WIDTH_PX = 960
 CONFIRM_MAX_TOKENS = 4096
-FONT_PATH = Path("C:/Windows/Fonts/arial.ttf")
+# The burned-second label's font: Arial on Windows, Liberation/DejaVu on Linux.
+FONT_PATH = Path(_resolve_font("regular") or "C:/Windows/Fonts/arial.ttf")
 FrameState = Literal["none", "approach", "fighting", "aftermath"]
 
 
@@ -349,7 +352,7 @@ def _extract(
 
 def _seconds_drawtext() -> str:
     """drawtext burning the second since the window start, top-left."""
-    font = "fontfile='C\\:/Windows/Fonts/arial.ttf':" if FONT_PATH.is_file() else ""
+    font = drawtext_fontfile(FONT_PATH.as_posix()) if FONT_PATH.is_file() else ""
     return (
         f"drawtext={font}text='%{{eif\\:t\\:d}}s':x=10:y=10:fontsize=44:"
         "fontcolor=yellow:box=1:boxcolor=black@0.7"

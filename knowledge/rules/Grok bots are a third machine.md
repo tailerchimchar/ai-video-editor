@@ -27,6 +27,10 @@ described a design that was no longer true and kept planning work around it.
   one-off ffmpeg scripts, so the sounds, offsets and effects match.
 - Still the owner's word on every machine: merging to `master`, `finished-publish`,
   raw VOD uploads, adding keys (the bots never add Riot or model keys themselves).
+- Before editing, the bot runs `machine-check` and fixes what it lists; it reads
+  the same docs, vault and skills a Claude session reads (`docs/grokbot/editor.md`,
+  "Work the way the Claude sessions work"). Linux fonts: Noto Color Emoji, Anton for
+  the Impact look, DejaVu as a stand-in.
 - Unchanged: never read `.env`; opponents by champion; the in-game mic transcript
   stays with its machine.
 

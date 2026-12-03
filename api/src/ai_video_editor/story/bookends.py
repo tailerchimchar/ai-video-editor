@@ -56,7 +56,6 @@ OUTRO_SUB_HOLD_S = 4.6
 OUTRO_FRAME_BEFORE_END_S = 3.0  # stories fade to black at the very end
 OUTRO_TEXT = "THANKS FOR WATCHING"
 MUSIC_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".opus")
-_FONTS = ("C:/Windows/Fonts/impact.ttf", "C:/Windows/Fonts/arialbd.ttf")
 
 
 HookMode = Literal["tease", "play"]
@@ -154,10 +153,13 @@ def hook_window(
 
 
 def font_path() -> str:
-    for f in _FONTS:
-        if Path(f).is_file():
-            return f
-    raise StoryRenderError("no hook font found (impact.ttf / arialbd.ttf)")
+    from ..fonts import resolve
+
+    for kind in ("impact", "bold"):
+        found = resolve(kind)
+        if found:
+            return found
+    raise StoryRenderError("no hook font found (Impact, Anton, Arial Bold or DejaVu Sans Bold)")
 
 
 POP_S = 0.15  # the pop-in: 1.5x -> 1x over this long
