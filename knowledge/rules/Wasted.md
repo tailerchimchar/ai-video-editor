@@ -9,8 +9,10 @@ video: "[[Xayah Kaisa Yunara - fact card]]"
 On the owner's own death, once or twice a video at most: the picture goes
 grey like old GTA, **WASTED** in red letters lands a beat later, with the
 wasted sound. Polish op `wasted {at_s}` (2.5 s by default), sound
-`sfx/wasted.wav` (a cinematic braam from Pixabay; the real GTA sound is
-Rockstar's).
+`sfx/wasted.wav`: the audio of the YouTube short he sent
+(youtube.com/shorts/FA_6hIYUHuE), his call on the rights. Start the grey
+~0.3 s before the killing blow so WASTED lands on the death frame (the
+game greys itself at 0 HP, so a grey that starts there reads as late).
 
 **What the owner said (2026-12-03):** "maybe do the wasted as like old gta's
 where screen would turn gray. we could probably do that like once or twice a
