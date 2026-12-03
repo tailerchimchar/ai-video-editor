@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -46,7 +46,9 @@ class Settings(BaseSettings):
     # emoji glyphs (💀 🎯 😎 etc).
     caption_emoji_font_path: str = "C:/Windows/Fonts/seguiemj.ttf"
     # The story polish draws word captions and labels in Impact (PIL, not
-    # drawtext). Machine-local: Impact ships with Windows, both machines have it.
+    # drawtext). Machine-local. On a machine without these Windows paths (the
+    # Grok bots' Linux computer) each font falls back to `fonts.CANDIDATES`
+    # (Liberation / DejaVu, Anton for Impact, Noto Color Emoji): `_local_fonts`.
     caption_impact_font_path: str = "C:/Windows/Fonts/impact.ttf"
 
     # --- Phase 2: AI analyzer ---
@@ -537,6 +539,16 @@ class Settings(BaseSettings):
     # Self-imposed budget across the managed buckets (Pro includes 100 GB); an
     # upload that would push the total past it is refused.
     storage_max_total_gb: float = 100.0
+
+    @model_validator(mode="after")
+    def _local_fonts(self):
+        """A font path that does not exist here becomes this machine's equivalent."""
+        from .fonts import resolve_or_keep
+
+        self.caption_font_path = resolve_or_keep("regular", self.caption_font_path)
+        self.caption_emoji_font_path = resolve_or_keep("emoji", self.caption_emoji_font_path)
+        self.caption_impact_font_path = resolve_or_keep("impact", self.caption_impact_font_path)
+        return self
 
     @field_validator("grokbot_queue_repo_dir", mode="before")
     @classmethod

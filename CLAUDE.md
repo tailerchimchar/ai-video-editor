@@ -66,7 +66,8 @@ usually say what kind of video; later you should suggest the format yourself
   `story-join`, `video-push`, the MCP editing tools). The bots can do all the editing
   there while Tailer is at work. Riot and model keys are only on it if Tailer put
   them there; the bots never add keys themselves. The PC runner and the queue still
-  exist for work that must happen on the PC (narration, its GPU).
+  exist for work that must happen on the PC (narration, its GPU). Any machine:
+  `uv run machine-check` lists what it lacks (keys, data repo, fonts, encoder, assets).
 
 ## Rules
 

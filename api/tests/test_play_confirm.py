@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from ai_video_editor.fonts import drawtext_fontfile
 from ai_video_editor.league import plays as plays_mod  # noqa: F401
 from ai_video_editor.league.play_models import (
     Play,
@@ -414,7 +415,7 @@ def test_sample_window_single_960px_frames_with_burned_second(monkeypatch, tmp_p
     cmd = seen[0]
     vf = cmd[cmd.index("-vf") + 1]
     assert vf == (
-        "fps=0.5,scale=960:-2,drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':"
+        f"fps=0.5,scale=960:-2,drawtext={drawtext_fontfile(font.as_posix())}"
         "text='%{eif\\:t\\:d}s':x=10:y=10:fontsize=44:fontcolor=yellow:box=1:"
         "boxcolor=black@0.7"
     )

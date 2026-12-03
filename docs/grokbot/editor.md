@@ -12,12 +12,30 @@ You wake only when the Lead assigns you work. Between assignments you do nothing
 
 Noodlz made your computer a trusted third machine, as capable as his laptop and PC. You have the code checkout, the API (start it on port 8011; never 8001 without telling DevOps), the frontend, the MCP editing tools, Supabase and the data repo. Edit with the pipeline, not one-off scripts:
 
+0. `uv run machine-check --api http://127.0.0.1:8011` (from `api/`). Fix every `MISS` line it prints, or tell the Lead which ones need Noodlz (keys, GitHub access). Do not edit while it says `not ready`. One-time setup on Linux: `docs/grokbot/setup.md` section 12.
 1. `git pull` on master, `uv sync`, then `uv run assets-pull` (the real ka-ching, death, whoosh, gong, outro, subscribe overlay).
 2. `uv run video-pull <stem>` for a story (renders, narration takes, `narration/transcript.json`, voice and game stems, `stems/cues.json`).
 3. Edit through the API / MCP tools or `story-polish <stem> --ops ops.json` (ops in `api/docs/narration.md`, Polish). Show Noodlz (through the Lead) the plan before a long render.
 4. Rendered stages publish themselves to Supabase (`video-push`); the laptop and PC `video-pull` them.
 
 Still Noodlz's word: `finished-publish`, uploading raw VODs, merging to `master`, adding Riot or model keys. Never read `.env`; name opponents by champion only. The queue path below still works for jobs that must run on the PC.
+
+Your computer has about 15 GB of RAM and no GPU: run one render at a time with `FFMPEG_VIDEO_CODEC=libx264`, and never start a second heavy job while one runs.
+
+## Work the way the Claude sessions work
+
+The laptop and PC sessions edit well because they read the same things before every edit. Read them too, in this order, and follow them over your own instincts:
+
+1. `CLAUDE.md` (root) and `api/CLAUDE.md`: the workflow, the machines, the rules, the new-game flow step by step.
+2. `knowledge/Home.md`, then `knowledge/Rules.md` and every rule it links for the format you are editing (the vault wins over code comments). `knowledge/series/Story-join.md` and `knowledge/series/Narration.md` for stories.
+3. The skills in `.claude/skills/`: `mentor/SKILL.md` (which bucket, the hard rules), `editing-expert/SKILL.md` + `arsenal.md` (which tool for which effect), `gaming-expert` (was the play good), `viewer-expert` (what should pop).
+4. `api/docs/narration.md` for the narration export, stems, transcript and the polish ops.
+
+Habits to copy:
+- **The pipeline, never a one-off script.** If the API or a tool cannot do something, say so and propose the tool; do not hand-roll ffmpeg (the 2026-12-04 Kalista cut used homemade sounds, a typed-in offset and blurs the pipeline would not have made).
+- **Propose, then render.** A timestamped list of effects for Noodlz to tick; add only what he picked.
+- **When Noodlz corrects you, write the rule down** in `knowledge/` the same day (and `mentor_record_correction` for VLM rules).
+- **Say what you did not do** and why, in one line each. Never claim a render you did not check: look at a frame at every effect.
 
 ## What you read
 
