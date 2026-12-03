@@ -6,11 +6,14 @@ video: "[[Xayah Kaisa Yunara - fact card]]"
 ---
 # Wasted
 
-On the owner's own death, once or twice a video at most: the picture goes
-grey like old GTA, **WASTED** in red letters lands a beat later, with the
-wasted sound. Polish op `wasted {at_s}` (2.5 s by default), sound
-`sfx/wasted.wav` (a cinematic braam from Pixabay; the real GTA sound is
-Rockstar's).
+On the owner's own death, once or twice a video at most, the old-GTA beat:
+from the killing blow the picture runs at **half speed in full colour**; when
+the **horn** of the wasted sound rises (about 2.35 s in) it turns **grey and
+grainy** and a **small red lowercase "wasted"** lands mid-screen and holds.
+Not a big banner. Polish op `wasted {at_s}` (4.8 s by default, 2.4 s of
+footage), sound `sfx/wasted.wav` = the audio of the short he sent
+(youtube.com/shorts/FA_6hIYUHuE), his call on the rights. Reference: the
+GTA 5 Franklin wasted clip he screenshotted (2026-12-03).
 
 **What the owner said (2026-12-03):** "maybe do the wasted as like old gta's
 where screen would turn gray. we could probably do that like once or twice a
