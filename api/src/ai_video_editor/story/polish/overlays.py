@@ -165,12 +165,29 @@ def _item_pop(op: ItemPop, fonts: Fonts, icon_for: Callable[[str], Path | None])
     return [Item(out, None, ITEM_Y, op.at_s, op.until_s)]
 
 
+def sticker_img(path: str, size_px: int) -> Image.Image:
+    """A sticker PNG scaled to `size_px` wide; relative paths live under the workspace."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = Path(settings.workspace_dir) / p
+    if not p.is_file():
+        raise PolishError(f"sticker: {p} not found (stickers/ in the workspace)")
+    im = Image.open(p).convert("RGBA")
+    h = max(1, round(im.height * size_px / im.width))
+    return im.resize((size_px, h), Image.LANCZOS)
+
+
 def _sticker(op: Sticker, fonts: Fonts) -> list[Item]:
-    eye = emoji_img(op.emoji, op.size_px, font=fonts.emoji)
+    if op.image is not None:
+        eye = sticker_img(op.image, op.size_px)
+        alpha = 0.9 if op.alpha is None else op.alpha
+    else:
+        eye = emoji_img(op.emoji, op.size_px, font=fonts.emoji)
+        alpha = 0.38 if op.alpha is None else op.alpha
     y = (FRAME_H - eye.height) // 2 - 60
     hold_end = op.until_s - 0.2 * len(STICKER_FADE_OUT)
     schedule: list[tuple[float, float]] = [
-        (op.at_s + dt, op.alpha if a is None else a) for dt, a in STICKER_FADE_IN
+        (op.at_s + dt, alpha if a is None else a) for dt, a in STICKER_FADE_IN
     ]
     schedule += [(hold_end + 0.2 * i, a) for i, a in enumerate(STICKER_FADE_OUT)]
     ends = [t for t, _ in schedule[1:]] + [op.until_s]

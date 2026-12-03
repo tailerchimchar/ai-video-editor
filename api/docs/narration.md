@@ -199,8 +199,8 @@ fixes}` (white Impact, one word at a time, just above the ability bar, from
 `narration/transcript.json`), `label {text, at_s, until_s, color}` (gold tag at
 the top), `zoom_hold {at_s, until_s, crop}` (5 s punch-in), `item_pop {item,
 at_s, until_s?, kaching}` (icon from the Data Dragon cache, top centre, never the
-shop), `sticker {emoji, at_s, until_s, size_px, alpha}` (translucent side-eye
-that fades), `attribution {text, at_s, until_s, second_text?, second_at_s?,
+shop), `sticker {image?, emoji, at_s, until_s, size_px, alpha?}` (the side-eye dog
+`stickers/side_eye_dog.png` or an emoji, fades in and out), `attribution {text, at_s, until_s, second_text?, second_at_s?,
 gong}` (quote source after the last word), `sfx_at {name, at_s, volume}`
 (`<workspace>/sfx/<name>.wav`, hit from the sidecar), `end_card_lp {start, now,
 gm, chall, at_s, until_s?}` (LP thermometer). `game_level` and `duck` are

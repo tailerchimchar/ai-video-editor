@@ -87,14 +87,18 @@ class ItemPop(BaseModel):
 
 
 class Sticker(BaseModel):
-    """A big translucent emoji that fades in and out (the side-eye)."""
+    """A big sticker that fades in and out: the side-eye dog (`image`, owner
+    2026-12-03) or an emoji. `image` is a PNG path, absolute or relative to
+    the workspace (`stickers/side_eye_dog.png`); `alpha` defaults to 0.38 for
+    an emoji and 0.9 for an image."""
 
     op: Literal["sticker"] = "sticker"
     emoji: str = "\U0001f612"
+    image: str | None = None
     at_s: float
     until_s: float
     size_px: int = 620
-    alpha: float = 0.38
+    alpha: float | None = None
 
     @model_validator(mode="after")
     def _span(self):

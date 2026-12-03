@@ -22,6 +22,7 @@ tags: [moc]
 ## Process
 - [[Ask before every merge to master]]
 - [[Every stage travels]]
+- [[Side-eye dog]]
 
 ## Superseded
 - [[Early fight start - solo vs team]]

@@ -2481,8 +2481,9 @@ def story_polish(stem: str, ops: list[dict]) -> dict:
     - zoom_hold {at_s, until_s, crop=[w,h,x,y]}: punch in on an outplay, hold 5 s.
     - item_pop {item, at_s, until_s?, kaching=true}: the item's icon top centre
       with its name and a ka-ching; never the shop.
-    - sticker {emoji="😒", at_s, until_s, size_px, alpha}: a translucent
-      emoji that fades in and out (the side-eye).
+    - sticker {image?, emoji="😒", at_s, until_s, size_px, alpha?}: the
+      side-eye dog (`image="stickers/side_eye_dog.png"`, owner rule) or an
+      emoji, fading in and out.
     - attribution {text, at_s, until_s, second_text?, second_at_s?, gong}: a
       quote's source after the last word, e.g. "— SUN TZU" then "(probably)".
     - sfx_at {name, at_s, volume}: a library sound (gong, whoosh, death, kaching).

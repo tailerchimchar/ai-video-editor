@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from ai_video_editor.config import settings
 from ai_video_editor.league.items import icon_path
@@ -144,3 +145,18 @@ def test_caption_fix_to_empty_drops_the_word(records, fonts):
 def test_missing_transcript_names_the_producer_and_its_phase(tmp_path):
     with pytest.raises(PolishError, match=r"narration-transcribe.*Phase 1"):
         load_transcript(tmp_path / "transcript.json")
+
+
+def test_sticker_image_replaces_the_emoji(records, fonts, tmp_path):
+    dog = tmp_path / "dog.png"
+    Image.new("RGBA", (300, 200), (200, 120, 40, 255)).save(dog)
+    items = _items(records, fonts, Sticker(image=str(dog), at_s=10.0, until_s=13.0, size_px=600))
+    assert items[0].image.width == 600 and items[0].image.height == 400
+    assert all(i.image.getpixel((1, 1))[:3] == (200, 120, 40) for i in items)
+    peak = max(i.image.getpixel((1, 1))[3] for i in items)
+    assert 225 <= peak <= 232 and items[0].image.getpixel((1, 1))[3] < peak  # 0.9 hold, fades
+
+
+def test_sticker_missing_image_fails_before_render(records, fonts, tmp_path):
+    with pytest.raises(PolishError, match=r"sticker:.*nope\.png"):
+        _items(records, fonts, Sticker(image=str(tmp_path / "nope.png"), at_s=10.0, until_s=13.0))
