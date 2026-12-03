@@ -32,19 +32,16 @@ def states_for(items: list[Item], duration_s: float, work: Path) -> list[State]:
     """Cut the timeline at every item start/end; one PNG per distinct set of
     visible items, reused wherever the same set shows again."""
     work.mkdir(parents=True, exist_ok=True)
-    cuts = sorted(
-        {0.0, round(duration_s, 3)}
-        | {round(i.start, 3) for i in items}
-        | {round(i.end, 3) for i in items}
-    )
+    # one rounding for the cuts and the visibility test, or a bound with a 4th
+    # decimal (a probed duration, a Whisper word time) misses its own segment
+    bounds = [(round(i.start, 3), round(i.end, 3)) for i in items]
+    cuts = sorted({0.0, round(duration_s, 3)} | {s for s, _ in bounds} | {e for _, e in bounds})
     cache: dict[tuple[int, ...], Path] = {}
     states: list[State] = []
     for a, b in pairwise(cuts):
         if b - a < MIN_SEGMENT_S:
             continue
-        visible = tuple(
-            k for k, it in enumerate(items) if it.start <= a + 1e-6 and it.end >= b - 1e-6
-        )
+        visible = tuple(k for k, (s, e) in enumerate(bounds) if s <= a + 1e-6 and e >= b - 1e-6)
         if visible not in cache:
             canvas = Image.new("RGBA", (FRAME_W, FRAME_H), (0, 0, 0, 0))
             for k in visible:

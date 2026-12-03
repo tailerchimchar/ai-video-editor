@@ -82,3 +82,13 @@ def test_zoom_clamped_to_duration(tmp_path):
 def test_no_zoom_means_two_commands(tmp_path):
     cmds, out = layer_cmds(tmp_path / "c.ffconcat", [], Path("src.mp4"), 10.0, tmp_path)
     assert len(cmds) == 2 and out == tmp_path / "layer.mov"
+
+
+def test_item_bounds_with_sub_millisecond_times_still_draw(tmp_path):
+    """An end card at 736.4 to a probed 743.871667 s duration must be in the last state
+    (bounds are compared after the same rounding as the cuts)."""
+    img = Image.new("RGBA", (10, 10), (255, 0, 0, 255))
+    items = [Item(img, 0, 0, 736.4, 743.871667), Item(img, 0, 0, 10.0004, 11.0)]
+    states = states_for(items, 743.871667, tmp_path)
+    drawn = [(s.start, s.end) for s in states if Image.open(s.path).getpixel((0, 0))[3] == 255]
+    assert (736.4, 743.872) in drawn and (10.0, 11.0) in drawn

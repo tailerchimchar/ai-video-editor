@@ -215,7 +215,12 @@ loudnorm, no EQ, owner 2026-12-02); final pass overlays the layer at CFR 30
 with `settings.ffmpeg_video_codec`. Files: `narration/polished.mp4`,
 `narration/ops.json` (the plan as rendered), `narration/polish_work/`.
 Transcript shape: records `{take, s, e, text, words:[{w, s, e}]}`, timeline
-seconds. Archive the result with `finished-publish <stem> --polished`.
+seconds (`start_s + (media_t - media_in_s)` of each take). Its producer is
+`narration-transcribe <stem>` (faster-whisper over `narration/takes/`, word
+timestamps), Phase 1 of `docs/specs/spec-every-stage-travels.md` on
+`feat/stage-sync`; until that ships the file is written by hand the same way
+(the 2026-12-03 Xayah video used a one-off faster-whisper script on the PC).
+Archive the result with `finished-publish <stem> --polished`.
 
 ## Applying hook edits on the PC
 
