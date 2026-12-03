@@ -11,7 +11,7 @@ from pathlib import Path
 from ...config import settings
 from ...narration.mix import SfxInput
 from ...sfx_library import kaching_path, sfx_hit_s
-from .ops import Attribution, ItemPop, PolishError, PolishPlan, SfxAt
+from .ops import Attribution, ItemPop, PolishError, PolishPlan, SfxAt, Wasted
 
 KACHING_VOLUME = 0.7
 GONG_VOLUME = 1.0
@@ -52,6 +52,9 @@ def cues_for(plan: PolishPlan) -> list[SfxInput]:
             cues.append(SfxInput(path, op.at_s, hit, GONG_VOLUME))
         elif isinstance(op, SfxAt):
             path, hit = resolve_sfx(op.name)
+            cues.append(SfxInput(path, op.at_s, hit, op.volume))
+        elif isinstance(op, Wasted) and op.sound:
+            path, hit = resolve_sfx(op.sound)
             cues.append(SfxInput(path, op.at_s, hit, op.volume))
     return cues
 

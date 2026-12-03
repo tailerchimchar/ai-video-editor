@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .ops import ZoomHold
+from .ops import Wasted, ZoomHold
 from .overlays import FRAME_H, FRAME_W, Item
 
 MIN_SEGMENT_S = 0.001
@@ -68,11 +68,24 @@ def _ffmpeg(*args: str | Path) -> list[str | Path]:
     return ["ffmpeg", "-v", "error", "-y", *args]
 
 
+def clip_filter(op: ZoomHold | Wasted) -> str:
+    """The video filter that turns a source window into the clip overlaid
+    under the text: a punch-in, or the grey WASTED look."""
+    if isinstance(op, ZoomHold):
+        w, h, x, y = op.crop
+        return f"crop={w}:{h}:{x}:{y},scale={FRAME_W}:{FRAME_H}"
+    return "hue=s=0,eq=brightness=-0.06:contrast=1.08"
+
+
 def layer_cmds(
-    concat: Path, zooms: list[ZoomHold], src: Path, duration_s: float, work: Path
+    concat: Path,
+    zooms: list[ZoomHold | Wasted],
+    src: Path,
+    duration_s: float,
+    work: Path,
 ) -> tuple[list[list[str | Path]], Path]:
-    """The commands, in order: states → text.mov; one clip per zoom; text +
-    zooms → layer.mov. Zooms past the end are clamped to the duration."""
+    """The commands, in order: states → text.mov; one clip per zoom or wasted
+    window; text + clips → layer.mov. Clips past the end are clamped."""
     text = work / TEXT_MOV
     layer = work / LAYER_MOV
     cmds: list[list[str | Path]] = [
@@ -92,12 +105,11 @@ def layer_cmds(
             text,
         )
     ]
-    clips: list[tuple[ZoomHold, Path]] = []
+    clips: list[tuple[ZoomHold | Wasted, Path]] = []
     for i, z in enumerate(zooms):
         length = min(z.until_s, duration_s) - z.at_s
         if length <= 0:
             continue
-        w, h, x, y = z.crop
         clip = work / f"zoom{i}.mp4"
         cmds.append(
             _ffmpeg(
@@ -109,7 +121,7 @@ def layer_cmds(
                 f"{length:.3f}",
                 "-an",
                 "-vf",
-                f"crop={w}:{h}:{x}:{y},scale={FRAME_W}:{FRAME_H}",
+                clip_filter(z),
                 "-c:v",
                 "libx264",
                 "-preset",

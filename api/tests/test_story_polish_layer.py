@@ -92,3 +92,14 @@ def test_item_bounds_with_sub_millisecond_times_still_draw(tmp_path):
     states = states_for(items, 743.871667, tmp_path)
     drawn = [(s.start, s.end) for s in states if Image.open(s.path).getpixel((0, 0))[3] == 255]
     assert (736.4, 743.872) in drawn and (10.0, 11.0) in drawn
+
+
+def test_wasted_cuts_a_grayscale_clip(tmp_path):
+    from ai_video_editor.story.polish.ops import Wasted
+
+    cmds, _layer = layer_cmds(
+        tmp_path / "c.txt", [Wasted(at_s=5.0, until_s=7.5)], Path("s.mp4"), 20.0, tmp_path
+    )
+    vf = cmds[1][cmds[1].index("-vf") + 1]
+    assert "hue=s=0" in vf and cmds[1][cmds[1].index("-t") + 1] == "2.500"
+    assert "-itsoffset" in cmds[2] and cmds[2][cmds[2].index("-itsoffset") + 1] == "5.000"

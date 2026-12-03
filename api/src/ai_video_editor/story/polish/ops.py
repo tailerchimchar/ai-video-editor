@@ -48,6 +48,7 @@ class Label(BaseModel):
     at_s: float
     until_s: float
     color: Literal["gold", "white"] = "gold"
+    size: int = 70  # a long note wraps to lines within 1700 px at a smaller size
 
     @model_validator(mode="after")
     def _span(self):
@@ -69,6 +70,25 @@ class ZoomHold(BaseModel):
         return self
 
 
+class Wasted(BaseModel):
+    """GTA-style death: the video goes grey, WASTED in red, the wasted sound
+    (owner 2026-12-03: once or twice a video, on his own deaths)."""
+
+    op: Literal["wasted"] = "wasted"
+    at_s: float
+    until_s: float | None = None  # default at_s + 2.5
+    text: str = "WASTED"
+    sound: str | None = "wasted"  # a library sound; None = silent
+    volume: float = 0.8
+
+    @model_validator(mode="after")
+    def _span(self):
+        if self.until_s is None:
+            self.until_s = self.at_s + 2.5
+        _check_span(self.at_s, self.until_s, "wasted")
+        return self
+
+
 class ItemPop(BaseModel):
     """The item's icon, top centre, with its name and a ka-ching; never the shop."""
 
@@ -87,14 +107,20 @@ class ItemPop(BaseModel):
 
 
 class Sticker(BaseModel):
-    """A big translucent emoji that fades in and out (the side-eye)."""
+    """A big sticker that fades in and out: the side-eye dog (`image`, owner
+    2026-12-03) or an emoji. `image` is a PNG path, absolute or relative to
+    the workspace (`stickers/side_eye_dog.png`); `alpha` defaults to 0.38 for
+    an emoji and 0.9 for an image."""
 
     op: Literal["sticker"] = "sticker"
     emoji: str = "\U0001f612"
+    image: str | None = None
     at_s: float
     until_s: float
     size_px: int = 620
-    alpha: float = 0.38
+    alpha: float | None = None
+    x: int | None = None  # None = centred
+    y: int | None = None  # None = centre, 60 px up
 
     @model_validator(mode="after")
     def _span(self):
@@ -150,7 +176,7 @@ class EndCardLp(BaseModel):
 
 
 Op = Annotated[
-    CaptionWords | Label | ZoomHold | ItemPop | Sticker | Attribution | SfxAt | EndCardLp,
+    CaptionWords | Label | ZoomHold | Wasted | ItemPop | Sticker | Attribution | SfxAt | EndCardLp,
     Field(discriminator="op"),
 ]
 
