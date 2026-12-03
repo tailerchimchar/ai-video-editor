@@ -11,7 +11,18 @@ from .ops import PolishError, load_plan
 from .render import polish, prepare
 
 
-def main(argv: list[str] | None = None, *, out: Callable[[str], None] = print) -> int:
+def _publish(stem: str) -> str:
+    from ..stages import publish_polish
+
+    return publish_polish(stem)
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    out: Callable[[str], None] = print,
+    publish: Callable[[str], str] = _publish,
+) -> int:
     ap = argparse.ArgumentParser(
         prog="story-polish",
         description="captions, labels, zooms, item pops, stickers, sound cues and the LP end "
@@ -22,6 +33,11 @@ def main(argv: list[str] | None = None, *, out: Callable[[str], None] = print) -
     ap.add_argument("--out", type=Path, help="output path (default narration/polished.mp4)")
     ap.add_argument(
         "--dry-run", action="store_true", help="count items, states and cues; render nothing"
+    )
+    ap.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="do not push stage `polished` to Supabase (VIDEO_AUTO_PUBLISH); --out never does",
     )
     args = ap.parse_args(argv)
     ws = Path(settings.workspace_dir)
@@ -42,4 +58,6 @@ def main(argv: list[str] | None = None, *, out: Callable[[str], None] = print) -
         out(str(e))
         return 1
     out(str(result))
+    if args.out is None and not args.no_publish:
+        out(publish(args.stem))
     return 0

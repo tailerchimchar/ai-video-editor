@@ -500,3 +500,24 @@ def test_intro_path_resolves_relative_refs_under_workspace(ws, tmp_path):
     outside = tmp_path / "elsewhere" / "h.mp4"
     assert join.intro_ref(outside) == outside.resolve().as_posix()
     assert join.intro_path(join.intro_ref(outside)) == outside.resolve()
+
+
+def test_cli_publishes_the_join_unless_no_publish(ws, monkeypatch):
+    from ai_video_editor.story import apply_edits as ae
+
+    monkeypatch.setattr(ae, "apply_edits", lambda stem, **kw: Path("o"))
+    pushed: list[str] = []
+    monkeypatch.setattr(join, "_publish", lambda stem: pushed.append(stem) or "pushed")
+    assert join.main(["--apply-edits", "joined_x"]) == 0
+    assert pushed == ["joined_x"]
+    assert join.main(["--apply-edits", "joined_x", "--no-publish"]) == 0
+    assert pushed == ["joined_x"]
+
+
+def test_cli_new_join_publishes_its_stem(ws, fakes, monkeypatch):
+    _story(ws, R1)
+    _story(ws, R2)
+    pushed: list[str] = []
+    monkeypatch.setattr(join, "_publish", lambda stem: pushed.append(stem) or "pushed")
+    assert join.main([R1, R2]) == 0
+    assert pushed == ["joined_2026-11-23_zeri-jhin"]

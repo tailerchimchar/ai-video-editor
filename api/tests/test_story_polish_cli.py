@@ -79,4 +79,21 @@ def test_cli_renders_through_polish(ws, monkeypatch):
     monkeypatch.setattr(cli, "polish", fake)
     lines: list[str] = []
     assert cli.main([STEM, "--ops", str(ws / "ops.json")], out=lines.append) == 0
-    assert seen == {"stem": STEM, "n": 3} and lines[-1].endswith("polished.mp4")
+    assert seen == {"stem": STEM, "n": 3} and lines[0].endswith("polished.mp4")
+
+
+def test_cli_publishes_stage_polished_unless_told_not_to(ws, monkeypatch):
+    monkeypatch.setattr(cli, "polish", lambda stem, plan, *, ws, out=None: Path("p.mp4"))
+    pushed: list[str] = []
+
+    def publish(stem):
+        pushed.append(stem)
+        return "pushed"
+
+    lines: list[str] = []
+    ops = str(ws / "ops.json")
+    assert cli.main([STEM, "--ops", ops], out=lines.append, publish=publish) == 0
+    assert pushed == [STEM] and lines[-1] == "pushed"
+    cli.main([STEM, "--ops", ops, "--no-publish"], out=lines.append, publish=publish)
+    cli.main([STEM, "--ops", ops, "--out", str(ws / "x.mp4")], out=lines.append, publish=publish)
+    assert pushed == [STEM]

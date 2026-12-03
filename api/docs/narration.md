@@ -204,7 +204,8 @@ that fades), `attribution {text, at_s, until_s, second_text?, second_at_s?,
 gong}` (quote source after the last word), `sfx_at {name, at_s, volume}`
 (`<workspace>/sfx/<name>.wav`, hit from the sidecar), `end_card_lp {start, now,
 gm, chall, at_s, until_s?}` (LP thermometer). `game_level` and `duck` are
-reserved until the voice/game stems exist (spec-every-stage-travels, Phase 1).
+reserved until the re-mix from the stems is built (the stems exist since
+Phase 1; the re-mix is not).
 
 Render (`polish/render.py`): PIL draws every op as a timed image; the timeline
 is cut into states (one PNG per distinct visible set), played through the
@@ -215,12 +216,35 @@ loudnorm, no EQ, owner 2026-12-02); final pass overlays the layer at CFR 30
 with `settings.ffmpeg_video_codec`. Files: `narration/polished.mp4`,
 `narration/ops.json` (the plan as rendered), `narration/polish_work/`.
 Transcript shape: records `{take, s, e, text, words:[{w, s, e}]}`, timeline
-seconds (`start_s + (media_t - media_in_s)` of each take). Its producer is
-`narration-transcribe <stem>` (faster-whisper over `narration/takes/`, word
-timestamps), Phase 1 of `docs/specs/spec-every-stage-travels.md` on
-`feat/stage-sync`; until that ships the file is written by hand the same way
-(the 2026-12-03 Xayah video used a one-off faster-whisper script on the PC).
+seconds (`start_s + offset_s + (media_t - media_in_s)` of each take). Its producer
+is `narration-transcribe <stem>` (below), run by the export itself.
+`story-polish` pushes stage `polished` (`polished.mp4` + `ops.json`) when it
+renders to the default path (`--no-publish` skips; `--out` never publishes).
 Archive the result with `finished-publish <stem> --polished`.
+
+## Stems, transcript and publishing (spec-every-stage-travels, Phase 1)
+
+The API's exporter is `narration/publish.export_and_publish`:
+
+1. `export_narration(..., stems=NARRATION_STEMS)` writes `narrated.mp4`, then
+   `narration/stems/voice.m4a` (the takes with their gain and `narration_gain`,
+   delayed to their seconds; `mix.voice_stem_cmd`), `stems/game.m4a` (the video's
+   audio with `game_gain` and the region levels; no SFX, no duck;
+   `mix.game_stem_cmd`) and `stems/cues.json` (`{mode, cues: [{id, kind, file,
+   at_s, hit_s, volume, muted}]}`, every lane cue, muted ones too). A failed stem
+   is logged and leaves `narrated.mp4` in place. The SFX sheet lives under
+   `stems/` because `narration/cues.json` is the owner's cue markers.
+2. `narration-transcribe <stem>` (`NARRATION_AUTO_TRANSCRIBE`): local
+   faster-whisper on each unmuted take (word timestamps, VAD, a League vocabulary
+   prompt, `WHISPER_DEVICE` = cuda on the PC), only the words inside the take's
+   trimmed window, mapped onto the timeline. Writes `narration/transcript.json`.
+   Never a cloud backend. Run it by hand after changing takes without exporting.
+3. `video-push <stem> --stage narration` (`VIDEO_AUTO_PUBLISH`): session, cue
+   markers, transcript, export, stems and the session's takes go to
+   `videos/<stem>/narration/`, the ledger to the data repo.
+
+Steps 2 and 3 never fail the export job; their outcome is in the API log. On
+the other machine: `video-pull <stem>` (`--stage narration` for just this one).
 
 ## Applying hook edits on the PC
 

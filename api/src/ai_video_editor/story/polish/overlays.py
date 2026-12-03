@@ -65,10 +65,8 @@ def fonts_from_settings() -> Fonts:
 def load_transcript(path: Path) -> list[dict]:
     if not path.is_file():
         raise PolishError(
-            f"{path}: no transcript. narration-transcribe <stem> writes it (Phase 1 of "
-            "spec-every-stage-travels, feat/stage-sync); until that ships, run faster-whisper "
-            "over narration/takes/ into [{take, s, e, text, words: [{w, s, e}]}] in "
-            "timeline seconds (docs/narration.md, Polish)"
+            f"{path}: no transcript. Run narration-transcribe <stem> (the export runs it "
+            "itself), or video-pull <stem> --stage narration if the other machine has it"
         )
     return json.loads(path.read_text(encoding="utf-8"))
 

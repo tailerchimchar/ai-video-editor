@@ -101,23 +101,8 @@ def _audio_graph(
     game audio [0:a] → [game] (gain, region levels, then the sfx cues on
     top: a muted region keeps its ka-ching), ducked by [key] and summed
     with [narr] → [aout]. Without cues the graph is exactly the old one."""
-    chains = []
-    for k, take in enumerate(takes, start=1):
-        ms = round(take.start_s * 1000)
-        chains.append(
-            f"[{k}:a]atrim=start={take.media_in_s}:duration={take.duration_s},"
-            f"asetpts=PTS-STARTPTS,volume={take.gain},"
-            f"aformat=channel_layouts=stereo,adelay={ms}|{ms}[t{k}]"
-        )
-    labels = "".join(f"[t{k}]" for k in range(1, len(takes) + 1))
-    chains.append(
-        f"{labels}amix=inputs={len(takes)}:normalize=0:duration=longest,"
-        f"volume={mix.narration_gain},asplit=2[narr][key]"
-    )
-    levels = "".join(
-        f",volume={0 if r.muted else r.level}:enable='between(t,{r.start_s},{r.end_s})'"
-        for r in sorted(game_regions, key=lambda r: r.start_s)
-    )
+    chains = _voice_chains(takes, mix, first=1, out="asplit=2[narr][key]")
+    levels = _levels(game_regions)
     if sfx:
         first = len(takes) + 1  # inputs: the video, the takes, then the cues
         for i, cue in enumerate(sfx, start=1):
@@ -141,6 +126,58 @@ def _audio_graph(
     )
     chains.append("[ducked][narr]amix=inputs=2:normalize=0:duration=first[aout]")
     return chains
+
+
+def _voice_chains(takes: list[TakeInput], mix: AudioMix, *, first: int, out: str) -> list[str]:
+    """Each take trimmed, gained and delayed to its second, mixed and scaled
+    by `narration_gain`, then `out` (the chain's tail and label)."""
+    chains = []
+    for k, take in enumerate(takes, start=1):
+        ms = round(take.start_s * 1000)
+        chains.append(
+            f"[{first + k - 1}:a]atrim=start={take.media_in_s}:duration={take.duration_s},"
+            f"asetpts=PTS-STARTPTS,volume={take.gain},"
+            f"aformat=channel_layouts=stereo,adelay={ms}|{ms}[t{k}]"
+        )
+    labels = "".join(f"[t{k}]" for k in range(1, len(takes) + 1))
+    chains.append(
+        f"{labels}amix=inputs={len(takes)}:normalize=0:duration=longest,"
+        f"volume={mix.narration_gain},{out}"
+    )
+    return chains
+
+
+def _levels(game_regions: Sequence[GameAudioRegion]) -> str:
+    return "".join(
+        f",volume={0 if r.muted else r.level}:enable='between(t,{r.start_s},{r.end_s})'"
+        for r in sorted(game_regions, key=lambda r: r.start_s)
+    )
+
+
+def voice_stem_cmd(takes: list[TakeInput], out: Path, *, mix: AudioMix) -> list[str]:
+    """The voice stem: the takes exactly as the export mixes them (gain,
+    `narration_gain`), nothing else (spec-every-stage-travels D2)."""
+    if not takes:
+        raise ValueError("no takes to mix")
+    inputs = [arg for t in takes for arg in ("-i", t.path.as_posix())]
+    graph = _voice_chains(takes, mix, first=0, out="anull[aout]")
+    return [
+        settings.ffmpeg_path, "-y", "-v", "error", *inputs,
+        "-filter_complex", ";".join(graph),
+        "-map", "[aout]", "-vn", *AUDIO_CODEC, out.as_posix(),
+    ]  # fmt: skip
+
+
+def game_stem_cmd(
+    video: Path, out: Path, *, mix: AudioMix, game_regions: Sequence[GameAudioRegion] = ()
+) -> list[str]:
+    """The game stem: the video's audio with `game_gain` and the region
+    levels; no SFX cues (they are in the cue sheet) and no duck."""
+    return [
+        settings.ffmpeg_path, "-y", "-v", "error", "-i", video.as_posix(),
+        "-filter_complex", f"[0:a]volume={mix.game_gain}{_levels(game_regions)}[aout]",
+        "-map", "[aout]", "-vn", *AUDIO_CODEC, out.as_posix(),
+    ]  # fmt: skip
 
 
 def _camera_graph(windows: Sequence[CameraWindow], rounded: bool) -> list[str]:

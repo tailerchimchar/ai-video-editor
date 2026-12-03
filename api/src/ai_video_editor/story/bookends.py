@@ -13,8 +13,9 @@ no freeze, blur or teaser text.
 
 Outro: the last game's final frame, blurred and darkened, with "thanks for
 watching" and the like & subscribe animation large in the centre, over the
-owner's outro music when WORKSPACE/music/outro.* exists (the owner supplies
-it; it never goes to Drive or Supabase). Silent otherwise.
+outro music when WORKSPACE/music/outro.* exists (royalty-free, credited in
+outro.json; it travels in the `assets` bucket, `assets-pull`; the owner's own
+recordings under music/owner_recs/ never do). Silent otherwise.
 """
 
 from __future__ import annotations
@@ -248,7 +249,7 @@ def hook_cmd(clip: HookClip, out: str, *, title: str | None, font: str) -> list[
 
 
 def music_asset() -> Path | None:
-    """WORKSPACE/music/outro.<ext>, supplied by the owner (local only)."""
+    """WORKSPACE/music/outro.<ext> (royalty-free; shared through `assets-pull`)."""
     root = Path(settings.workspace_dir) / "music"
     for ext in MUSIC_EXTS:
         p = root / f"outro{ext}"
