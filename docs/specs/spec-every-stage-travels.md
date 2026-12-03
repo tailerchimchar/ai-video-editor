@@ -1,6 +1,9 @@
 # Spec: every stage travels (video sync for two machines and the bots)
 
-Status: Approved by the owner 2026-12-03 ("sure yes do it"), not built. Build on
+Status: Approved by the owner 2026-12-03 ("sure yes do it"). Phase 2
+(`story-polish`: ops, renderer, route, MCP tool, `finished-publish --polished`)
+built on `feat/story-polish` 2026-12-03 (PC night window); Phase 1 and 3 not
+built. Build on
 the laptop (plan via `superpowers:writing-plans`, then SDD); the PC only
 redeploys. Builds on `spec-data-sync.md` (private data repo, `story-push` /
 `story-pull`), `spec-finished-archive.md` (`finished` bucket, manifests) and
