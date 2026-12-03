@@ -47,6 +47,11 @@ story-pull = "ai_video_editor.story.data_sync:main_pull"
 finished-publish = "ai_video_editor.story.finished:main_publish"
 finished-list = "ai_video_editor.story.finished:main_list"
 story-polish = "ai_video_editor.story.polish.cli:main"
+video-push = "ai_video_editor.story.stages:main_push"
+video-pull = "ai_video_editor.story.stages:main_pull"
+assets-push = "ai_video_editor.assets_sync:main_push"
+assets-pull = "ai_video_editor.assets_sync:main_pull"
+narration-transcribe = "ai_video_editor.narration.transcribe:main"
 
 [dependency-groups]
 dev = [

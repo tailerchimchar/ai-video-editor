@@ -44,6 +44,7 @@ ALLOWLIST: tuple[str, ...] = (
     "joined/<stem>.edits.json",
     "joined/<stem>.session.json",  # narration session, no take audio (F3)
     "finished/<stem>.json",  # manifest written by finished-publish (F2)
+    "videos/<stem>.json",  # stage ledger written by video-push (spec-every-stage-travels)
 )
 
 _JOINED_PREFIX = "joined_"

@@ -90,7 +90,7 @@ timeline). Gotchas:
 
 | Store | Holds | Who can read it |
 |---|---|---|
-| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Every stage of every video (`videos` bucket, `<stem>/<stage>/…`, one version per stage, auto-published by the producer; spec `docs/specs/spec-every-stage-travels.md`, not built yet). Shared assets (`assets` bucket, manifest with sha256). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, superseded by `assets`. | The owner's two machines. |
+| **Supabase Storage** (org `tailer`, project `ai-video-editor`) | Raw VODs the owner **hand-picks** (`outplayed` bucket, same relative path as `OUTPLAYED_MEDIA_DIR`). Every stage of every video (`videos` bucket, `<stem>/<stage>/…`, one version per stage, auto-published by the producer; spec `docs/specs/spec-every-stage-travels.md`; `video-push` / `video-pull`, ledger `videos/<stem>.json` in the data repo, `story/stages.py`). Shared assets (`assets` bucket, `manifest.json` with sha256: SFX, outro music, subscribe overlay; `assets-push` / `assets-pull`, `assets_sync.py`). Finished cuts (`finished` bucket, `<stem>/<stem>.mp4` + manifest, one version per video, written by `finished-publish` on the PC). `workspace` bucket = a one-off 2026-11-23 snapshot, superseded by `assets`. | The owner's two machines. |
 | **Google Drive** (dedicated bot account, `drive.file` scope) | Mirror for the Grok Bot team, kept by the PC runner: clips, digests, previews, renders, story stages, assets (`grokbot/drive.py`). | The Grok bots, via their Drive connector. |
 | **Local disk** | Everything else (working files, regenerable). | — |
 
@@ -102,8 +102,13 @@ Rules:
   narration export and `story-polish` push their output to `videos/` when they
   finish (`VIDEO_AUTO_PUBLISH`, `--no-publish` to skip) and write the stage
   ledger to the data repo; `video-pull <stem>` fetches what the other machine
-  lacks. The narration transcript travels with its stage; the in-game mic
-  transcript (`transcripts` table) and `music/owner_recs/` never do.
+  lacks (sha256-checked; a local file that differs is kept unless `--replace`).
+  A push prunes a stage's vanished files only on the machine that built it
+  (else `--prune`). The narration transcript travels with its stage; the
+  in-game mic transcript (`transcripts` table) and `music/owner_recs/` never do.
+  The allowlist is by named file in `story/stages.py` / `assets_sync.py`,
+  pinned by tests; a ledger or manifest name off the list is refused on pull.
+  Before a render on a fresh machine: `assets-pull` (SFX, outro, overlay).
 - **Bots never get Supabase access.** S3 keys open every bucket, including
   full VODs, which the bot rules say never leave the PC. Bots stay on Drive;
   the PC runner mirrors the bot-facing stages there (`grokbot-mirror`), one
@@ -145,7 +150,10 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
 6a. Optional, before narrating: `story_suggest_edits` → owner ticks → `story_apply_suggestions` (Jev, no Anthropic; `docs/story-suggestions.md`).
 6b. Narrate in the web page (`/narrate/story/<round>`): record in pieces (record-over
     replaces what it covers), trim/split/nudge/mute/gain takes on the timeline,
-    game-audio regions + one duck knob; export → `narrated.mp4`. `docs/narration.md`.
+    game-audio regions + one duck knob; export → `narrated.mp4`, plus
+    `stems/voice.m4a`, `stems/game.m4a`, `stems/cues.json` and
+    `transcript.json` (`narration-transcribe`), then stage `narration` is pushed.
+    The other machine: `video-pull <stem>`. `docs/narration.md`.
 6c. Several games of one series → `story-join` (MCP `story_join`): hook, swipes,
     outro (`--hook-mode play` = montage hook, played through; `--intro <mp4>` = a finished cold open such as the announcer hook, instead of the montage); narrate at
     `/narrate/joined/<stem>`. The owner edits the hook on that PC page (trim,

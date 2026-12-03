@@ -47,6 +47,8 @@ def managed_buckets() -> list[str]:
         settings.storage_outplayed_bucket,
         settings.storage_workspace_bucket,
         settings.storage_finished_bucket,
+        settings.storage_videos_bucket,
+        settings.storage_assets_bucket,
     ]
 
 
@@ -249,15 +251,34 @@ def remote_size(s3, bucket: str, key: str) -> int | None:
         raise
 
 
-def upload_file(s3, bucket: str, key: str, path: Path) -> None:
+def remote_sha256(s3, bucket: str, key: str) -> str | None:
+    """The `sha256` metadata an upload stamped on the object (None when the
+    object is missing or carries none)."""
+    from botocore.exceptions import ClientError
+
+    try:
+        head = s3.head_object(Bucket=bucket, Key=key)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
+    return (head.get("Metadata") or {}).get("sha256")
+
+
+def upload_file(s3, bucket: str, key: str, path: Path, *, sha256: str | None = None) -> None:
+    """`sha256`: stamped on the object as metadata, so a re-run can tell the
+    bytes are already up without downloading them."""
     from boto3.s3.transfer import TransferConfig
 
     ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    extra: dict = {"ContentType": ctype}
+    if sha256:
+        extra["Metadata"] = {"sha256": sha256}
     s3.upload_file(
         str(path),
         bucket,
         key,
-        ExtraArgs={"ContentType": ctype},
+        ExtraArgs=extra,
         Config=TransferConfig(
             multipart_threshold=_PART_BYTES, multipart_chunksize=_PART_BYTES, max_concurrency=4
         ),

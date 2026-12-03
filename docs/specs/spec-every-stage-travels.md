@@ -2,8 +2,16 @@
 
 Status: Approved by the owner 2026-12-03 ("sure yes do it"). Phase 2
 (`story-polish`: ops, renderer, route, MCP tool, `finished-publish --polished`)
-built on `feat/story-polish` 2026-12-03 (PC night window); Phase 1 and 3 not
-built. Build on
+built on `feat/story-polish` 2026-12-03 (PC night window); Phase 1 (T1–T4:
+`video-push` / `video-pull` + ledger, `assets-push` / `assets-pull`,
+`narration-transcribe` + stems, auto-publish from story-join, the export and
+story-polish) built on `feat/stage-sync` 2026-12-03 (laptop); Phase 3 not
+built. Phase 1 deviations: the SFX cue sheet is `narration/stems/cues.json`
+(`narration/cues.json` already holds the owner's cue markers); `story.json`,
+`join.json` and `chapters.txt` stay in the data repo only (asset ids are
+swapped per machine there); item icons are not in `assets` (Data Dragon
+refills the cache on a miss); `story-render` does not auto-publish yet (its
+rounds go up with the next `story-join` or `video-push`). Build on
 the laptop (plan via `superpowers:writing-plans`, then SDD); the PC only
 redeploys. Builds on `spec-data-sync.md` (private data repo, `story-push` /
 `story-pull`), `spec-finished-archive.md` (`finished` bucket, manifests) and

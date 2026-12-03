@@ -27,7 +27,7 @@ A [[Solo queue]] story-join focused on the laning phase: how the owner wins lane
 - Extend: "if I extend into the empty space it should enter it ... like an actual rendering software video model". So extend eats empty space first, then pushes.
 - Undo and split: "ctrl + z ... ctrl + s for splitting a clip ... so if I split a clip, I can delete one of the splits".
 - Empty space is only an editor thing: the join (either machine) puts the clips back to back in track order.
-- The PC loop: the laptop runs `story-push <stem>`, the PC runs `story-pull <stem>`, edits the hook, applies and re-joins itself (the first apply renders every game once). Owner: "if it's in a json we can push it somewhere and you can pull it, no?" So only story JSON travels through a private data repo; renders never travel.
+- The PC loop: the laptop runs `story-push <stem>`, the PC runs `story-pull <stem>`, edits the hook, applies and re-joins itself (the first apply renders every game once). Owner: "if it's in a json we can push it somewhere and you can pull it, no?" So only story JSON travels through a private data repo. Since 2026-12-03 ([[Every stage travels]]) the renders travel too: `story-join` pushes its rounds and the joined video to Supabase `videos/` itself, and the other machine runs `video-pull <stem>`.
 - A video joined before this feature needs a re-join on the laptop before the page shows the hook lane.
 
 ## Editing the chapters on the PC (owner 2026-11-28, built 2026-11-29)

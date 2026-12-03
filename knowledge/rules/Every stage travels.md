@@ -23,6 +23,16 @@ game stems with the SFX cue sheet, the SFX library and overlays, every video
 stage. **What never travels:** the in-game mic transcript, his own recorded
 music, VLM prose, other players' identities.
 
+**How (built 2026-12-03, `feat/stage-sync`):** the narration export writes the
+stems and the transcript and pushes stage `narration` itself; `story-join` pushes
+its rounds and the joined video; `story-polish` pushes `polished`. The other
+machine runs `video-pull <stem>` (story JSON first, then whatever it lacks, sha
+checked; a file changed locally is kept unless `--replace`). Shared sounds and
+the outro: `assets-push` / `assets-pull`. A push from a machine that never
+pulled cannot delete the other machine's takes (`--prune` to mean it).
+`--no-publish` (or `VIDEO_AUTO_PUBLISH=0`) skips the upload for one run.
+Still to build: the runner's Drive mirror and story digest for the bots.
+
 **Still his word:** `finished-publish` (the posted version) and which raw VODs
 go up. Spec: `docs/specs/spec-every-stage-travels.md`. Replaces the older
 "upload to Drive only when asked" for stage outputs; see [[Narration]] for the

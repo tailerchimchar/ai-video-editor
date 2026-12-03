@@ -522,6 +522,18 @@ class Settings(BaseSettings):
     # Finished cuts (the narrated export per video), one folder per stem:
     # docs/specs/spec-finished-archive.md. Written by `finished-publish` only.
     storage_finished_bucket: str = "finished"
+    # Every stage of every video (`<stem>/<stage>/...`, one version per stage)
+    # and the shared assets (sfx, outro music, overlays; `manifest.json`):
+    # docs/specs/spec-every-stage-travels.md. `video-push` / `assets-push`.
+    storage_videos_bucket: str = "videos"
+    storage_assets_bucket: str = "assets"
+    # story-join, the narration export and story-polish push their stage when
+    # they finish; 0 = never (a CLI's `--no-publish` skips one run).
+    video_auto_publish: bool = True
+    # The narration export also writes the voice / game stems and the cue sheet.
+    narration_stems: bool = True
+    # The export then transcribes the takes into narration/transcript.json.
+    narration_auto_transcribe: bool = True
     # Self-imposed budget across the managed buckets (Pro includes 100 GB); an
     # upload that would push the total past it is refused.
     storage_max_total_gb: float = 100.0
