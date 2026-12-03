@@ -85,6 +85,7 @@ changes with the part of the video, the voice stays his own.
 - **Buying an item:** don't zoom into the shop (owner: "zooming in on the cull isn't good"). Show only the item icon, top centre, with its name, and a ka-ching.
 - **Zoom on an outplay:** hold about 5 s, not 3 ("ended too early").
 - **"I'd normally play that better" moments:** the side-eye dog sticker fades in and out over the gameplay (`sticker` op with `image: stickers/side_eye_dog.png`; the 😒 emoji was the stand-in until 2026-12-03). Rule: [[Side-eye dog]].
+- **His own deaths:** grey picture + red WASTED + the wasted sound, once or twice a video. Rule: [[Wasted]].
 - **End card:** an LP thermometer, not a line of text: start, now (+gain), Grandmaster and Challenger, with how far away each is.
 - **Slow-mo can't go in after export:** voice and ka-chings are baked in. Use a zoom, or add the slow-mo on the PC before exporting.
 - **No "sorry for the mic" line.** **His voice must be clearly louder than the game** (owner: "my voice should def be louder than the main audio"). Fix it at the source on the PC: Windows mic input level, take gain / `narration_gain` up, `game_gain` down, duck ratio up, then export. After export only an EQ and compressor can help (speech band +5 dB at 2.8 kHz, low cut at 120 Hz, -14 LUFS).

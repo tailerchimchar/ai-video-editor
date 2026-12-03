@@ -196,11 +196,14 @@ effect). One code path for the CLI, the route and the MCP tool:
 
 Ops (`polish/ops.py`, times in video seconds): `caption_words {from_s, until_s,
 fixes}` (white Impact, one word at a time, just above the ability bar, from
-`narration/transcript.json`), `label {text, at_s, until_s, color}` (gold tag at
-the top), `zoom_hold {at_s, until_s, crop}` (5 s punch-in), `item_pop {item,
+`narration/transcript.json`), `label {text, at_s, until_s, color, size=70}` (gold tag at
+the top; a long note at a smaller `size` wraps within 1700 px), `zoom_hold {at_s, until_s, crop}` (5 s punch-in), `item_pop {item,
 at_s, until_s?, kaching}` (icon from the Data Dragon cache, top centre, never the
-shop), `sticker {image?, emoji, at_s, until_s, size_px, alpha?}` (the side-eye dog
-`stickers/side_eye_dog.png` or an emoji, fades in and out), `attribution {text, at_s, until_s, second_text?, second_at_s?,
+shop), `sticker {image?, emoji, at_s, until_s, size_px, alpha?, x?, y?}` (the side-eye dog
+`stickers/side_eye_dog.png` or an emoji, fades in and out; `x`/`y` place it,
+default centred), `wasted {at_s, until_s?, text, sound?, volume}` (GTA-style
+death: the window goes grey, red WASTED 0.3 s in, the `wasted` library sound;
+owner: once or twice a video, on his own deaths), `attribution {text, at_s, until_s, second_text?, second_at_s?,
 gong}` (quote source after the last word), `sfx_at {name, at_s, volume}`
 (`<workspace>/sfx/<name>.wav`, hit from the sidecar), `end_card_lp {start, now,
 gm, chall, at_s, until_s?}` (LP thermometer). `game_level` and `duck` are

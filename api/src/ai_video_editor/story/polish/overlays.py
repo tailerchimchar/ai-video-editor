@@ -26,6 +26,7 @@ from .ops import (
     PolishError,
     PolishPlan,
     Sticker,
+    Wasted,
 )
 
 GOLD = "#FFD84A"
@@ -33,6 +34,8 @@ RED = (230, 60, 60, 255)
 FRAME_W, FRAME_H = 1920, 1080
 CAP_Y = 830  # caption baseline: just above the ability bar
 LABEL_Y = 140
+LABEL_MAX_W = 1700
+WASTED_RED = "#B3121F"
 ITEM_Y = 110
 STICKER_FADE_IN = ((0.0, 0.10), (0.15, 0.2), (0.30, 0.3), (0.45, None))  # None = op alpha
 STICKER_FADE_OUT = (0.3, 0.2, 0.1)  # each 0.2 s, ending at until_s
@@ -89,14 +92,41 @@ def _font(path: str, size: int) -> ImageFont.FreeTypeFont:
 def text_img(
     text: str, size: int, *, font: str, fill: str = "white", stroke: int = 9
 ) -> Image.Image:
+    """`text` may hold newlines: lines are centred under each other."""
     f = _font(font, size)
     probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    left, top, right, bottom = probe.textbbox((0, 0), text, font=f, stroke_width=stroke)
-    im = Image.new("RGBA", (right - left + 8, bottom - top + 8), (0, 0, 0, 0))
-    ImageDraw.Draw(im).text(
-        (4 - left, 4 - top), text, font=f, fill=fill, stroke_width=stroke, stroke_fill="black"
+    left, top, right, bottom = probe.multiline_textbbox(
+        (0, 0), text, font=f, stroke_width=stroke, align="center"
+    )
+    im = Image.new("RGBA", (int(right - left) + 8, int(bottom - top) + 8), (0, 0, 0, 0))
+    ImageDraw.Draw(im).multiline_text(
+        (4 - left, 4 - top),
+        text,
+        font=f,
+        fill=fill,
+        stroke_width=stroke,
+        stroke_fill="black",
+        align="center",
     )
     return im
+
+
+def wrap_text(text: str, size: int, *, font: str, max_w: int, stroke: int = 7) -> str:
+    """Greedy word wrap so no line is wider than `max_w` px at this font."""
+    f = _font(font, size)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if line and probe.textlength(trial, font=f) + 2 * stroke > max_w:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    if line:
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def emoji_img(ch: str, px: int, *, font: str) -> Image.Image:
@@ -138,9 +168,10 @@ def _captions(op: CaptionWords, records: list[dict], fonts: Fonts) -> list[Item]
 
 def _label(op: Label, fonts: Fonts) -> list[Item]:
     fill = GOLD if op.color == "gold" else "white"
+    text = wrap_text(op.text, op.size, font=fonts.impact, max_w=LABEL_MAX_W)
     return [
         Item(
-            text_img(op.text, 70, font=fonts.impact, fill=fill, stroke=7),
+            text_img(text, op.size, font=fonts.impact, fill=fill, stroke=7),
             None,
             LABEL_Y,
             op.at_s,
@@ -184,7 +215,7 @@ def _sticker(op: Sticker, fonts: Fonts) -> list[Item]:
     else:
         eye = emoji_img(op.emoji, op.size_px, font=fonts.emoji)
         alpha = 0.38 if op.alpha is None else op.alpha
-    y = (FRAME_H - eye.height) // 2 - 60
+    y = op.y if op.y is not None else (FRAME_H - eye.height) // 2 - 60
     hold_end = op.until_s - 0.2 * len(STICKER_FADE_OUT)
     schedule: list[tuple[float, float]] = [
         (op.at_s + dt, alpha if a is None else a) for dt, a in STICKER_FADE_IN
@@ -192,10 +223,17 @@ def _sticker(op: Sticker, fonts: Fonts) -> list[Item]:
     schedule += [(hold_end + 0.2 * i, a) for i, a in enumerate(STICKER_FADE_OUT)]
     ends = [t for t, _ in schedule[1:]] + [op.until_s]
     return [
-        Item(with_alpha(eye, a), None, y, s, e)
+        Item(with_alpha(eye, a), op.x, y, s, e)
         for (s, a), e in zip(schedule, ends, strict=True)
         if e > s
     ]
+
+
+def _wasted(op: Wasted, fonts: Fonts) -> list[Item]:
+    """The red WASTED lands 0.3 s after the grey clip starts (the GTA beat)."""
+    word = text_img(op.text, 190, font=fonts.impact, fill=WASTED_RED, stroke=10)
+    y = (FRAME_H - word.height) // 2 - 40
+    return [Item(word, None, y, op.at_s + 0.3, op.until_s)]
 
 
 def _attribution(op: Attribution, fonts: Fonts) -> list[Item]:
@@ -297,6 +335,8 @@ def items_for(
             items += _label(op, fonts)
         elif isinstance(op, ItemPop):
             items += _item_pop(op, fonts, icon_for)
+        elif isinstance(op, Wasted):
+            items += _wasted(op, fonts)
         elif isinstance(op, Sticker):
             items += _sticker(op, fonts)
         elif isinstance(op, Attribution):

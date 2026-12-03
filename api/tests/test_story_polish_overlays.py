@@ -19,6 +19,7 @@ from ai_video_editor.story.polish.ops import (
     PolishError,
     PolishPlan,
     Sticker,
+    Wasted,
 )
 from ai_video_editor.story.polish.overlays import (
     CAP_Y,
@@ -160,3 +161,26 @@ def test_sticker_image_replaces_the_emoji(records, fonts, tmp_path):
 def test_sticker_missing_image_fails_before_render(records, fonts, tmp_path):
     with pytest.raises(PolishError, match=r"sticker:.*nope\.png"):
         _items(records, fonts, Sticker(image=str(tmp_path / "nope.png"), at_s=10.0, until_s=13.0))
+
+
+def test_sticker_x_y_place_the_image(records, fonts, tmp_path):
+    pic = tmp_path / "p.png"
+    Image.new("RGBA", (100, 100), (1, 2, 3, 255)).save(pic)
+    items = _items(records, fonts, Sticker(image=str(pic), at_s=1.0, until_s=4.0, x=1250, y=150))
+    assert all((i.x, i.y) == (1250, 150) for i in items)
+
+
+def test_label_wraps_long_text_to_lines_within_the_frame(records, fonts):
+    long = "Note: if I had Cull instead of the Hearthbound Axe, we would have lost that fight"
+    items = _items(records, fonts, Label(text=long, at_s=1.0, until_s=4.0, color="white", size=56))
+    assert len(items) == 1 and items[0].image.width <= 1700 and items[0].image.height > 100
+
+
+def test_wasted_draws_red_text_centered(records, fonts):
+    items = _items(records, fonts, Wasted(at_s=10.0, until_s=12.5))
+    assert (
+        len(items) == 1 and items[0].x is None and items[0].start == 10.3 and items[0].end == 12.5
+    )
+    im = items[0].image
+    reds = [im.getpixel((x, im.height // 2)) for x in range(0, im.width, 3)]
+    assert any(p[0] > 150 and p[1] < 60 and p[3] == 255 for p in reds)

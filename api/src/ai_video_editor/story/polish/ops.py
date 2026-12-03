@@ -48,6 +48,7 @@ class Label(BaseModel):
     at_s: float
     until_s: float
     color: Literal["gold", "white"] = "gold"
+    size: int = 70  # a long note wraps to lines within 1700 px at a smaller size
 
     @model_validator(mode="after")
     def _span(self):
@@ -66,6 +67,25 @@ class ZoomHold(BaseModel):
     @model_validator(mode="after")
     def _span(self):
         _check_span(self.at_s, self.until_s, "zoom_hold")
+        return self
+
+
+class Wasted(BaseModel):
+    """GTA-style death: the video goes grey, WASTED in red, the wasted sound
+    (owner 2026-12-03: once or twice a video, on his own deaths)."""
+
+    op: Literal["wasted"] = "wasted"
+    at_s: float
+    until_s: float | None = None  # default at_s + 2.5
+    text: str = "WASTED"
+    sound: str | None = "wasted"  # a library sound; None = silent
+    volume: float = 0.8
+
+    @model_validator(mode="after")
+    def _span(self):
+        if self.until_s is None:
+            self.until_s = self.at_s + 2.5
+        _check_span(self.at_s, self.until_s, "wasted")
         return self
 
 
@@ -99,6 +119,8 @@ class Sticker(BaseModel):
     until_s: float
     size_px: int = 620
     alpha: float | None = None
+    x: int | None = None  # None = centred
+    y: int | None = None  # None = centre, 60 px up
 
     @model_validator(mode="after")
     def _span(self):
@@ -154,7 +176,7 @@ class EndCardLp(BaseModel):
 
 
 Op = Annotated[
-    CaptionWords | Label | ZoomHold | ItemPop | Sticker | Attribution | SfxAt | EndCardLp,
+    CaptionWords | Label | ZoomHold | Wasted | ItemPop | Sticker | Attribution | SfxAt | EndCardLp,
     Field(discriminator="op"),
 ]
 
