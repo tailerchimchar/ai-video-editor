@@ -71,20 +71,26 @@ class ZoomHold(BaseModel):
 
 
 class Wasted(BaseModel):
-    """GTA-style death: the video goes grey, WASTED in red, the wasted sound
-    (owner 2026-12-03: once or twice a video, on his own deaths)."""
+    """GTA-style death (owner 2026-12-03, once or twice a video, on his own
+    deaths): from `at_s` the picture runs at half speed in full colour; when
+    the horn of the wasted sound rises (`grey_after_s`) it turns grey and
+    grainy and a small red lowercase "wasted" lands. `until_s` defaults to
+    `at_s + 4.8` (2.4 s of real footage at `slow` 2.0)."""
 
     op: Literal["wasted"] = "wasted"
     at_s: float
-    until_s: float | None = None  # default at_s + 2.5
-    text: str = "WASTED"
+    until_s: float | None = None  # default at_s + 4.8
+    text: str = "wasted"
+    text_size: int = 120
+    grey_after_s: float = 2.35  # the horn in sfx/wasted.wav
+    slow: float = 2.0
     sound: str | None = "wasted"  # a library sound; None = silent
     volume: float = 0.8
 
     @model_validator(mode="after")
     def _span(self):
         if self.until_s is None:
-            self.until_s = self.at_s + 2.5
+            self.until_s = self.at_s + 4.8
         _check_span(self.at_s, self.until_s, "wasted")
         return self
 
