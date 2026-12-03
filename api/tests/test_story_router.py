@@ -11,6 +11,7 @@ import pytest
 from ai_video_editor.config import settings
 from ai_video_editor.routers import story as story_router
 from ai_video_editor.story.cli import StoryInputError
+from ai_video_editor.story.polish.ops import PolishError
 
 
 @pytest.fixture
@@ -270,3 +271,46 @@ def test_join_sfx_reaches_join_and_apply_edits(client, sandbox, monkeypatch):
         client.post("/api/v1/story/join", json={"rounds": ["a", "b"], "sfx": "loud"}).status_code
         == 422
     )
+
+
+# ---- polish (story/polish) ---------------------------------------------------
+
+
+def test_polish_reserved_op_is_422_with_phase_note(client, sandbox):
+    body = {"ops": [{"op": "duck", "at_s": 1.0, "until_s": 2.0}]}
+    r = client.post("/api/v1/story/joined_x/polish", json=body)
+    assert r.status_code == 422 and "stems" in r.json()["detail"]
+
+
+def test_polish_invalid_op_is_422(client, sandbox):
+    body = {"ops": [{"op": "label", "text": "X", "at_s": 5.0, "until_s": 5.0}]}
+    r = client.post("/api/v1/story/joined_x/polish", json=body)
+    assert r.status_code == 422 and "until_s" in r.json()["detail"]
+
+
+def test_polish_runs_the_job_with_the_plan(client, sandbox, monkeypatch):
+    seen = {}
+
+    def fake(stem, plan, *, ws, out=None):
+        seen.update(stem=stem, ops=[op.op for op in plan.ops], ws=ws)
+        return Path("polished.mp4")
+
+    monkeypatch.setattr(story_router, "polish", fake)
+    body = {"ops": [{"op": "label", "text": "X", "at_s": 1.0, "until_s": 2.0}]}
+    r = client.post("/api/v1/story/joined_x/polish", json=body)
+    assert r.status_code == 200
+    job = _wait(client, r.json()["job_id"])
+    assert job["status"] == "completed" and job["output_path"] == "polished.mp4"
+    assert seen["stem"] == "joined_x" and seen["ops"] == ["label"]
+    assert seen["ws"] == Path(settings.workspace_dir)
+
+
+def test_polish_failure_marks_job_failed(client, sandbox, monkeypatch):
+    def boom(*a, **k):
+        raise PolishError("caption_words 50.0-51.0: no transcript words in that window")
+
+    monkeypatch.setattr(story_router, "polish", boom)
+    body = {"ops": [{"op": "label", "text": "X", "at_s": 1.0, "until_s": 2.0}]}
+    r = client.post("/api/v1/story/joined_x/polish", json=body)
+    job = _wait(client, r.json()["job_id"])
+    assert job["status"] == "failed" and "no transcript words" in job["error"]

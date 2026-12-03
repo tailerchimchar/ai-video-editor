@@ -1,0 +1,146 @@
+"""story/polish/overlays.py: ops → timed PIL images, with the vault's values."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ai_video_editor.config import settings
+from ai_video_editor.league.items import icon_path
+from ai_video_editor.story.polish.ops import (
+    Attribution,
+    CaptionWords,
+    EndCardLp,
+    ItemPop,
+    Label,
+    PolishError,
+    PolishPlan,
+    Sticker,
+)
+from ai_video_editor.story.polish.overlays import (
+    CAP_Y,
+    LABEL_Y,
+    Fonts,
+    items_for,
+    load_transcript,
+    words_in,
+)
+
+IMPACT = "C:/Windows/Fonts/impact.ttf"
+EMOJI = "C:/Windows/Fonts/seguiemj.ttf"
+
+
+@pytest.fixture
+def fonts() -> Fonts:
+    if not (Path(IMPACT).is_file() and Path(EMOJI).is_file()):
+        pytest.skip("Windows fonts not present")
+    return Fonts(impact=IMPACT, emoji=EMOJI)
+
+
+@pytest.fixture
+def records() -> list[dict]:
+    return [
+        {
+            "take": "t1",
+            "s": 10.0,
+            "e": 12.1,
+            "text": "buy a coal now",
+            "words": [
+                {"w": "buy", "s": 10.0, "e": 10.3},
+                {"w": "coal", "s": 10.4, "e": 10.9},
+                {"w": "now", "s": 11.9, "e": 12.1},
+            ],
+        }
+    ]
+
+
+def _items(records, fonts, *ops, duration_s=100.0):
+    return items_for(
+        PolishPlan(stem="s", ops=list(ops)),
+        records,
+        fonts=fonts,
+        icon_for=lambda n: None,
+        duration_s=duration_s,
+    )
+
+
+def test_words_in_uses_a_small_tolerance(records):
+    assert [w["w"] for w in words_in(records, 10.4, 11.89)] == ["coal", "now"]
+
+
+def test_caption_words_one_item_per_word_with_gap_rule(records, fonts):
+    items = _items(records, fonts, CaptionWords(from_s=10.0, until_s=12.0, fixes={"coal": "Cull"}))
+    assert [(i.start, round(i.end, 2)) for i in items] == [(10.0, 10.4), (10.4, 11.4), (11.9, 12.8)]
+    assert all(i.y == CAP_Y and i.x is None for i in items)
+    assert items[1].image.width > items[0].image.width  # "CULL" wider than "BUY"
+
+
+def test_caption_window_without_words_is_an_error(records, fonts):
+    with pytest.raises(PolishError, match=r"50\.0-51\.0: no transcript words"):
+        _items(records, fonts, CaptionWords(from_s=50.0, until_s=51.0))
+
+
+def test_label_sits_at_the_top(records, fonts):
+    (item,) = _items(records, fonts, Label(text="CHEATER RECALL", at_s=5.0, until_s=8.0))
+    assert (item.y, item.start, item.end) == (LABEL_Y, 5.0, 8.0)
+
+
+def test_unknown_item_is_an_error(records, fonts):
+    with pytest.raises(PolishError, match="no icon for 'Culll'"):
+        _items(records, fonts, ItemPop(item="Culll", at_s=1.0))
+
+
+def test_sticker_fades_in_and_out(records, fonts):
+    items = _items(records, fonts, Sticker(at_s=20.0, until_s=23.0))
+    assert len(items) == 7 and items[0].start == 20.0 and items[-1].end == 23.0
+    assert items[0].end == 20.15 and items[3].end == pytest.approx(22.4)
+
+
+def test_attribution_two_lines(records, fonts):
+    items = _items(
+        records,
+        fonts,
+        Attribution(text="— SUN TZU", at_s=709.4, until_s=714.0, second_text="(probably)"),
+    )
+    assert [(i.y, i.start, i.end) for i in items] == [
+        (CAP_Y - 115, 709.4, 714.0),
+        (CAP_Y, 711.4, 714.0),
+    ]
+
+
+def test_end_card_runs_to_duration(records, fonts):
+    items = _items(
+        records,
+        fonts,
+        EndCardLp(start=1200, now=1250, gm=1400, chall=1950, at_s=90.0),
+        duration_s=100.0,
+    )
+    assert len(items) == 12 and items[-1].end == 100.0 and items[-1].image.size == (1920, 1080)
+    assert items[0].end == pytest.approx(90.1) and items[-1].start == pytest.approx(91.1)
+    assert items[-1].image.getpixel((1450 + 25, 929))[0] > 200  # red fill at the bulb
+    assert (items[-1].x, items[-1].y) == (0, 0)
+
+
+def test_icon_path_reads_newest_cached_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    (tmp_path / "ddragon" / "16.23.1" / "item").mkdir(parents=True)
+    (tmp_path / "ddragon" / "16.23.1" / "item.json").write_text(
+        json.dumps(
+            {"data": {"1083": {"name": "Cull", "gold": {"purchasable": True, "total": 450}}}}
+        )
+    )
+    (tmp_path / "ddragon" / "16.23.1" / "item" / "1083.png").write_bytes(b"png")
+    assert icon_path("cull") == tmp_path / "ddragon" / "16.23.1" / "item" / "1083.png"
+    assert icon_path("Nope") is None
+
+
+def test_caption_fix_to_empty_drops_the_word(records, fonts):
+    items = _items(records, fonts, CaptionWords(from_s=10.0, until_s=12.0, fixes={"coal": ""}))
+    assert [(i.start, round(i.end, 2)) for i in items] == [(10.0, 10.4), (11.9, 12.8)]
+
+
+def test_missing_transcript_names_the_producer_and_its_phase(tmp_path):
+    with pytest.raises(PolishError, match=r"narration-transcribe.*Phase 1"):
+        load_transcript(tmp_path / "transcript.json")

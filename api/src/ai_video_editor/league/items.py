@@ -85,6 +85,22 @@ def _parse_catalogue(raw: dict, version: str) -> dict[int, ItemInfo]:
     return out
 
 
+def icon_path(name: str) -> Path | None:
+    """The cached Data Dragon icon for an item named `name` (case-insensitive),
+    from the newest cached version; None when nothing is cached or the icon
+    file is missing. Offline by design: the polish must fail fast, not fetch."""
+    versions = _cached_versions()
+    if not versions:
+        return None
+    version = versions[0]
+    raw = json.loads((_cache_dir(version) / "item.json").read_text(encoding="utf-8"))
+    want = _norm(name)
+    for info in _parse_catalogue(raw, version).values():
+        if _norm(info.name) == want and info.icon_path.is_file():
+            return info.icon_path
+    return None
+
+
 def _cached_versions() -> list[str]:
     root = Path(settings.workspace_dir) / "ddragon"
     if not root.is_dir():

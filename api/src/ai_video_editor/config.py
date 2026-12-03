@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # Pass `font_path=<this>` per-segment in caption calls when you want
     # emoji glyphs (💀 🎯 😎 etc).
     caption_emoji_font_path: str = "C:/Windows/Fonts/seguiemj.ttf"
+    # The story polish draws word captions and labels in Impact (PIL, not
+    # drawtext). Machine-local: Impact ships with Windows, both machines have it.
+    caption_impact_font_path: str = "C:/Windows/Fonts/impact.ttf"
 
     # --- Phase 2: AI analyzer ---
     anthropic_api_key: str = ""

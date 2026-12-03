@@ -9,6 +9,7 @@
     PUT    /story/{round}/suggestions/{id}  {accepted: true|false|null}
     POST   /story/{round}/suggestions/apply accepted -> effect requests, then a story_render job
     POST   /story/join                      background job: same path as `story-join`
+    POST   /story/{stem}/polish             background job: same path as `story-polish`
 
 Requests live in `WORKSPACE/story/<round>/requests.json` (story/requests.py).
 The render job emits `job.done` through `finish_job` like every job.
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ..config import settings
 from ..database import get_db
@@ -36,6 +37,8 @@ from ..story.apply_edits import apply_edits
 from ..story.bookends import parse_pick
 from ..story.cli import render_round
 from ..story.join import default_out, intro_path, join_stories
+from ..story.polish.ops import RESERVED_OPS, PolishError, PolishPlan
+from ..story.polish.render import polish
 from ..story.requests import OwnerRequest, StoryRequests, load_requests, save_requests
 from ..story.suggest.apply import apply_accepted
 from ..story.suggest.models import SuggestionSet
@@ -248,6 +251,53 @@ async def join(body: JoinBody) -> RankResponse:
             raise HTTPException(409, f"intro video missing: {body.intro}")
     job_id = await _insert_job("story_join")
     _track(_run_join_job(job_id, body))
+    return RankResponse(job_id=job_id)
+
+
+# ---- polish (story/polish, typed ops on a narrated export) -------------------
+class PolishBody(BaseModel):
+    ops: list[dict]
+
+
+def _polish_plan(stem: str, ops: list[dict]) -> PolishPlan:
+    """422 with the reason for anything the renderer would refuse later."""
+    for op in ops:
+        if isinstance(op, dict) and op.get("op") in RESERVED_OPS:
+            raise HTTPException(
+                422,
+                f"{op['op']} needs the voice/game stems from Phase 1 "
+                "(spec-every-stage-travels); not available yet",
+            )
+    try:
+        return PolishPlan(stem=stem, ops=ops)
+    except ValidationError as e:
+        raise HTTPException(422, str(e)[:1500]) from e
+
+
+async def _run_polish_job(job_id: str, stem: str, plan: PolishPlan) -> None:
+    db = await get_db()
+    try:
+        await db.execute("UPDATE jobs SET status = 'running' WHERE id = ?", (job_id,))
+        await db.commit()
+        out = await asyncio.to_thread(polish, stem, plan, ws=Path(settings.workspace_dir))
+        await finish_job(db, job_id, output_path=str(out), job_type="story_polish")
+    except (PolishError, Exception) as exc:
+        with contextlib.suppress(Exception):
+            await finish_job(db, job_id, error=str(exc)[:1500], job_type="story_polish")
+    finally:
+        await db.close()
+
+
+@router.post("/{stem}/polish", response_model=RankResponse)
+async def polish_story(stem: str, body: PolishBody) -> RankResponse:
+    """Render captions, labels, zoom holds, item pops, stickers, sound cues and
+    the LP end card onto `<stem>`'s narrated export. Job-based; same path as
+    `story-polish`. 422 for a reserved or invalid op."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", stem):
+        raise HTTPException(422, "bad stem")
+    plan = _polish_plan(stem, body.ops)
+    job_id = await _insert_job("story_polish")
+    _track(_run_polish_job(job_id, stem, plan))
     return RankResponse(job_id=job_id)
 
 

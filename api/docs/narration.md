@@ -182,6 +182,46 @@ exporter through FastAPI dependencies so tests can swap them.
 
 Recording is browser-only (microphone).
 
+## Polish (`story/polish/`, `story-polish`)
+
+Captions and effects on a narrated export, from a typed op list the owner
+approved (vault: Narration.md "After the narrated export": he picks each
+effect). One code path for the CLI, the route and the MCP tool:
+
+- CLI `story-polish <stem> --ops ops.json [--out PATH] [--dry-run]`
+  (`--dry-run` prints `N items, M states, K cues, zooms: …` and renders nothing).
+- Route `POST /story/{stem}/polish` body `{"ops": [...]}` → job (`story_polish`),
+  422 for a reserved or invalid op with the reason.
+- MCP `story_polish(stem, ops)`: posts and waits for the job.
+
+Ops (`polish/ops.py`, times in video seconds): `caption_words {from_s, until_s,
+fixes}` (white Impact, one word at a time, just above the ability bar, from
+`narration/transcript.json`), `label {text, at_s, until_s, color}` (gold tag at
+the top), `zoom_hold {at_s, until_s, crop}` (5 s punch-in), `item_pop {item,
+at_s, until_s?, kaching}` (icon from the Data Dragon cache, top centre, never the
+shop), `sticker {emoji, at_s, until_s, size_px, alpha}` (translucent side-eye
+that fades), `attribution {text, at_s, until_s, second_text?, second_at_s?,
+gong}` (quote source after the last word), `sfx_at {name, at_s, volume}`
+(`<workspace>/sfx/<name>.wav`, hit from the sidecar), `end_card_lp {start, now,
+gm, chall, at_s, until_s?}` (LP thermometer). `game_level` and `duck` are
+reserved until the voice/game stems exist (spec-every-stage-travels, Phase 1).
+
+Render (`polish/render.py`): PIL draws every op as a timed image; the timeline
+is cut into states (one PNG per distinct visible set), played through the
+concat demuxer into a qtrle layer at 30 fps; zoom clips are cut from the
+source and the text is overlaid last so captions survive a zoom; audio is the
+export's own track plus the cues through `amix` and `alimiter` only (no
+loudnorm, no EQ, owner 2026-12-02); final pass overlays the layer at CFR 30
+with `settings.ffmpeg_video_codec`. Files: `narration/polished.mp4`,
+`narration/ops.json` (the plan as rendered), `narration/polish_work/`.
+Transcript shape: records `{take, s, e, text, words:[{w, s, e}]}`, timeline
+seconds (`start_s + (media_t - media_in_s)` of each take). Its producer is
+`narration-transcribe <stem>` (faster-whisper over `narration/takes/`, word
+timestamps), Phase 1 of `docs/specs/spec-every-stage-travels.md` on
+`feat/stage-sync`; until that ships the file is written by hand the same way
+(the 2026-12-03 Xayah video used a one-off faster-whisper script on the PC).
+Archive the result with `finished-publish <stem> --polished`.
+
 ## Applying hook edits on the PC
 
 The laptop publishes with `uv run story-push <joined-stem>` (from `api/`); the PC
