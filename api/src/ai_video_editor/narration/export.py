@@ -9,6 +9,8 @@ flow is unit-tested with fakes and new targets/stores need no edit here.
 
 from __future__ import annotations
 
+import json
+import logging
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -17,12 +19,14 @@ from ..config import settings
 from ..edits import _run_ffmpeg
 from . import targets
 from .camera_windows import BoxFor, CameraWindow, windows_for
-from .mix import SfxInput, TakeInput, export_cmd
+from .mix import SfxInput, TakeInput, export_cmd, game_stem_cmd, voice_stem_cmd
 from .models import CameraBox, NarrationSession, PixelBox, SfxCue, TargetRef
 from .service import sfx_mode
 from .sfx_service import SfxSound, library
 from .store import NarrationStore
 from .targets import NarrationTarget
+
+_log = logging.getLogger(__name__)
 
 Runner = Callable[[list[str]], tuple[bool, str | None]]
 Probe = Callable[[Path], tuple[int, int]]
@@ -80,10 +84,16 @@ def export_narration(
     fingerprint: Fingerprint | None = None,
     probe: Probe = probe_frame_size,
     box_for: BoxFor = layout_box,
+    stems: bool = False,
 ) -> Path:
     """Mix the session's takes over the target video into
     `store.export_path(ref)`. Raises ValueError("no takes"),
-    StaleNarrationError (unless `force`), NarrationExportError."""
+    StaleNarrationError (unless `force`), NarrationExportError.
+
+    `stems`: also write `stems/voice.m4a`, `stems/game.m4a` and the SFX cue
+    sheet `stems/cues.json` next to the export (spec-every-stage-travels D2),
+    so a later re-mix never has to filter the finished file. Best effort: a
+    failed stem is logged and leaves `narrated.mp4` in place."""
     session = store.load(ref)
     if session is None or not session.takes:
         raise ValueError("no takes")
@@ -96,6 +106,8 @@ def export_narration(
     takes = _take_inputs(ref, session, store)
     windows = _camera_windows(session, takes, video, target.game(ref.key), probe, box_for)
     out = store.export_path(ref)
+    mode = sfx_mode(ref, target)
+    sounds = {s.kind: s for s in library()} if mode == "narration" else {}
     _render(
         export_cmd(
             video,
@@ -105,13 +117,55 @@ def export_narration(
             game_regions=session.game_regions,
             camera_windows=windows,
             rounded=session.camera.rounded,
-            sfx=_sfx_inputs(session.sfx, {s.kind: s for s in library()})
-            if sfx_mode(ref, target) == "narration"
-            else (),
+            sfx=_sfx_inputs(session.sfx, sounds) if mode == "narration" else (),
         ),
         run,
     )
+    if stems:
+        write_stems(out.parent / "stems", video, takes, session, mode, sounds, run)
     return out
+
+
+def write_stems(
+    folder: Path,
+    video: Path,
+    takes: list[TakeInput],
+    session: NarrationSession,
+    mode: str,
+    sounds: dict[str, SfxSound],
+    run: Runner,
+) -> None:
+    """voice.m4a, game.m4a and cues.json (every SFX cue, muted ones too, with
+    its library file and hit second). Never raises over a stem."""
+    folder.mkdir(parents=True, exist_ok=True)
+    jobs = (
+        voice_stem_cmd(takes, folder / "voice.m4a", mix=session.mix),
+        game_stem_cmd(
+            video, folder / "game.m4a", mix=session.mix, game_regions=session.game_regions
+        ),
+    )
+    for cmd in jobs:
+        try:
+            _render(cmd, run)
+        except NarrationExportError as e:
+            _log.warning("stem %s not written: %s", Path(cmd[-1]).name, e)
+    cues = []
+    for c in sorted(session.sfx, key=lambda c: c.at_s):
+        sound = sounds.get(c.kind)
+        cues.append(
+            {
+                "id": c.id,
+                "kind": c.kind,
+                "file": sound.url.removeprefix("/workspace/") if sound else None,
+                "at_s": c.at_s,
+                "hit_s": sound.hit_s if sound else None,
+                "volume": c.volume,
+                "muted": c.muted,
+            }
+        )
+    (folder / "cues.json").write_text(
+        json.dumps({"mode": mode, "cues": cues}, indent=2), encoding="utf-8"
+    )
 
 
 def _sfx_inputs(cues: list[SfxCue], sounds: dict[str, SfxSound]) -> list[SfxInput]:

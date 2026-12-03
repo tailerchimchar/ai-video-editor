@@ -141,6 +141,6 @@ def test_caption_fix_to_empty_drops_the_word(records, fonts):
     assert [(i.start, round(i.end, 2)) for i in items] == [(10.0, 10.4), (11.9, 12.8)]
 
 
-def test_missing_transcript_names_the_producer_and_its_phase(tmp_path):
-    with pytest.raises(PolishError, match=r"narration-transcribe.*Phase 1"):
+def test_missing_transcript_names_the_producer_and_the_pull(tmp_path):
+    with pytest.raises(PolishError, match=r"narration-transcribe.*video-pull"):
         load_transcript(tmp_path / "transcript.json")

@@ -52,7 +52,7 @@ from ..jobs import finish_job
 from ..models import RankResponse
 from ..narration import chapter_service, hook_service, service, sfx_service, strips, targets
 from ..narration.edits import OverlapError, TakeTooShortError
-from ..narration.export import export_narration, probe_frame_size
+from ..narration.export import probe_frame_size
 from ..narration.models import (
     KEY_PATTERN,
     AudioMix,
@@ -68,6 +68,7 @@ from ..narration.models import (
     TakeEdit,
     TargetRef,
 )
+from ..narration.publish import export_and_publish
 from ..narration.service import SessionView
 from ..narration.store import NarrationStore, store_for
 from ..narration.targets import NarrationTarget
@@ -121,8 +122,9 @@ StoreDep = Annotated[NarrationStore, Depends(get_store)]
 
 
 def get_exporter() -> Exporter:
-    """Swap this dependency to change how the export runs."""
-    return export_narration
+    """Swap this dependency to change how the export runs. The default also
+    writes the stems, transcribes the takes and publishes stage `narration`."""
+    return export_and_publish
 
 
 ExporterDep = Annotated[Exporter, Depends(get_exporter)]

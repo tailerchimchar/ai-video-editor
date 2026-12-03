@@ -2,9 +2,9 @@
 
 Every op is a pydantic model discriminated on `op`. The values the owner
 fixed (vault: Narration.md "After the narrated export") are defaults here so a
-plan only says *where*. `game_level` and `duck` are reserved: they need the
-voice/game stems from Phase 1 of spec-every-stage-travels and are refused with
-a message until then."""
+plan only says *where*. `game_level` and `duck` are reserved: they re-mix the
+voice/game stems the export writes (`narration/stems/`), and that re-mix is not
+built yet, so they are refused with a message."""
 
 from __future__ import annotations
 
@@ -178,7 +178,7 @@ def load_plan(path: Path) -> PolishPlan:
     name = _reserved(raw)
     if name:
         raise PolishError(
-            f"{path.name}: {name} needs the voice/game stems from Phase 1 "
+            f"{path.name}: {name} needs the re-mix from the voice/game stems "
             "(spec-every-stage-travels); not available yet"
         )
     try:

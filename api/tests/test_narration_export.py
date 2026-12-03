@@ -429,3 +429,139 @@ def test_export_mixes_cues_in_narration_mode(tmp_path, monkeypatch):
     cmd = run.cmds[0]
     assert any(a.endswith("kaching.wav") for a in cmd)
     assert "adelay=9880|9880,volume=0.8" in cmd[cmd.index("-filter_complex") + 1]
+
+
+# --- stems (spec-every-stage-travels T3, D2) ---------------------------------
+
+
+def test_export_without_stems_runs_one_command(tmp_path):
+    out, run = _export(tmp_path, _session(_take(1, 1.0)))
+    assert len(run.cmds) == 1
+    assert not (out.parent / "stems").exists()
+
+
+def test_export_with_stems_writes_voice_game_and_the_cue_sheet(tmp_path):
+    session = _session(_take(1, 1.0), _take(2, 4.0)).model_copy(
+        update={
+            "game_regions": [GameAudioRegion(id="r1", start_s=2.0, end_s=3.0, level=0.1)],
+            "mix": _session().mix.model_copy(update={"game_gain": 0.6, "narration_gain": 1.5}),
+        }
+    )
+    run = FakeRun()
+    out = export_narration(
+        REF,
+        target=FakeTarget(tmp_path),
+        store=FakeStore(tmp_path, session),
+        run=run,
+        fingerprint=lambda p: "fp-1",
+        stems=True,
+    )
+    assert len(run.cmds) == 3
+    voice, game = run.cmds[1], run.cmds[2]
+    stems = out.parent / "stems"
+    assert voice[-1].endswith("voice.m4a.part") or voice[-1].endswith("voice.part.m4a")
+    assert (stems / "voice.m4a").is_file() and (stems / "game.m4a").is_file()
+    v_inputs = [voice[i + 1] for i, a in enumerate(voice) if a == "-i"]
+    assert [Path(p).name for p in v_inputs] == ["t1.webm", "t2.webm"]
+    v_graph = voice[voice.index("-filter_complex") + 1]
+    assert "[0:a]atrim" in v_graph and "volume=1.5" in v_graph and "sidechain" not in v_graph
+    g_graph = game[game.index("-filter_complex") + 1]
+    assert g_graph.startswith("[0:a]volume=0.6,volume=0.1:enable='between(t,2.0,3.0)'")
+    assert "-vn" in game and "-vn" in voice
+    sheet = __import__("json").loads((stems / "cues.json").read_text(encoding="utf-8"))
+    assert sheet == {"mode": "baked", "cues": []}
+
+
+def test_a_failed_stem_keeps_the_export(tmp_path):
+    class FailStems(FakeRun):
+        def __call__(self, cmd):
+            if "stems" in cmd[-1].replace("\\", "/"):
+                self.cmds.append(cmd)
+                return False, "no audio stream"
+            return super().__call__(cmd)
+
+    run = FailStems()
+    out = export_narration(
+        REF,
+        target=FakeTarget(tmp_path),
+        store=FakeStore(tmp_path, _session(_take(1, 1.0))),
+        run=run,
+        fingerprint=lambda p: "fp-1",
+        stems=True,
+    )
+    assert out.read_bytes() == b"mp4"
+    assert (out.parent / "stems" / "cues.json").is_file()
+    assert not list((out.parent / "stems").glob("*.part*"))
+
+
+def test_cue_sheet_lists_every_cue_with_its_file(tmp_path, monkeypatch):
+    sound = SfxSound(kind="kill", label="ka-ching", url="/workspace/sfx/kaching.wav", hit_s=0.05,
+                     default_volume=0.8)  # fmt: skip
+    monkeypatch.setattr(export_mod, "library", lambda: [sound])
+    monkeypatch.setattr(export_mod, "sfx_mode", lambda ref, target: "narration")
+    session = _session(_take(1, 1.0)).model_copy(
+        update={
+            "sfx": [
+                SfxCue(id="c2", kind="kill", at_s=9.0, volume=0.8, muted=True),
+                SfxCue(id="c1", kind="kill", at_s=3.0, volume=0.7),
+            ]
+        }
+    )
+    out = export_narration(
+        REF,
+        target=FakeTarget(tmp_path),
+        store=FakeStore(tmp_path, session),
+        run=FakeRun(),
+        fingerprint=lambda p: "fp-1",
+        stems=True,
+    )
+    sheet = __import__("json").loads((out.parent / "stems" / "cues.json").read_text("utf-8"))
+    assert sheet["mode"] == "narration"
+    assert sheet["cues"] == [
+        {"id": "c1", "kind": "kill", "file": "sfx/kaching.wav", "at_s": 3.0, "hit_s": 0.05,
+         "volume": 0.7, "muted": False},
+        {"id": "c2", "kind": "kill", "file": "sfx/kaching.wav", "at_s": 9.0, "hit_s": 0.05,
+         "volume": 0.8, "muted": True},
+    ]  # fmt: skip
+
+
+@pytest.mark.real_ffmpeg
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None, reason="needs ffmpeg"
+)
+def test_real_ffmpeg_stems(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "ffmpeg_path", "ffmpeg")
+    root = tmp_path / "round1"
+    takes_dir = root / "narration" / "takes"
+    takes_dir.mkdir(parents=True)
+    video = root / "video.mp4"
+    _ff("-f", "lavfi", "-i", "testsrc=size=320x180:rate=30",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+        "-t", "4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", video.as_posix())  # fmt: skip
+    _ff("-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000",
+        "-t", "1.0", "-c:a", "libopus", (takes_dir / "t1.webm").as_posix())  # fmt: skip
+    session = NarrationSession(
+        target=REF,
+        video_fingerprint="fp",
+        takes=[Take(id="t1", start_s=1.0, duration_s=1.0, media="t1.webm",
+                    created_at="2026-11-25T00:00:00Z")],
+    )  # fmt: skip
+    out = export_narration(
+        REF,
+        target=FakeTarget(tmp_path),
+        store=FakeStore(tmp_path, session),
+        fingerprint=lambda p: "fp",
+        stems=True,
+    )
+
+    def dur(p: Path) -> float:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+             p.as_posix()], capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        return float(r.stdout.strip())
+
+    stems = out.parent / "stems"
+    assert dur(stems / "game.m4a") == pytest.approx(4.0, abs=0.2)
+    assert dur(stems / "voice.m4a") == pytest.approx(2.0, abs=0.2)  # 1 s delay + 1 s take
