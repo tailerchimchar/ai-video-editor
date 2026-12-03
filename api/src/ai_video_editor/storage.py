@@ -199,16 +199,25 @@ def client():
 
 
 def list_objects(s3, bucket: str) -> list[dict]:
+    """The objects of `bucket`; a bucket that does not exist yet is empty
+    (the `finished` bucket is created on the first publish)."""
+    from botocore.exceptions import ClientError
+
     out: list[dict] = []
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for obj in page.get("Contents", []):
-            out.append(
-                {
-                    "key": obj["Key"],
-                    "size": obj["Size"],
-                    "last_modified": obj["LastModified"].isoformat(),
-                }
-            )
+    try:
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+            for obj in page.get("Contents", []):
+                out.append(
+                    {
+                        "key": obj["Key"],
+                        "size": obj["Size"],
+                        "last_modified": obj["LastModified"].isoformat(),
+                    }
+                )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchBucket", "NotFound"):
+            return []
+        raise
     return out
 
 

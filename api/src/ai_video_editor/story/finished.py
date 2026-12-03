@@ -18,8 +18,12 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
+from botocore.exceptions import ClientError
+
 from .. import storage
 from ..config import settings
+from ..grokbot.drive import DriveError, OwnerRecsMusicError
 from .data_sync import (
     Copy,
     DataRepo,
@@ -170,27 +174,36 @@ def publish(
         if not export.is_file():
             raise SyncError(f"no narrated export for {stem}: export first")
         session = session_file(ws, stem)
-        check_fresh(export, session)
         rounds, recordings, duration, sfx = _games(ws, stem)
 
         bucket = settings.storage_finished_bucket
         key = storage.finished_key(stem, f"{stem}.mp4")
+        meta_key = storage.finished_meta_key(stem)
         size = export.stat().st_size
         digest = sha256_of(export)
         man_path = repo_dir / "finished" / f"{stem}.json"
-        previous = _read_manifest(man_path)
         existing = storage.remote_size(s3, bucket, key)
+        # The repo manifest, or the remote sidecar when an earlier run died
+        # after the upload: either one proves these bytes are already up.
+        previous = _read_manifest(man_path)
+        if previous is None and existing is not None:
+            previous = storage.get_json(s3, bucket, meta_key)
         archived = (
             previous is not None and previous.get("sha256") == digest and existing is not None
         )
         if archived:
             out(f"finished/{key} already archived ({_mb(size)}): manifest only")
         else:
+            check_fresh(export, session)
             if existing is not None and not replace:
                 stamp = (previous or {}).get("published_at", "unknown date")
-                if not confirm(f"finished/{stem} exists ({_mb(existing)}, {stamp}): replace?"):
+                if dry_run:
+                    out(f"would ask: finished/{stem} exists ({_mb(existing)}, {stamp}): replace?")
+                elif not confirm(f"finished/{stem} exists ({_mb(existing)}, {stamp}): replace?"):
                     out("kept the existing copy")
                     return 1
+            if not dry_run:
+                storage.ensure_bucket(s3, bucket)
             after = storage.projected_total(storage.stored_bytes(s3), existing or 0, size)
             if storage.over_budget(after, settings.storage_max_total_gb):
                 raise SyncError(
@@ -199,40 +212,56 @@ def publish(
                 )
 
         drive_block = (previous or {}).get("drive")
+        drive_upload = False
         if drive_id:
             drive_block = {"file_id": drive_id, "path": None}
         elif drive:
             if uploader is None:
                 raise SyncError("Drive is not configured: set the GROKBOT_DRIVE_* keys in .env")
-            drive_block = {"file_id": None, "path": f"{DRIVE_SUBFOLDER}/{stem}.narrated.mp4"}
+            if archived and (drive_block or {}).get("file_id") and not replace:
+                out(f"Drive copy already recorded: {drive_block['file_id']} (--replace to redo)")
+            else:
+                drive_upload = True
 
-        copies = [
-            Copy(
-                export,
-                man_path,
-                "",  # filled below, once the Drive id is known
-            )
-        ]
+        copies = [Copy(export, man_path, "")]  # text filled below, once the Drive id is known
         narration_rel: str | None = None
         if session.is_file():
             narration_rel = f"joined/{stem}.session.json"
             copies.append(Copy(session, repo_dir / "joined" / f"{stem}.session.json"))
 
+        def build(drive_now: dict | None) -> dict:
+            return manifest(
+                stem,
+                size_bytes=size,
+                duration_s=duration,
+                rounds=rounds,
+                recordings=recordings,
+                sha256=digest,
+                supabase_key=key,
+                drive=drive_now,
+                sfx=sfx,
+                narration=narration_rel,
+                published_at=(previous or {}).get("published_at") if archived else now(),
+                title=title if title is not None else (previous or {}).get("title"),
+                youtube_url=youtube if youtube is not None else (previous or {}).get("youtube_url"),
+            )
+
         if dry_run:
             if not archived:
                 out(f"upload finished/{key}  {size} B")
-                out(f"upload finished/{storage.finished_meta_key(stem)}")
-            if drive and not drive_id:
+                out(f"upload finished/{meta_key}")
+            if drive_upload:
                 out(f"upload drive {DRIVE_SUBFOLDER}/{stem}.narrated.mp4  {size} B")
             for c in copies:
                 out(f"write {c.dst.relative_to(repo_dir).as_posix()}")
             return 0
 
         if not archived:
-            storage.ensure_bucket(s3, bucket)
             storage.upload_file(s3, bucket, key, export)
             out(f"uploaded finished/{key}  {size} B")
-        if drive and not drive_id:
+            # the sidecar goes up at once: a later failure must not cost a re-upload
+            storage.put_json(s3, bucket, meta_key, build(drive_block))
+        if drive_upload:
             file_id = uploader.upload(
                 export, name=f"{stem}.narrated.mp4", subfolder=DRIVE_SUBFOLDER
             )
@@ -243,30 +272,17 @@ def publish(
                     note = f"{f['name']}  {_mb(f['size'])}  {f['id']}"
                     out(f"older copy on Drive, not deleted: {note}")
 
-        man = manifest(
-            stem,
-            size_bytes=size,
-            duration_s=duration,
-            rounds=rounds,
-            recordings=recordings,
-            sha256=digest,
-            supabase_key=key,
-            drive=drive_block,
-            sfx=sfx,
-            narration=narration_rel,
-            published_at=(previous or {}).get("published_at") if archived else now(),
-            title=title if title is not None else (previous or {}).get("title"),
-            youtube_url=youtube if youtube is not None else (previous or {}).get("youtube_url"),
-        )
+        man = build(drive_block)
         copies[0] = Copy(export, man_path, _dump(man))
-        storage.put_json(s3, bucket, storage.finished_meta_key(stem), man)
+        if archived or drive_upload:
+            storage.put_json(s3, bucket, meta_key, man)
         apply(copies)
         for c in copies:
             out(f"wrote {c.dst.relative_to(repo_dir).as_posix()}")
         host = hostname or socket.gethostname()
         h = repo.commit_push([c.dst for c in copies], f"publish {stem} from {host}")
         out(f"pushed {h}" if h else "nothing to push")
-    except SyncError as e:
+    except (SyncError, DriveError, OwnerRecsMusicError, OSError, ClientError, httpx.HTTPError) as e:
         out(str(e))
         return 1
     return 0

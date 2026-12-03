@@ -221,33 +221,48 @@ def _dump(data: object) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
-def _catalog_copies(ws: Path, repo: Path, rnd: str, asset: dict, rec: str) -> list[Copy]:
-    """The per-game catalog files that can be built here (spec-finished-archive F4)."""
+def _catalog_copies(
+    ws: Path, repo: Path, rnd: str, asset: dict, rec: str, notes: list[str]
+) -> list[Copy]:
+    """The per-game catalog files that can be built here (spec-finished-archive
+    F4); what cannot be built is named in `notes`, never a refusal: the story
+    sync goes on without it."""
     out: list[Copy] = []
     digest = ws / "panel" / rnd / "digest.json"
-    if digest.is_file():
+    digest_rel = f"rounds/{rnd}/digest.json"
+    if not digest.is_file():
+        notes.append(f"skipped {digest_rel}: no digest")
+    else:
         try:
-            found = catalog.digest_ok(json.loads(digest.read_text(encoding="utf-8")))
+            kept = catalog.digest_catalog(json.loads(digest.read_text(encoding="utf-8")))
         except ValueError as err:
-            raise SyncError(f"digest for {rnd} is not JSON: {err}") from err
+            kept, found = None, [f"not JSON ({err})"]
+        else:
+            found = catalog.digest_ok(kept)
         if found:
-            raise SyncError(f"digest for {rnd} may hold speech at {', '.join(found)}: not pushed")
-        out.append(Copy(digest, repo / "rounds" / rnd / "digest.json"))
+            notes.append(f"skipped {digest_rel}: may hold speech at {', '.join(found)}")
+        else:
+            out.append(Copy(digest, repo / "rounds" / rnd / "digest.json", _dump(kept)))
     riot_dir = ws / "riot" / asset["id"]
     summary = catalog.match_summary(riot_dir, asset)
-    if summary is not None:
+    if summary is None:
+        notes.append(f"skipped assets/{rec}/match.json: no Riot cache")
+    else:
         out.append(
             Copy(riot_dir / "match.json", repo / "assets" / rec / "match.json", _dump(summary))
         )
     index = catalog.find_highlights_index(ws, asset["filename"])
-    if index is not None:
+    if index is None:
+        notes.append(f"skipped assets/{rec}/highlights.json: no highlight clips")
+    else:
         clips = catalog.highlights_index(json.loads(index.read_text(encoding="utf-8")))
         out.append(Copy(index, repo / "assets" / rec / "highlights.json", _dump(clips)))
     return out
 
 
 def _pool_copies(ws: Path, repo: Path) -> list[Copy]:
-    """Every month pool index this machine has, asset ids swapped for stems."""
+    """Every month pool index this machine has, asset ids swapped for stems,
+    merged into the repo's copy (entries are added or refreshed, never removed)."""
     root = ws / "month_pool"
     if not root.is_dir():
         return []
@@ -258,13 +273,32 @@ def _pool_copies(ws: Path, repo: Path) -> list[Copy]:
             entries = json.loads(index.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(entries, list) and entries:
-            text = _dump(catalog.pool_index_with_stems(entries, stems))
-            out.append(Copy(index, repo / "pool" / f"{index.parent.name}.json", text))
+        if not (isinstance(entries, list) and entries):
+            continue
+        dst = repo / "pool" / f"{index.parent.name}.json"
+        existing: list[dict] = []
+        if dst.is_file():
+            try:
+                existing = json.loads(dst.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = []
+        mine = catalog.pool_index_with_stems(entries, stems)
+        out.append(Copy(index, dst, _dump(catalog.merge_pool(existing, mine))))
     return out
 
 
-def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
+def _has_takes(session: Path) -> bool:
+    """Only the machine that recorded the takes owns the session (the PC); a
+    pulled copy elsewhere must never push back over it."""
+    takes = session.parent / "takes"
+    return takes.is_dir() and any(takes.iterdir())
+
+
+def push_plan(
+    target: str, *, repo: Path | None = None, notes: list[str] | None = None
+) -> list[Copy]:
+    """`notes` collects one line per catalog file that could not be built."""
+    notes = notes if notes is not None else []
     repo = repo or data_dir()
     ws = _workspace()
     rounds, stem = rounds_of(target)
@@ -301,7 +335,7 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
         offset = offset_of(meta)
         if offset is not None:
             add(Copy(meta, repo / "assets" / rec / "offset.json", json.dumps(offset, indent=2)))
-        for c in _catalog_copies(ws, repo, rnd, asset, rec):
+        for c in _catalog_copies(ws, repo, rnd, asset, rec, notes):
             add(c)
     for c in _pool_copies(ws, repo):
         add(c)
@@ -311,7 +345,7 @@ def push_plan(target: str, *, repo: Path | None = None) -> list[Copy]:
             if src.is_file():
                 add(Copy(src, repo / "joined" / f"{stem}{suffix}"))
         session = session_path(ws, stem)
-        if session.is_file():
+        if session.is_file() and _has_takes(session):
             add(Copy(session, repo / "joined" / f"{stem}.session.json"))
         applied = repo / "joined" / f"{stem}.edits.json"
         if not (ws / "story" / f"{stem}.edits.json").is_file() and applied.is_file():
@@ -472,11 +506,17 @@ class DataRepo:
         self._ok("add", "-A", "--", *rel)
         r = self._g("commit", "-m", message)
         if r.returncode != 0:
-            if "nothing to commit" in (r.stdout + r.stderr):
+            if "nothing to commit" not in (r.stdout + r.stderr):
+                raise SyncError(f"git commit: {(r.stderr or r.stdout).strip()}")
+            if not self._ahead():
                 return None
-            raise SyncError(f"git commit: {(r.stderr or r.stdout).strip()}")
+            # an earlier commit whose push failed: send it now
         self._ok("push")
         return self._ok("rev-parse", "--short", "HEAD").stdout.strip()
+
+    def _ahead(self) -> int:
+        r = self._g("rev-list", "--count", "@{u}..HEAD")
+        return int(r.stdout.strip() or 0) if r.returncode == 0 else 0
 
 
 def _size(c: Copy) -> int:
@@ -512,8 +552,13 @@ def _main(argv, *, pushing: bool, repo_factory, out) -> int:
                 )
         else:
             repo.pull_ff()  # plan from the pulled files, not the stale checkout
-        session = False if pushing else args.session
-        plan = push_plan(args.target) if pushing else pull_plan(args.target, session=session)
+        notes: list[str] = []
+        if pushing:
+            plan = push_plan(args.target, notes=notes)
+        else:
+            plan = pull_plan(args.target, session=args.session)
+        for note in notes:
+            out(note)
         base = data_dir() if pushing else _workspace()
         if args.dry_run:
             for c in plan:

@@ -211,3 +211,35 @@ def test_ensure_bucket_creates_private_bucket_once():
     storage.ensure_bucket(s3, "finished")
     storage.ensure_bucket(s3, "finished")
     assert s3.created == [("finished", False)]
+
+
+class _MissingBucketS3:
+    """ListObjectsV2 on a bucket that does not exist yet raises NoSuchBucket."""
+
+    def __init__(self, present: dict[str, int]) -> None:
+        self.present = present
+
+    def get_paginator(self, name):
+        present = self.present
+
+        class P:
+            def paginate(self, **kw):
+                from botocore.exceptions import ClientError
+
+                bucket = kw["Bucket"]
+                if bucket not in present:
+                    raise ClientError({"Error": {"Code": "NoSuchBucket"}}, "ListObjectsV2")
+                yield {"Contents": [{"Key": "k", "Size": present[bucket], "LastModified": _NOW}]}
+
+        return P()
+
+
+from datetime import datetime as _dt  # noqa: E402
+
+_NOW = _dt(2026, 12, 2)
+
+
+def test_stored_bytes_treats_missing_bucket_as_empty():
+    # review finding 1: adding `finished` to the budget must not break the VOD
+    # routes before the bucket exists
+    assert storage.stored_bytes(_MissingBucketS3({"outplayed": 7})) == 7

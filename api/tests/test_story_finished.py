@@ -149,6 +149,18 @@ class FakeS3:
     def put_object(self, Bucket, Key, Body, ContentType):
         self.jsons.append((Bucket, Key, json.loads(Body)))
         self.objects[(Bucket, Key)] = len(Body)
+        self.meta = json.loads(Body)
+
+    meta: dict | None = None
+
+    def get_object(self, Bucket, Key):
+        from botocore.exceptions import ClientError
+
+        if (Bucket, Key) not in self.objects or self.meta is None:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        import io
+
+        return {"Body": io.BytesIO(json.dumps(self.meta).encode())}
 
 
 class FakeRepo:
@@ -328,3 +340,89 @@ def test_scripts_registered():
     text = Path(__file__).parents[1].joinpath("pyproject.toml").read_text()
     assert 'finished-publish = "ai_video_editor.story.finished:main_publish"' in text
     assert 'finished-list = "ai_video_editor.story.finished:main_list"' in text
+
+
+# --- review fix pass (2026-12-02) -----------------------------------------
+
+
+class NoBucketS3(FakeS3):
+    """The `finished` bucket does not exist yet: head 404s and listing raises."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.buckets = {"outplayed"}
+
+    def get_paginator(self, name):
+        buckets = self.buckets
+
+        class P:
+            def paginate(self, Bucket):
+                from botocore.exceptions import ClientError
+
+                if Bucket not in buckets:
+                    raise ClientError({"Error": {"Code": "NoSuchBucket"}}, "ListObjectsV2")
+                yield {"Contents": []}
+
+        return P()
+
+
+def test_first_publish_creates_the_bucket_before_the_budget_check(ws):
+    s3 = NoBucketS3()
+    rc, _out, s3, _repo = _publish(ws, s3=s3)
+    assert rc == 0 and "finished" in s3.buckets and len(s3.uploads) == 1
+
+
+def test_remote_sidecar_marks_archived_when_the_repo_manifest_is_missing(ws):
+    # a run that failed after the upload left no manifest; the sidecar says it is up
+    s3 = FakeS3({f"{STEM}/{STEM}.mp4": len(EXPORT)})
+    s3.objects[("finished", f"{STEM}/{STEM}.meta.json")] = 1
+    s3.meta = {"sha256": hashlib.sha256(EXPORT).hexdigest(), "published_at": "2026-12-01T00:00:00Z"}
+    rc, _out, s3, _repo = _publish(ws, s3=s3)
+    assert rc == 0 and s3.uploads == []
+    man = json.loads((ds.data_dir() / "finished" / f"{STEM}.json").read_text())
+    assert man["published_at"] == "2026-12-01T00:00:00Z"
+
+
+def test_sidecar_is_written_right_after_the_upload(ws):
+    class FailingRepo(FakeRepo):
+        def commit_push(self, paths, message):
+            raise ds.SyncError("git push: rejected")
+
+    rc, out, s3, _repo = _publish(ws, repo=FailingRepo())
+    assert rc == 1 and out[-1] == "git push: rejected"
+    assert s3.jsons and s3.jsons[0][1] == f"{STEM}/{STEM}.meta.json"
+
+
+def test_drive_failure_is_one_line_not_a_traceback(ws):
+    from ai_video_editor.grokbot.drive import DriveError
+
+    class BrokenUploader(FakeUploader):
+        def upload(self, path, *, name, subfolder):
+            raise DriveError("Drive upload failed: HTTP 403")
+
+    rc, out, s3, _repo = _publish(ws, uploader=BrokenUploader(), drive=True)
+    assert rc == 1 and out[-1] == "Drive upload failed: HTTP 403"
+    assert len(s3.uploads) == 1 and s3.jsons  # the archive side is complete and recorded
+
+
+def test_drive_skips_the_upload_when_already_archived_with_an_id(ws):
+    up = FakeUploader()
+    _publish(ws, uploader=up, drive=True)
+    rc, out, _s3, _repo = _publish(
+        ws, s3=FakeS3({f"{STEM}/{STEM}.mp4": len(EXPORT)}), uploader=up, drive=True
+    )
+    assert rc == 0 and len(up.uploads) == 1
+    assert any("Drive copy already recorded" in line for line in out)
+
+
+def test_title_edit_after_reopening_the_page_needs_no_reexport(ws):
+    _publish(ws)
+    session = finished.session_file(ws, STEM)
+    later = time.time() + 50
+    os.utime(session, (later, later))  # opening the narrate page re-saves the session
+    rc, _out, s3, _repo = _publish(
+        ws, s3=FakeS3({f"{STEM}/{STEM}.mp4": len(EXPORT)}), youtube="https://youtu.be/y"
+    )
+    assert rc == 0 and s3.uploads == []
+    man = json.loads((ds.data_dir() / "finished" / f"{STEM}.json").read_text())
+    assert man["youtube_url"] == "https://youtu.be/y"

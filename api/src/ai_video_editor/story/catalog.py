@@ -41,6 +41,37 @@ def match_summary(riot_dir: Path, asset: dict) -> dict | None:
     return out
 
 
+# What of a digest travels. `voice` is an LLM paraphrase of the owner's speech
+# when the publish ran with paraphrase, `critic` is VLM prose, `copy` is
+# written hook text, `drive` a bot file id, `asset_id` per machine: none of
+# them (the data repo holds no prose, root CLAUDE.md).
+DIGEST_FIELDS = ("version", "game", "round", "built_at", "lane")
+DIGEST_CLIP_FIELDS = (
+    "ref",
+    "event",
+    "start_s",
+    "end_s",
+    "panel",
+    "events",
+    "game_state",
+    "energy",
+    "match_confidence",
+    "play_id",
+)
+
+
+def digest_catalog(data: dict) -> dict:
+    """The digest with only the fields above: moments, their timestamps and
+    verdict scalars. Commentary and every prose field are left out."""
+    out = {k: data[k] for k in DIGEST_FIELDS if k in data}
+    out["clips"] = [
+        {k: clip[k] for k in DIGEST_CLIP_FIELDS if k in clip}
+        for clip in data.get("clips", [])
+        if isinstance(clip, dict)
+    ]
+    return out
+
+
 def digest_ok(data: object, path: str = "") -> list[str]:
     """Paths of keys that may hold speech, anywhere in the digest; [] is a pass."""
     found: list[str] = []
@@ -91,13 +122,25 @@ def find_highlights_index(workspace: Path, filename: str) -> Path | None:
 
 
 def pool_index_with_stems(index: list[dict], stem_of: Mapping[str, str]) -> list[dict]:
-    """The month pool index with `asset_id` swapped for the recording stem;
-    entries for recordings not in `stem_of` are dropped (unknown here)."""
+    """The month pool index with `asset_id` swapped for the recording stem and
+    the clip file name dropped (it carries the asset id too; the clips stay
+    local). Entries for recordings not in `stem_of` are dropped (unknown here)."""
     out = []
     for entry in index:
         stem = stem_of.get(str(entry.get("asset_id")))
         if stem is None:
             continue
-        rest = {k: v for k, v in entry.items() if k != "asset_id"}
+        rest = {k: v for k, v in entry.items() if k not in ("asset_id", "file")}
         out.append({"recording": stem, **rest})
     return out
+
+
+def merge_pool(repo_entries: list[dict], mine: list[dict]) -> list[dict]:
+    """The repo's pool index with this machine's entries added or refreshed,
+    keyed by (recording, play_id); nothing is ever removed, so two machines
+    pushing in turn only add."""
+    key = lambda e: (e.get("recording"), e.get("play_id"))  # noqa: E731
+    merged = {key(e): e for e in repo_entries if isinstance(e, dict)}
+    for e in mine:
+        merged[key(e)] = e
+    return list(merged.values())

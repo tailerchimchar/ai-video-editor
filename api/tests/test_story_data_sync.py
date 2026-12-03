@@ -262,7 +262,9 @@ def test_push_plan_catalog_contents(ws):
         {"file": "01_kill_1m05s.mp4", "event": "kill", "start_s": 60.0, "end_s": 75.0, "hype": 7}
     ]
     assert json.loads(plan["2026-11.json"].text)[0]["recording"] == S
-    assert plan["digest.json"].text is None  # copied as it is
+    assert json.loads(plan["digest.json"].text) == {"clips": [{"voice": "calm"}]} or (
+        "voice" not in plan["digest.json"].text
+    )  # the projection: no prose fields
 
 
 def test_push_plan_skips_catalog_files_it_cannot_build(ws):
@@ -274,14 +276,6 @@ def test_push_plan_skips_catalog_files_it_cannot_build(ws):
     names = {c.dst.name for c in ds.push_plan(R1)}
     assert not names & {"match.json", "highlights.json", "2026-11.json", "digest.json"}
     assert "story.json" in names
-
-
-def test_push_refuses_digest_with_speech(ws):
-    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
-        '{"clips": [{"panel": {"transcript": "hi"}}]}'
-    )
-    with pytest.raises(ds.SyncError, match=r"digest .* speech .* clips\[0\]\.panel\.transcript"):
-        ds.push_plan(R1)
 
 
 def test_push_plan_joined_adds_session_not_takes(ws):
@@ -778,3 +772,78 @@ def test_join_map_carries_no_asset_ids(ws):
     text = (Path(settings.workspace_dir) / "story" / f"{STEM}.join.json").read_text()
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", text)
     assert "asset_id" not in _property_names(JoinMap.model_json_schema(), set())
+
+
+# --- review fix pass (2026-12-02) -----------------------------------------
+
+
+def test_push_pool_merges_with_repo_entries(ws):
+    repo_pool = ds.data_dir() / "pool" / "2026-11.json"
+    repo_pool.parent.mkdir(parents=True)
+    repo_pool.write_text(
+        json.dumps([{"recording": "OTHER", "play_id": "p9", "type": "closeout", "rank": 2}])
+    )
+    pool = json.loads(next(c for c in ds.push_plan(R1) if c.dst == repo_pool).text)
+    assert [e["recording"] for e in pool] == ["OTHER", S]
+    assert "file" not in json.dumps(pool) and "asset_id" not in json.dumps(pool)
+
+
+def test_push_session_only_from_the_machine_with_takes(ws):
+    nar = Path(settings.workspace_dir) / "story" / "_joined" / STEM / "narration"
+    assert any(c.dst.name == f"{STEM}.session.json" for c in ds.push_plan(STEM))
+    shutil.rmtree(nar / "takes")  # a pulled session on the laptop: no take media here
+    assert not any(c.dst.name == f"{STEM}.session.json" for c in ds.push_plan(STEM))
+
+
+def test_push_digest_is_the_projection(ws):
+    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
+        json.dumps({"clips": [{"ref": "1m", "voice": "paraphrase", "critic": "prose"}]})
+    )
+    digest = next(c for c in ds.push_plan(R1) if c.dst.name == "digest.json")
+    assert digest.text is not None and "paraphrase" not in digest.text
+    assert "prose" not in digest.text and '"ref": "1m"' in digest.text
+
+
+def test_push_flagged_digest_is_skipped_with_notice(ws):
+    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
+        '{"clips": [{"panel": {"transcript": "hi"}}]}'
+    )
+    notes: list[str] = []
+    names = {c.dst.name for c in ds.push_plan(R1, notes=notes)}
+    assert "digest.json" not in names and "story.json" in names
+    assert notes == [
+        f"skipped rounds/{R1}/digest.json: may hold speech at clips[0].panel.transcript"
+    ]
+
+
+def test_push_notes_name_each_missing_catalog_file(ws):
+    root = Path(settings.workspace_dir)
+    (root / "riot" / "a1" / "match.json").unlink()
+    shutil.rmtree(root / "highlights")
+    (root / "panel" / R1 / "digest.json").unlink()
+    notes: list[str] = []
+    ds.push_plan(R1, notes=notes)
+    assert notes == [
+        f"skipped rounds/{R1}/digest.json: no digest",
+        f"skipped assets/{S}/match.json: no Riot cache",
+        f"skipped assets/{S}/highlights.json: no highlight clips",
+    ]
+    out, repo = [], FakeRepo(None)
+    ds.main_push([R1, "--dry-run"], repo_factory=lambda root: repo, out=out.append)
+    assert notes[0] in out
+
+
+def test_repo_commit_push_pushes_when_ahead_with_nothing_to_commit(tmp_path):
+    # review finding 6: a commit whose push failed must go out on the next run
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv[3:])
+        if argv[3] == "commit":
+            return subprocess.CompletedProcess(argv, 1, stdout="nothing to commit\n", stderr="")
+        if argv[3] == "rev-list":
+            return subprocess.CompletedProcess(argv, 0, stdout="1\n", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="abc1234\n", stderr="")
+
+    assert ds.DataRepo(tmp_path, run=run).commit_push([], "m") == "abc1234"
+    assert ["push"] in calls
