@@ -568,3 +568,31 @@ def test_story_join_forwards_sfx():
         server.story_join(apply_edits="joined_x", sfx="narration")
         server.story_join(rounds=["a", "b"])
     assert bodies[0]["sfx"] == "narration" and bodies[1]["sfx"] is None
+
+
+def test_story_polish_posts_the_ops_and_polls_the_job():
+    import json as _json
+
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            assert request.url.path == "/api/v1/story/joined_x/polish"
+            bodies.append(_json.loads(request.content))
+            return httpx.Response(200, json={"job_id": "j1"})
+        assert request.url.path == "/api/v1/jobs/j1"
+        return httpx.Response(200, json={"status": "completed", "output_path": "polished.mp4"})
+
+    ops = [{"op": "label", "text": "CHEATER RECALL", "at_s": 354.9, "until_s": 358.5}]
+    with _patch_client(handler):
+        out = server.story_polish("joined_x", ops)
+    assert bodies == [{"ops": ops}] and out["output_path"] == "polished.mp4"
+
+
+def test_story_polish_returns_the_422_text():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, json={"detail": "duck needs the voice/game stems"})
+
+    with _patch_client(handler):
+        out = server.story_polish("joined_x", [{"op": "duck", "at_s": 1, "until_s": 2}])
+    assert out["status"] == "failed" and "stems" in out["error"]

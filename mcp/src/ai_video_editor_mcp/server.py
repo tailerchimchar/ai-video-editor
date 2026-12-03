@@ -2468,6 +2468,39 @@ def story_join(
 
 
 @mcp.tool()
+def story_polish(stem: str, ops: list[dict]) -> dict:
+    """Polish a narrated export (`narration/narrated.mp4` of a joined stem or
+    a round) with a typed op list; writes `narration/polished.mp4` and keeps
+    the plan as `narration/ops.json`. Same as the `story-polish` CLI. The
+    owner approves each op first (vault: Narration.md, "He picks the effects").
+
+    Ops (times in video seconds):
+    - caption_words {from_s, until_s, fixes{}}: one white Impact word at a time
+      from the narration transcript, just above the ability bar; only funny lines.
+    - label {text, at_s, until_s, color=gold|white}: a tag at the top.
+    - zoom_hold {at_s, until_s, crop=[w,h,x,y]}: punch in on an outplay, hold 5 s.
+    - item_pop {item, at_s, until_s?, kaching=true}: the item's icon top centre
+      with its name and a ka-ching; never the shop.
+    - sticker {emoji="😒", at_s, until_s, size_px, alpha}: a translucent
+      emoji that fades in and out (the side-eye).
+    - attribution {text, at_s, until_s, second_text?, second_at_s?, gong}: a
+      quote's source after the last word, e.g. "— SUN TZU" then "(probably)".
+    - sfx_at {name, at_s, volume}: a library sound (gong, whoosh, death, kaching).
+    - end_card_lp {start, now, gm, chall, at_s, until_s?}: the LP thermometer.
+    `game_level` and `duck` wait for the voice/game stems (Phase 1 of
+    spec-every-stage-travels) and are refused for now.
+
+    Audio is the export's own track plus the cues and a limiter: no loudnorm,
+    no EQ (the balance is fixed at the source). Heavy ffmpeg work, one at a
+    time. Job-based; waits for completion."""
+    with _client() as c:
+        r = c.post(f"{API}/story/{stem}/polish", json={"ops": ops})
+        if r.status_code != 200:
+            return {"status": "failed", "error": r.text}
+        return _wait_for_job(c, r.json()["job_id"], timeout_s=3600)
+
+
+@mcp.tool()
 def story_suggest_edits(round: str) -> dict:
     """Get editor suggestions for a rendered story: 3-6 effects
     (letterbox_focus, slowmo, zoom) on its best moments. The gaming, viewer
