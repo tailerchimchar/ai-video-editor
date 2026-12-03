@@ -148,12 +148,17 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
     re-joins from it on the PC (`docs/narration.md`, Hook clip edits, Chapter edits). How and why:
     `knowledge/series/Story-join.md`.
 7. Owner watches the story; fixes are recorded with `mentor_record_correction`.
+7b. Polish, after the narrated export: propose captions and effects from the
+   narration transcript, the owner ticks them, then `story-polish <stem> --ops ops.json`
+   (route `POST /story/{stem}/polish`, MCP `story_polish`) renders
+   `narration/polished.mp4`. Ops and rules: `docs/narration.md`, Polish.
 8. Drive, only when the owner asks: `grokbot-publish-round <round> --game league --asset-id <id>
    --clips-dir <highlights session>` (clips + digest v3) and the story
    under `renders/story/<round>/`. Publishing emits `round.published`, which
    wakes the Grok bots: while they are frozen, run it with
    `GROKBOT_WEBHOOK_URL=` empty and send the event later.
 8b. Archive, on the PC after the narrated export: `finished-publish <stem>`
+   (`--polished` archives the polished export instead; the manifest records `source`)
    (`--dry-run` first; `--drive` for a bot copy, which lists older Drive
    copies and deletes nothing; `--title`/`--youtube` later edit the manifest
    only). The mp4 goes to the `finished` bucket, the manifest and the

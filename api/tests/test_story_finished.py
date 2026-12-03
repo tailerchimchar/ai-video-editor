@@ -426,3 +426,41 @@ def test_title_edit_after_reopening_the_page_needs_no_reexport(ws):
     assert rc == 0 and s3.uploads == []
     man = json.loads((ds.data_dir() / "finished" / f"{STEM}.json").read_text())
     assert man["youtube_url"] == "https://youtu.be/y"
+
+
+def test_publish_polished_uploads_polished_file_and_marks_source(ws):
+    nar = finished.export_path(ws, STEM).parent
+    _write(nar / "polished.mp4", b"polished-bytes")
+    rc, _out, s3, _repo = _publish(ws, polished=True)
+    assert rc == 0
+    assert s3.uploads == [("finished", f"{STEM}/{STEM}.mp4", nar / "polished.mp4")]
+    man = json.loads((ds.data_dir() / "finished" / f"{STEM}.json").read_text(encoding="utf-8"))
+    assert man["source"] == "polished"
+    assert man["sha256"] == hashlib.sha256(b"polished-bytes").hexdigest()
+    assert man["size_bytes"] == len(b"polished-bytes")
+
+
+def test_publish_default_source_is_narrated(ws):
+    rc, _out, _s3, _repo = _publish(ws)
+    assert rc == 0
+    man = json.loads((ds.data_dir() / "finished" / f"{STEM}.json").read_text(encoding="utf-8"))
+    assert man["source"] == "narrated"
+
+
+def test_publish_polished_without_the_file_is_an_error(ws):
+    rc, out, s3, _repo = _publish(ws, polished=True)
+    assert rc == 1 and "polished.mp4" in out[-1] and s3.uploads == []
+
+
+def test_main_publish_polished_flag(ws, monkeypatch):
+    seen = {}
+
+    def fake_publish(stem, **kw):
+        seen.update(kw)
+        return 0
+
+    monkeypatch.setattr(finished, "publish", fake_publish)
+    rc = finished.main_publish(
+        [STEM, "--polished"], s3_factory=lambda: object(), repo_factory=lambda d: object()
+    )
+    assert rc == 0 and seen["polished"] is True

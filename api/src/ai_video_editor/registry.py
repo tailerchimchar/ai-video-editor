@@ -283,6 +283,11 @@ STRUCTURE = (
         ("story_join",),
     ),
     ToolGroup(
+        "story polish: captions, labels, zoom holds, item pops, stickers, sound cues, LP end "
+        "card on a narrated export (typed ops the owner approved)",
+        ("story_polish",),
+    ),
+    ToolGroup(
         "narration over a finished video (takes, camera box, export narrated.mp4)",
         ("narration_status", "narration_set_camera", "narration_remove_take", "narration_export"),
     ),

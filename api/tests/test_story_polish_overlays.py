@@ -133,3 +133,8 @@ def test_icon_path_reads_newest_cached_version(tmp_path, monkeypatch):
     (tmp_path / "ddragon" / "16.23.1" / "item" / "1083.png").write_bytes(b"png")
     assert icon_path("cull") == tmp_path / "ddragon" / "16.23.1" / "item" / "1083.png"
     assert icon_path("Nope") is None
+
+
+def test_caption_fix_to_empty_drops_the_word(records, fonts):
+    items = _items(records, fonts, CaptionWords(from_s=10.0, until_s=12.0, fixes={"coal": ""}))
+    assert [(i.start, round(i.end, 2)) for i in items] == [(10.0, 10.4), (11.9, 12.8)]

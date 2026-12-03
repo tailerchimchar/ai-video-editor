@@ -124,6 +124,8 @@ def _captions(op: CaptionWords, records: list[dict], fonts: Fonts) -> list[Item]
     for k, w in enumerate(words):
         raw = w["w"].strip()
         text = op.fixes.get(raw, raw).upper()
+        if not text:  # a fix to "" drops a transcription artefact
+            continue
         end = min(words[k + 1]["s"], w["s"] + 1.0) if k + 1 < len(words) else w["e"] + 0.7
         items.append(Item(text_img(text, 100, font=fonts.impact), None, CAP_Y, w["s"], end))
     return items

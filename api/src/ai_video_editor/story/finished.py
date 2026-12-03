@@ -51,6 +51,11 @@ def export_path(ws: Path, stem: str) -> Path:
     return _work_dir(ws, stem) / "narration" / "narrated.mp4"
 
 
+def polished_path(ws: Path, stem: str) -> Path:
+    """The `story-polish` output next to the narrated export."""
+    return _work_dir(ws, stem) / "narration" / "polished.mp4"
+
+
 def session_file(ws: Path, stem: str) -> Path:
     if stem.startswith(_JOINED_PREFIX):
         return session_path(ws, stem)
@@ -96,9 +101,11 @@ def manifest(
     published_at: str,
     title: str | None = None,
     youtube_url: str | None = None,
+    source: str = "narrated",
 ) -> dict:
     return {
         "stem": stem,
+        "source": source,
         "kind": "joined" if stem.startswith(_JOINED_PREFIX) else "round",
         "title": title,
         "published_at": published_at,
@@ -161,11 +168,14 @@ def publish(
     drive_id: str | None = None,
     title: str | None = None,
     youtube: str | None = None,
+    polished: bool = False,
     confirm: Callable[[str], bool] = lambda q: False,
     out: Callable[[str], None] = print,
     hostname: str | None = None,
     now: Callable[[], str] = _utcnow,
 ) -> int:
+    """`polished=True` archives `narration/polished.mp4` (the `story-polish`
+    output) instead of the plain narrated export; the manifest says which."""
     ws = Path(settings.workspace_dir)
     repo_dir = data_dir()
     try:
@@ -174,9 +184,12 @@ def publish(
             repo.fetch()
         else:
             repo.pull_ff()
-        export = export_path(ws, stem)
+        export = polished_path(ws, stem) if polished else export_path(ws, stem)
         if not export.is_file():
+            if polished:
+                raise SyncError(f"no polished.mp4 for {stem}: run story-polish first")
             raise SyncError(f"no narrated export for {stem}: export first")
+        source = "polished" if polished else "narrated"
         session = session_file(ws, stem)
         rounds, recordings, duration, sfx = _games(ws, stem)
 
@@ -248,6 +261,7 @@ def publish(
                 published_at=(previous or {}).get("published_at") if archived else now(),
                 title=title if title is not None else (previous or {}).get("title"),
                 youtube_url=youtube if youtube is not None else (previous or {}).get("youtube_url"),
+                source=source,
             )
 
         if dry_run:
@@ -356,6 +370,11 @@ def main_publish(
     ap.add_argument("--drive-id", help="record an existing Drive file id instead of uploading")
     ap.add_argument("--title", help="the video's title (manifest only)")
     ap.add_argument("--youtube", help="the posted video's URL (manifest only)")
+    ap.add_argument(
+        "--polished",
+        action="store_true",
+        help="archive narration/polished.mp4 (story-polish output)",
+    )
     args = ap.parse_args(argv)
     if uploader_factory is None:
         from ..grokbot.drive import uploader_from_settings
@@ -377,6 +396,7 @@ def main_publish(
         drive_id=args.drive_id,
         title=args.title,
         youtube=args.youtube,
+        polished=args.polished,
         confirm=confirm,
         out=out,
     )
