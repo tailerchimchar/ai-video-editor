@@ -55,7 +55,9 @@ copy is.
   `finished-list` command that prints the catalog is the only reader built here.
 - Uploading month-pool clips or any other video besides the finished cut
   (decision: index only; a montage re-cuts from the raw VOD).
-- Take audio leaving the PC. The session JSON names take files; the files
+- (Superseded 2026-12-03 by `spec-every-stage-travels.md`: takes, transcript and
+  stems now travel with the `narration` stage.) Take audio leaving the PC. The
+  session JSON names take files; the files
   stay local.
 - Automatic uploads, routes, or MCP tools. Same rules as raw VODs and the data
   repo: commands only, and the bots never see Supabase or the data repo.
