@@ -42,7 +42,7 @@ usually say what kind of video; later you should suggest the format yourself
 | Langfuse | Observability: traces, retries |
 | Gemini Flash-Lite | Very cheap model (~200 free requests/day); confirms plays in the VOD |
 | Typesafe Jev | Structured output to cut LLM cost; prefer it over direct Anthropic calls |
-| Grok bots | Lead (orchestrator), Editor (edits via the API), DevOps (scalable, cheap code), Viewer (trends, research) |
+| Grok bots | Lead (orchestrator), Editor (edits), DevOps (scalable, cheap code), Viewer (trends, research). They run on their own computer, a trusted third machine as capable as the laptop and PC (see Machines) |
 | Obsidian (`knowledge/`) | How features work and how Tailer wants things done |
 
 ## Machines
@@ -58,6 +58,15 @@ usually say what kind of video; later you should suggest the format yourself
   checkout, repoints the pinned runner checkout, `uv sync`, restarts the AVE API and
   Grok Runner tasks). Code work and test suites belong on the laptop: never run them
   on the PC while Tailer may be gaming.
+- **Grok bot computer** (owner 2026-12-04: "the grok bots are just as capable as our
+  pc/laptop … it can do all the editing"): a trusted third machine. It has the code
+  checkout, runs the API (port 8011; 8001 is the shared copy, ask DevOps first), the
+  frontend and the MCP tools, and has Supabase and data-repo access, so it uses the
+  same commands as the laptop and PC (`video-pull`, `assets-pull`, `story-polish`,
+  `story-join`, `video-push`, the MCP editing tools). The bots can do all the editing
+  there while Tailer is at work. Riot and model keys are only on it if Tailer put
+  them there; the bots never add keys themselves. The PC runner and the queue still
+  exist for work that must happen on the PC (narration, its GPU).
 
 ## Rules
 
@@ -68,11 +77,15 @@ usually say what kind of video; later you should suggest the format yourself
   with its stage (owner 2026-12-03).
 - **Every stage travels** (owner 2026-12-03, `docs/specs/spec-every-stage-travels.md`):
   a render, join, narration export or polish is finished only when its output is in
-  Supabase (`videos/<stem>/<stage>/`) with a ledger entry in the data repo, and the
-  PC runner has mirrored the bot-facing stages to Drive. Raw VODs and
-  `finished-publish` stay manual. Bots never get Supabase access; the runner is the
-  only bridge.
-- Drive is ~15 GB: one version per stage per video; the mirror prunes the previous one.
+  Supabase (`videos/<stem>/<stage>/`) with a ledger entry in the data repo. Any of
+  the three machines (laptop, PC, Grok bot computer) then `video-pull`s it. Raw VODs
+  and `finished-publish` stay manual.
+- **The Grok bots are a trusted third machine** (owner 2026-12-04): same access and
+  same tools as the laptop and PC, including Supabase and the data repo; vault
+  `knowledge/rules/Grok bots are a third machine.md`. Still Tailer's word on every
+  machine: merges to `master`, `finished-publish`, raw VOD uploads, adding keys.
+  Design features for three equal machines, never "bots get a Drive copy".
+- Drive is ~15 GB: one version per video; keep it lean (the bots read Supabase now).
 - No destructive actions without asking.
 - When Tailer teaches a rule, write it to `knowledge/` the same day.
 - Update docs in the same commit as the feature change.

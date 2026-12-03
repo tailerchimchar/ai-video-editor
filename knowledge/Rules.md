@@ -22,6 +22,7 @@ tags: [moc]
 ## Process
 - [[Ask before every merge to master]]
 - [[Every stage travels]]
+- [[Grok bots are a third machine]]
 
 ## Superseded
 - [[Early fight start - solo vs team]]

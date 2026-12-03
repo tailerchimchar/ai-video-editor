@@ -27,7 +27,7 @@ the Riot data and the better GPU.
 - Syncing renders or any video. Each machine renders its own.
 - Automatic sync, watchers, or an API route. Commands only, run by the owner or
   by Claude in a session.
-- Bot access. The Grok bots never see the data repo.
+- Bot access. ~~The Grok bots never see the data repo.~~ Superseded 2026-12-04: the Grok bot computer is a trusted third machine with its own checkout (spec-every-stage-travels D11).
 - Chapters, Jev re-rating, the rule proposer (phases 2 and 3 of clip edits).
 
 ## Where the data lives: a private git repo
