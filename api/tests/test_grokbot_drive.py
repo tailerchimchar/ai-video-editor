@@ -264,3 +264,35 @@ def test_drive_auth_help_needs_no_network(capsys):
         drive_auth.main(["--help"])
     assert e.value.code == 0
     assert "GROKBOT_DRIVE_REFRESH_TOKEN" in capsys.readouterr().out
+
+
+def test_list_files_returns_name_prefixed_files_in_subfolder():
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        if _is_token(request):
+            return httpx.Response(200, json={"access_token": "AT", "expires_in": 3600})
+        q = request.url.params["q"]
+        if f"mimeType='{FOLDER_MIME}'" in q:
+            return httpx.Response(200, json={"files": [{"id": "SUB"}]})
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {"id": "a", "name": "joined_x.mp4", "size": "10"},
+                    {"id": "b", "name": "joined_x.v6_hook.mp4", "size": "20"},
+                    {"id": "c", "name": "other_joined_x.mp4", "size": "30"},
+                ]
+            },
+        )
+
+    up = _uploader(handler)
+    files = up.list_files(subfolder="renders/story-join", prefix="joined_x")
+    assert files == [
+        {"id": "a", "name": "joined_x.mp4", "size": 10},
+        {"id": "b", "name": "joined_x.v6_hook.mp4", "size": 20},
+    ]
+    q = [c for c in calls if c.method == "GET"][-1].url.params["q"]
+    assert "'SUB' in parents" in q and "name contains 'joined_x'" in q and "trashed=false" in q
+    assert not any(c.method == "DELETE" for c in calls)

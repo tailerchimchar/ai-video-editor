@@ -83,12 +83,66 @@ def ws(tmp_path, monkeypatch):
     _write(sd / "critique.md", "c")
     for name in ("transcript.json", "paraphrase-debug.json", "gaming-expert.json"):
         _write(root / "panel" / R1 / name, "{}")
-    _write(root / "panel" / R1 / "digest.json", "{}")
+    _write(root / "panel" / R1 / "digest.json", '{"clips": [{"voice": "calm"}]}')
+    _write(
+        root / "highlights" / "League of Legends" / "sess" / "index.json",
+        json.dumps(
+            {
+                "source_recording": f"{S}.mp4",
+                "clips": [
+                    {
+                        "file": "01_kill_1m05s.mp4",
+                        "event": "kill",
+                        "start_seconds": 60.0,
+                        "end_seconds": 75.0,
+                        "hype_score": 7,
+                        "reason": "prose",
+                        "ok": True,
+                    }
+                ],
+            }
+        ),
+    )
+    _write(root / "highlights" / "League of Legends" / "sess" / "01_kill_1m05s.mp4", b"\x00")
+    _write(
+        root / "month_pool" / "2026-11" / "index.json",
+        json.dumps(
+            [
+                {
+                    "asset_id": "a1",
+                    "play_id": "p1",
+                    "type": "teamfight",
+                    "rank": 1,
+                    "file": "a1_p1.mp4",
+                }
+            ]
+        ),
+    )
+    _write(root / "month_pool" / "2026-11" / "a1_p1.mp4", b"\x00")
+    nar = root / "story" / "_joined" / STEM / "narration"
+    _write(nar / "session.json", '{"takes": [{"media": "t1.webm"}]}')
+    _write(nar / "takes" / "t1.webm", b"\x00")
+    _write(nar / "narrated.mp4", b"\x00")
     _write(root / "plays" / "a1.json", "[]")
     _write(root / "plays" / "a1.prose.json", "[]")
     _write(root / "mic" / "a1.json", "[]")
-    for name in ("match.json", "timeline.json", "early_confirm.json"):
+    for name in ("timeline.json", "early_confirm.json"):
         _write(root / "riot" / "a1" / name, "{}")
+    _write(
+        root / "riot" / "a1" / "match.json",
+        json.dumps(
+            {
+                "metadata": {"matchId": "NA1_1"},
+                "info": {
+                    "gameDuration": 913,
+                    "participants": [
+                        {"puuid": "PUUID", "championName": "Kaisa", "kills": 7, "win": True},
+                        {"puuid": "OTHER", "championName": "Garen", "kills": 2, "win": False},
+                    ],
+                },
+            }
+        ),
+    )
     _write(
         root / "riot" / "a1" / "meta.json",
         json.dumps(
@@ -138,13 +192,20 @@ def test_push_plan_round_is_exactly_the_allowlist(ws):
     )
     assert dsts == [
         f"assets/{S}/early_confirm.json",
+        f"assets/{S}/highlights.json",
+        f"assets/{S}/match.json",
         f"assets/{S}/mic.json",
         f"assets/{S}/offset.json",
         f"assets/{S}/plays.json",
+        "pool/2026-11.json",
+        f"rounds/{R1}/digest.json",
         f"rounds/{R1}/requests.json",
         f"rounds/{R1}/story.json",
     ]
-    pats = [a.replace("<round>", "*").replace("<stem>", "*") for a in ds.ALLOWLIST]
+    pats = [
+        a.replace("<round>", "*").replace("<stem>", "*").replace("<month>", "*")
+        for a in ds.ALLOWLIST
+    ]
     assert all(any(fnmatch.fnmatch(d, p) for p in pats) for d in dsts)
     story = next(c for c in ds.push_plan(R1) if c.dst.name == "story.json")
     assert json.loads(story.text)["asset_id"] == S  # no uuid in the repo
@@ -188,8 +249,49 @@ def test_push_plan_joined_adds_the_three_joined_files(ws):
         f"joined/{STEM}.edits.json",
     } <= dsts
     assert not any(
-        "panel" in d or "prose" in d or "mp4" in d or "critique" in d or "match" in d for d in dsts
+        "panel" in d or "prose" in d or "mp4" in d or "critique" in d or "timeline" in d
+        for d in dsts
     )
+
+
+def test_push_plan_catalog_contents(ws):
+    plan = {c.dst.name: c for c in ds.push_plan(R1)}
+    match = json.loads(plan["match.json"].text)
+    assert match["recorded_at"] == "2026-11-26T00:50:01" and "owner_puuid" not in match
+    assert json.loads(plan["highlights.json"].text) == [
+        {"file": "01_kill_1m05s.mp4", "event": "kill", "start_s": 60.0, "end_s": 75.0, "hype": 7}
+    ]
+    assert json.loads(plan["2026-11.json"].text)[0]["recording"] == S
+    assert json.loads(plan["digest.json"].text) == {"clips": [{"voice": "calm"}]} or (
+        "voice" not in plan["digest.json"].text
+    )  # the projection: no prose fields
+
+
+def test_push_plan_skips_catalog_files_it_cannot_build(ws):
+    root = Path(settings.workspace_dir)
+    (root / "riot" / "a1" / "match.json").unlink()
+    shutil.rmtree(root / "highlights")
+    shutil.rmtree(root / "month_pool")
+    (root / "panel" / R1 / "digest.json").unlink()
+    names = {c.dst.name for c in ds.push_plan(R1)}
+    assert not names & {"match.json", "highlights.json", "2026-11.json", "digest.json"}
+    assert "story.json" in names
+
+
+def test_push_plan_joined_adds_session_not_takes(ws):
+    dsts = {str(c.dst.relative_to(ds.data_dir())).replace("\\", "/") for c in ds.push_plan(STEM)}
+    assert f"joined/{STEM}.session.json" in dsts
+    assert not any("webm" in d or "narrated" in d for d in dsts)
+
+
+def test_pull_session_only_when_absent_or_flag(ws):
+    ds.apply(ds.push_plan(STEM))
+    local = Path(settings.workspace_dir) / "story" / "_joined" / STEM / "narration" / "session.json"
+    local.write_text('{"takes": [{"media": "t1.webm"}, {"media": "t2.webm"}]}')
+    assert not any(c.dst == local for c in ds.pull_plan(STEM))
+    assert any(c.dst == local for c in ds.pull_plan(STEM, session=True))
+    local.unlink()
+    assert any(c.dst == local for c in ds.pull_plan(STEM))
 
 
 def test_push_plan_refuses_unknown_asset(ws):
@@ -364,7 +466,7 @@ def test_push_pulls_applies_commits_with_hostname(ws, monkeypatch):
     rels = {p.relative_to(data).as_posix() for p in repo.paths}
     assert f"rounds/{R1}/story.json" in rels and f"joined/{STEM}.join.json" in rels
     assert f"assets/{S}/plays.json" in rels
-    assert all(r.split("/")[0] in ("rounds", "assets", "joined") for r in rels)
+    assert all(r.split("/")[0] in ("rounds", "assets", "joined", "pool") for r in rels)
 
 
 def test_pull_writes_workspace_and_lists_files(ws):
@@ -670,3 +772,78 @@ def test_join_map_carries_no_asset_ids(ws):
     text = (Path(settings.workspace_dir) / "story" / f"{STEM}.join.json").read_text()
     assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", text)
     assert "asset_id" not in _property_names(JoinMap.model_json_schema(), set())
+
+
+# --- review fix pass (2026-12-02) -----------------------------------------
+
+
+def test_push_pool_merges_with_repo_entries(ws):
+    repo_pool = ds.data_dir() / "pool" / "2026-11.json"
+    repo_pool.parent.mkdir(parents=True)
+    repo_pool.write_text(
+        json.dumps([{"recording": "OTHER", "play_id": "p9", "type": "closeout", "rank": 2}])
+    )
+    pool = json.loads(next(c for c in ds.push_plan(R1) if c.dst == repo_pool).text)
+    assert [e["recording"] for e in pool] == ["OTHER", S]
+    assert "file" not in json.dumps(pool) and "asset_id" not in json.dumps(pool)
+
+
+def test_push_session_only_from_the_machine_with_takes(ws):
+    nar = Path(settings.workspace_dir) / "story" / "_joined" / STEM / "narration"
+    assert any(c.dst.name == f"{STEM}.session.json" for c in ds.push_plan(STEM))
+    shutil.rmtree(nar / "takes")  # a pulled session on the laptop: no take media here
+    assert not any(c.dst.name == f"{STEM}.session.json" for c in ds.push_plan(STEM))
+
+
+def test_push_digest_is_the_projection(ws):
+    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
+        json.dumps({"clips": [{"ref": "1m", "voice": "paraphrase", "critic": "prose"}]})
+    )
+    digest = next(c for c in ds.push_plan(R1) if c.dst.name == "digest.json")
+    assert digest.text is not None and "paraphrase" not in digest.text
+    assert "prose" not in digest.text and '"ref": "1m"' in digest.text
+
+
+def test_push_flagged_digest_is_skipped_with_notice(ws):
+    (Path(settings.workspace_dir) / "panel" / R1 / "digest.json").write_text(
+        '{"clips": [{"panel": {"transcript": "hi"}}]}'
+    )
+    notes: list[str] = []
+    names = {c.dst.name for c in ds.push_plan(R1, notes=notes)}
+    assert "digest.json" not in names and "story.json" in names
+    assert notes == [
+        f"skipped rounds/{R1}/digest.json: may hold speech at clips[0].panel.transcript"
+    ]
+
+
+def test_push_notes_name_each_missing_catalog_file(ws):
+    root = Path(settings.workspace_dir)
+    (root / "riot" / "a1" / "match.json").unlink()
+    shutil.rmtree(root / "highlights")
+    (root / "panel" / R1 / "digest.json").unlink()
+    notes: list[str] = []
+    ds.push_plan(R1, notes=notes)
+    assert notes == [
+        f"skipped rounds/{R1}/digest.json: no digest",
+        f"skipped assets/{S}/match.json: no Riot cache",
+        f"skipped assets/{S}/highlights.json: no highlight clips",
+    ]
+    out, repo = [], FakeRepo(None)
+    ds.main_push([R1, "--dry-run"], repo_factory=lambda root: repo, out=out.append)
+    assert notes[0] in out
+
+
+def test_repo_commit_push_pushes_when_ahead_with_nothing_to_commit(tmp_path):
+    # review finding 6: a commit whose push failed must go out on the next run
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv[3:])
+        if argv[3] == "commit":
+            return subprocess.CompletedProcess(argv, 1, stdout="nothing to commit\n", stderr="")
+        if argv[3] == "rev-list":
+            return subprocess.CompletedProcess(argv, 0, stdout="1\n", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="abc1234\n", stderr="")
+
+    assert ds.DataRepo(tmp_path, run=run).commit_push([], "m") == "abc1234"
+    assert ["push"] in calls

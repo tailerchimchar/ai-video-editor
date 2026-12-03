@@ -1,6 +1,7 @@
 # Spec: finished-video archive and the per-game catalog
 
-Status: Designed 2026-12-02 (interview on the PC). Not built. Builds on
+Status: Built 2026-12-02 on `feat/finished-archive` (PC, owner asleep; plan
+`docs/superpowers/plans/2026-12-02-finished-archive.md`). Builds on
 `spec-data-sync.md` (the private data repo, `story-push` / `story-pull`) and
 the Supabase storage module (`api/src/ai_video_editor/storage.py`).
 Baseline commit: 29c92e4.

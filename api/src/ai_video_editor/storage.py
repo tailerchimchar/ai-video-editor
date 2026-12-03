@@ -43,7 +43,21 @@ def is_configured() -> bool:
 
 def managed_buckets() -> list[str]:
     """Buckets counted against the budget."""
-    return [settings.storage_outplayed_bucket, settings.storage_workspace_bucket]
+    return [
+        settings.storage_outplayed_bucket,
+        settings.storage_workspace_bucket,
+        settings.storage_finished_bucket,
+    ]
+
+
+def finished_key(stem: str, name: str) -> str:
+    """A finished video's object: one folder per stem (`<stem>/<name>`)."""
+    return f"{stem}/{name}"
+
+
+def finished_meta_key(stem: str) -> str:
+    """The manifest next to a finished video."""
+    return finished_key(stem, f"{stem}{META_SUFFIX}")
 
 
 def vod_key(path: Path, root: Path | None = None) -> str:
@@ -185,21 +199,43 @@ def client():
 
 
 def list_objects(s3, bucket: str) -> list[dict]:
+    """The objects of `bucket`; a bucket that does not exist yet is empty
+    (the `finished` bucket is created on the first publish)."""
+    from botocore.exceptions import ClientError
+
     out: list[dict] = []
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for obj in page.get("Contents", []):
-            out.append(
-                {
-                    "key": obj["Key"],
-                    "size": obj["Size"],
-                    "last_modified": obj["LastModified"].isoformat(),
-                }
-            )
+    try:
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+            for obj in page.get("Contents", []):
+                out.append(
+                    {
+                        "key": obj["Key"],
+                        "size": obj["Size"],
+                        "last_modified": obj["LastModified"].isoformat(),
+                    }
+                )
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchBucket", "NotFound"):
+            return []
+        raise
     return out
 
 
 def stored_bytes(s3) -> int:
     return sum(o["size"] for b in managed_buckets() for o in list_objects(s3, b))
+
+
+def ensure_bucket(s3, bucket: str) -> None:
+    """Create `bucket` (private) when it does not exist yet; a no-op otherwise."""
+    from botocore.exceptions import ClientError
+
+    try:
+        s3.head_bucket(Bucket=bucket)
+        return
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") not in ("404", "NoSuchBucket", "NotFound"):
+            raise
+    s3.create_bucket(Bucket=bucket)
 
 
 def remote_size(s3, bucket: str, key: str) -> int | None:
