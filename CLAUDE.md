@@ -111,3 +111,9 @@ usually say what kind of video; later you should suggest the format yourself
 - API work, storage, the new-game steps → `api/CLAUDE.md`
 - Frontend → `web/docs/`
 - Grok bots → `docs/grokbot/`
+
+## Shared brain
+
+Before starting work, read `../ai-video-editor-data/brain/` (clone
+`tailerchimchar/ai-video-editor-data` next to this repo if missing). Add dated notes there when
+you learn something the team should know.
