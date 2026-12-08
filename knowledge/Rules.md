@@ -23,6 +23,7 @@ tags: [moc]
 - [[Ask before every merge to master]]
 - [[Every stage travels]]
 - [[Grok bots are a third machine]]
+- [[Shorts pipeline]]
 - [[Side-eye dog]]
 - [[Wasted]]
 
