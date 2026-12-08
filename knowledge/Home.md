@@ -11,6 +11,8 @@ vault"); the graph view shows how everything links.
 - **[[Rules]]**: how a video is edited. Every rule links the video that taught it.
 - **[[Series]]**: [[Solo queue]] and [[Team games (ACL)]].
 - **[[Games]]**: one short note per recorded game.
+- **[[Team]]**: the bots and Claude sessions, the shorts pipeline, branding, editing
+  resources and the shorts log.
 
 ## How it is maintained
 - When the owner teaches something in chat, Claude adds or updates a note
