@@ -74,6 +74,7 @@ def _pinned_settings(monkeypatch):
     monkeypatch.setattr(settings, "narration_auto_transcribe", False)
     monkeypatch.setattr(settings, "hp_reader_enabled", False)
     monkeypatch.setattr(settings, "story_mic_loudnorm", True)
+    monkeypatch.setattr(settings, "story_clean_game_audio", False)
     monkeypatch.setattr(settings, "story_budget_usd", 5.0)
     monkeypatch.setattr(settings, "game_understanding_budget_usd", 1.5)
     monkeypatch.setattr(settings, "plays_drive_cuts", False)
