@@ -21,6 +21,7 @@ from ai_video_editor.caption_ass_wire import (
     ass_filter,
     check_ass_style,
     check_card_options,
+    face_family,
     fonts_dir_and_family,
     with_card_defaults,
 )
@@ -546,3 +547,18 @@ def test_router_refuses_role_without_the_line_style(client, asset, monkeypatch):
     assert r.status_code == 400 and "line" in r.json()["detail"]
     r = client.post("/api/v1/edit/caption", json=_payload(asset, text="x", position="top"))
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        (("Anton", "Regular"), "Anton"),
+        (("DejaVu Sans", "Bold"), "DejaVu Sans"),  # Bold/Italic: libass would need the Bold flag
+        (("Barlow Condensed", "ExtraBold"), "Barlow Condensed ExtraBold"),
+        (("Barlow Condensed", "SemiBold Italic"), "Barlow Condensed SemiBold Italic"),
+        (("Barlow Condensed", ""), "Barlow Condensed"),
+        (("", "Regular"), "Impact"),
+    ],
+)
+def test_family_name_asks_libass_for_the_weight_the_file_actually_is(name, expected):
+    assert face_family(name) == expected

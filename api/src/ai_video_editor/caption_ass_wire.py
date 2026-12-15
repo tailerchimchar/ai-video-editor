@@ -56,11 +56,26 @@ def fonts_dir_and_family() -> tuple[str, str]:
     return str(Path(path).parent), _family_of(path)
 
 
+_PLAIN_STYLES = ("", "Regular", "Bold", "Italic", "Bold Italic")
+
+
+def face_family(name: tuple[str, str]) -> str:
+    """The family name to ask libass for, from a font's (family, style) pair.
+
+    A weight such as ExtraBold or SemiBold is its own family name in the font ("Barlow
+    Condensed ExtraBold"); asking for the plain family would draw the Regular face instead.
+    """
+    family, style = name
+    if not family:
+        return DEFAULT_FAMILY
+    return family if style in _PLAIN_STYLES else f"{family} {style}"
+
+
 def _family_of(path: str) -> str:
     try:
         from PIL import ImageFont
 
-        return ImageFont.truetype(path, 20).getname()[0] or DEFAULT_FAMILY
+        return face_family(ImageFont.truetype(path, 20).getname())
     except (OSError, ImportError):
         return DEFAULT_FAMILY
 
