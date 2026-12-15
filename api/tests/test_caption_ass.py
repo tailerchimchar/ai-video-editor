@@ -126,6 +126,18 @@ def test_wide_group_wraps_to_two_balanced_lines():
     assert [w for line in lines for w in line] == words
 
 
+def test_a_two_line_wrap_prefers_breaking_at_punctuation():
+    words = ["LEVEL", "1.", "I", "DIED", "FIRST."]
+    lines, _ = layout_lines(words, max_width=330, base_size=80, max_height=300)
+    assert lines == [["LEVEL", "1."], ["I", "DIED", "FIRST."]]
+
+
+def test_punctuation_break_is_skipped_when_it_leaves_a_lopsided_wrap():
+    words = ["ok.", "this", "is", "a", "much", "longer", "second", "half", "here"]
+    lines, _ = layout_lines(words, max_width=560, base_size=64, max_height=300)
+    assert lines[0] != ["ok."]
+
+
 def test_never_more_than_two_lines_and_never_drops_a_word():
     words = ["supercalifragilistic", "expialidocious", "pneumonoultra"]
     lines, size = layout_lines(words, max_width=300, base_size=64, max_height=300)

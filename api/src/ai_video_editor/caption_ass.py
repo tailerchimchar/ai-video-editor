@@ -34,6 +34,7 @@ BAND_GAP = 12  # px of air between a HUD element and the caption band
 GROUP_SIZE = 3
 MAX_GAP_S = 0.7  # a longer pause starts a new group
 PHRASE_END = (".", "!", "?", "\u2026", ",", ";", ":", "\u2014", "\u2013")  # groups end at these
+PUNCT_SLACK = 1.4  # a two-line wrap may be this much less balanced to break at punctuation
 _CLOSERS = "\"'\u201d\u2019)]}"
 _STRIP = ".,;:!?\u2026\"'\u201c\u201d\u2018\u2019()[]{}-\u2014\u2013*"
 LEAD_S = 0.04  # show a word slightly early; eyes read before the ear hears
@@ -151,14 +152,24 @@ def _line_width(words: list[str], scales: list[float], size: int, pop_boost: flo
 def _best_split(
     words: list[str], scales: list[float], size: int, pop_boost: float
 ) -> list[list[int]]:
-    """Two lines (as index lists) with the narrower widest line."""
+    """Two lines (as index lists): the most balanced, unless a break after punctuation
+    is nearly as balanced (widest line within PUNCT_SLACK of the best), which reads better."""
     idx = range(len(words))
     splits = [[list(idx[:i]), list(idx[i:])] for i in range(1, len(words))]
 
     def width(line: list[int]) -> float:
         return _line_width([words[i] for i in line], [scales[i] for i in line], size, pop_boost)
 
-    return min(splits, key=lambda s: max(width(s[0]), width(s[1])))
+    def widest(split: list[list[int]]) -> float:
+        return max(width(split[0]), width(split[1]))
+
+    best = min(splits, key=widest)
+    at_punct = [sp for sp in splits if _ends_phrase(words[sp[0][-1]])]
+    if at_punct:
+        pick = min(at_punct, key=widest)
+        if widest(pick) <= widest(best) * PUNCT_SLACK:
+            return pick
+    return best
 
 
 def layout_lines(
