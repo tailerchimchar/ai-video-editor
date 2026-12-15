@@ -291,23 +291,29 @@ def caption_clip(
     end_seconds: float,
     text: str | None = None,
     aspect: str = "16:9",
+    style: str | None = None,
 ) -> dict:
     """Burn timestamped captions onto a clip. When `text` is omitted,
     pulls the transcript segments overlapping [start, end] from the DB
     and draws each at its real time (TikTok-style auto-captions).
     Requires the asset to have been transcribed first if you want the
     auto path. `aspect` is '16:9', '9:16', or '9:16_hud' (HUD layout;
-    requires HUD_ASPECT_ENABLED — defaults caption y to the top band)."""
-    return _edit(
-        "caption",
-        {
-            "asset_id": asset_id,
-            "start_seconds": start_seconds,
-            "end_seconds": end_seconds,
-            "text": text,
-            "aspect": aspect,
-        },
-    )
+    requires HUD_ASPECT_ENABLED — defaults caption y to the top band).
+
+    `style` (default none = the classic captions): 'pop' (3-word groups, the
+    spoken word turns gold and pops) or 'karaoke' (gold sweep per word). Vertical
+    aspects only ('9:16', '9:16_hud'); the server needs CAPTION_ASS_ENABLED, else
+    it answers 400. A <output>.ass sidecar is written next to the video."""
+    payload = {
+        "asset_id": asset_id,
+        "start_seconds": start_seconds,
+        "end_seconds": end_seconds,
+        "text": text,
+        "aspect": aspect,
+    }
+    if style:
+        payload["style"] = style
+    return _edit("caption", payload)
 
 
 @mcp.tool()

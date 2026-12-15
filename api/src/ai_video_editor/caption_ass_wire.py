@@ -1,0 +1,90 @@
+"""Glue between `caption_ass` (pure) and `edits.apply_caption`.
+
+Everything `apply_caption` needs to burn pop/karaoke captions through libass:
+the style gate (flag + aspect), the font folder, the sidecar `.ass` file next to
+the output, and the `ass=` filter string. Only reached when a caller asks for a
+style AND CAPTION_ASS_ENABLED is on; the legacy drawtext path never imports this.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import fonts
+from .caption_ass import PRESETS, CaptionLook, build_caption_ass, words_from_segments
+from .config import settings
+from .edits import _escape_fontfile_path
+
+ASS_ASPECTS = ("9:16", "9:16_hud")  # captions are laid out for the 720x1280 frame
+DEFAULT_FAMILY = "Impact"
+
+
+def check_ass_style(style: str | None, aspect: str, *, enabled: bool) -> str | None:
+    """None for the legacy drawtext path, else the validated preset name.
+
+    Raises ValueError (the router turns it into a 400) for a style that cannot
+    be honoured, rather than quietly drawing something else.
+    """
+    if style in (None, "", "default"):
+        return None
+    if style not in PRESETS:
+        raise ValueError(f"unknown caption style {style!r}; expected 'default' or one of {PRESETS}")
+    if not enabled:
+        raise ValueError(
+            f"caption style {style!r} requires CAPTION_ASS_ENABLED=true "
+            "(set the flag in config / .env to enable word-by-word captions)"
+        )
+    if aspect not in ASS_ASPECTS:
+        raise ValueError(
+            f"caption style {style!r} needs a vertical aspect {ASS_ASPECTS}, got {aspect!r}"
+        )
+    return style
+
+
+def fonts_dir_and_family() -> tuple[str, str]:
+    """Folder libass should search and the family name to ask for.
+
+    The Impact face when one resolves (configured, else the per-OS stand-ins in
+    `fonts`), otherwise the folder of the regular caption font. The family is
+    read from the font file so a stand-in such as Anton is requested by its own
+    name; unreadable files fall back to "Impact".
+    """
+    path = fonts.resolve("impact", settings.caption_impact_font_path)
+    if path is None:
+        return str(Path(settings.caption_font_path).parent), DEFAULT_FAMILY
+    return str(Path(path).parent), _family_of(path)
+
+
+def _family_of(path: str) -> str:
+    try:
+        from PIL import ImageFont
+
+        return ImageFont.truetype(path, 20).getname()[0] or DEFAULT_FAMILY
+    except (OSError, ImportError):
+        return DEFAULT_FAMILY
+
+
+def ass_filter(ass_path: str, fonts_dir: str) -> str:
+    """`ass='<file>':fontsdir='<dir>'`, quoted and escaped like the drawtext font path."""
+    if "'" in ass_path or "'" in fonts_dir:
+        raise ValueError("single quotes in the caption sidecar or fonts path are not supported")
+    return f"ass='{_escape_fontfile_path(ass_path)}':fontsdir='{_escape_fontfile_path(fonts_dir)}'"
+
+
+def ass_caption_vf(segments: list[dict], *, preset: str, clip_start: float, out_path: str) -> str:
+    """Write `<out>.ass` beside the output and return the `ass=` filter for it.
+
+    The sidecar is kept: it is a few KB, shows exactly what was burned in, and
+    nothing here deletes anything.
+    """
+    folder, family = fonts_dir_and_family()
+    doc = build_caption_ass(
+        words_from_segments(segments),
+        preset=preset,
+        clip_start=clip_start,
+        look=CaptionLook(font=family),
+    )
+    sidecar = Path(out_path).with_suffix(".ass")
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(doc, encoding="utf-8")
+    return ass_filter(sidecar.as_posix(), folder)

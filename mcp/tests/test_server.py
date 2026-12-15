@@ -596,3 +596,12 @@ def test_story_polish_returns_the_422_text():
     with _patch_client(handler):
         out = server.story_polish("joined_x", [{"op": "duck", "at_s": 1, "until_s": 2}])
     assert out["status"] == "failed" and "stems" in out["error"]
+
+
+def test_caption_clip_forwards_style_only_when_given():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {"ok": 1}):
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="pop")
+    assert "style" not in seen[0]
+    assert seen[1]["style"] == "pop" and seen[1]["aspect"] == "9:16"

@@ -852,19 +852,27 @@ def apply_caption(
     aspect: str,
     game: str | None = None,
     scale_enabled: bool = False,
+    ass_style: str | None = None,
 ) -> tuple[bool, str | None]:
-    segs = hud_caption_segments(segments) if aspect == HUD_ASPECT else segments
-    if aspect == HUD_ASPECT or aspect == "9:16":
-        out_w, out_h = 720, 1280
+    if ass_style:
+        # Word-by-word pop/karaoke through libass (CAPTION_ASS_ENABLED, gated by the
+        # caller). Laid out for 720x1280, so it runs after the aspect crop below.
+        from .caption_ass_wire import ass_caption_vf
+
+        caps = ass_caption_vf(segments, preset=ass_style, clip_start=start, out_path=out_path)
     else:
-        out_w, out_h = 1920, 1080
-    caps = caption_filters(
-        segs,
-        clip_start_offset=start,
-        output_height=out_h,
-        output_width=out_w,
-        scale_enabled=scale_enabled,
-    )
+        segs = hud_caption_segments(segments) if aspect == HUD_ASPECT else segments
+        if aspect == HUD_ASPECT or aspect == "9:16":
+            out_w, out_h = 720, 1280
+        else:
+            out_w, out_h = 1920, 1080
+        caps = caption_filters(
+            segs,
+            clip_start_offset=start,
+            output_height=out_h,
+            output_width=out_w,
+            scale_enabled=scale_enabled,
+        )
     if aspect == HUD_ASPECT:
         # Caption after layout so HUD_CAPTION_Y / y_position are output coords.
         return _apply_with_hud(
@@ -876,10 +884,8 @@ def apply_caption(
             game=game,
             caption_vf=caps or "null",
         )
-    chain = [caps]
     tail = aspect_filter(aspect)
-    if tail:
-        chain.append(tail)
+    chain = [tail, caps] if ass_style else [caps, tail]
     vf = ",".join(p for p in chain if p) or "null"
     cmd = [
         settings.ffmpeg_path,
