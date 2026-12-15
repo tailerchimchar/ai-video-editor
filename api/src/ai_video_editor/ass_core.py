@@ -62,7 +62,9 @@ class AssStyle:
     outline_color: str = "#000000"
     back: str = "#000000"
     bold: bool = False
-    outline: float = 4.0
+    outline: float = 4.0  # with border_style 3 this is the box padding
+    outline_alpha: float = 0.0  # 0 opaque .. 1 invisible; with border_style 3 it is the box's
+    border_style: int = 1  # 1 = outline + shadow, 3 = opaque box behind the text
     shadow: float = 0.0
     alignment: int = 2  # numpad layout: 2 = bottom centre
     margin_l: int = 40
@@ -76,10 +78,11 @@ class AssStyle:
             str(int(self.size)),
             ass_color(self.primary),
             ass_color(self.secondary),
-            ass_color(self.outline_color),
+            ass_color(self.outline_color, alpha=self.outline_alpha),
             ass_color(self.back, alpha=0.5),
             "-1" if self.bold else "0",
-            "0", "0", "0", "100", "100", "0", "0", "1",  # italic..angle, BorderStyle 1
+            "0", "0", "0", "100", "100", "0", "0",  # italic..angle
+            str(self.border_style),
             f"{self.outline:g}",
             f"{self.shadow:g}",
             str(self.alignment),

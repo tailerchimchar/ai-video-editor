@@ -14,6 +14,7 @@ import pytest
 
 from ai_video_editor import edits
 from ai_video_editor.caption_ass import (
+    CaptionLook,
     SafeBand,
     build_caption_ass,
     group_words,
@@ -286,4 +287,122 @@ def test_libass_draws_captions_only_inside_the_safe_band(tmp_path, preset):
     band = hud_safe_band()
     assert rows, "no caption pixels were drawn"
     assert min(rows) >= band.top
-    assert max(rows) < h - 40 - 240  # above the minimap
+    assert max(rows) < 0.70 * h  # clear of the game's own bottom bar, and the minimap above it
+
+
+# ---------- v2: band height, punctuation grouping, emphasis, box look ----------
+
+
+def test_band_bottom_sits_at_65_to_70_percent_of_the_frame():
+    band = hud_safe_band()
+    assert 0.65 * 1280 <= band.bottom <= 0.70 * 1280
+
+
+def test_band_is_still_clear_of_the_scoreline_and_minimap_at_every_zoom():
+    for z in (1.0, 1.2, 1.44, 1.9):
+        band = hud_safe_band(zoom_out=z)
+        _x, sy, _w, sh = edits.lol_scoreline_overlay_rect(z)
+        assert band.top >= sy + sh and band.bottom <= 1280 - 40 - 240
+        assert band.top < band.bottom
+
+
+def _w(text, start):
+    return {"word": text, "start": start, "end": start + 0.2}
+
+
+def test_sentence_end_closes_a_group_even_when_it_is_short():
+    words = [_w("so", 0.0), _w("done.", 0.2), _w("next", 0.4), _w("one", 0.6)]
+    assert [[w["word"] for w in g] for g in group_words(words)] == [
+        ["so", "done."],
+        ["next", "one"],
+    ]
+
+
+def test_comma_and_other_clause_marks_close_a_group():
+    words = [_w("well,", 0.0), _w("maybe", 0.2), _w("later;", 0.4), _w("ok", 0.6)]
+    assert [[w["word"] for w in g] for g in group_words(words)] == [
+        ["well,"],
+        ["maybe", "later;"],
+        ["ok"],
+    ]
+
+
+def test_closing_quotes_and_brackets_do_not_hide_the_punctuation():
+    words = [_w('"stop."', 0.0), _w("go", 0.2)]
+    assert len(group_words(words)) == 2
+
+
+def test_no_punctuation_still_falls_back_to_the_size_cap():
+    words = [_w(t, i * 0.2) for i, t in enumerate(["a", "b", "c", "d", "e", "f", "g"])]
+    assert [len(g) for g in group_words(words)] == [3, 3, 1]
+
+
+def test_numbers_with_inner_dots_or_slashes_do_not_split():
+    words = [_w("3.5", 0.0), _w("12/3/12", 0.2), _w("ok", 0.4)]
+    assert len(group_words(words)) == 1
+
+
+# ----- emphasis (data-driven) -----
+
+GOLD_FIRST = "&H004AD8FF&"
+
+
+def test_emphasis_set_marks_matching_words_gold_and_larger_in_pop():
+    words = [_w("the", 0.0), _w("VICTORY!", 0.2), _w("now", 0.4)]
+    doc = build_caption_ass(words, preset="pop", emphasis={"victory"})
+    first = _dialogues(doc)[0]  # "the" is active; VICTORY is emphasised but not active
+    assert re.search(r"\\1c&H004AD8FF&\\fscx125\\fscy125\}VICTORY!", first)
+
+
+def test_emphasis_flag_on_the_word_works_without_a_set():
+    words = [{**_w("big", 0.0), "emphasis": True}, _w("moment", 0.2)]
+    doc = build_caption_ass(words, preset="pop")
+    assert "\\fscx125" in _dialogues(doc)[1]
+
+
+def test_no_emphasis_data_means_no_emphasis_tags_and_nothing_is_hardcoded():
+    words = [_w("victory", 0.0), _w("now", 0.2)]
+    doc = build_caption_ass(words, preset="pop")
+    assert "\\fscx125" not in doc
+
+
+def test_emphasis_matching_ignores_case_and_punctuation():
+    words = [_w("Victory!", 0.0), _w("go", 0.2)]
+    doc = build_caption_ass(words, preset="pop", emphasis=["VICTORY"])
+    assert "\\fscx125" in _dialogues(doc)[0]  # "Victory!" closes its own group
+
+
+def test_an_active_emphasised_word_pops_from_its_larger_size():
+    words = [{**_w("boom", 0.0), "emphasis": True}]
+    doc = build_caption_ass(words, preset="pop")
+    assert re.search(r"\\fscx125\\fscy125\\t\(0,\d+,\\fscx14\d\\fscy14\d\)", _dialogues(doc)[0])
+
+
+def test_karaoke_marks_emphasised_words_larger():
+    words = [_w("win", 0.0), {**_w("VICTORY", 0.2), "emphasis": True}]
+    line = _dialogues(build_caption_ass(words, preset="karaoke"))[0]
+    assert re.search(r"\\kf\d+\\fscx125\\fscy125\}VICTORY\{\\fscx100\\fscy100\}", line)
+
+
+def test_emphasised_words_are_given_room_when_wrapping():
+    plain, _ = layout_lines(["aaaa", "bbbb"], max_width=330, base_size=64, max_height=300)
+    wide, _ = layout_lines(
+        ["aaaa", "bbbb"], max_width=330, base_size=64, max_height=300, scales=[1.5, 1.5]
+    )
+    assert len(plain) == 1 and len(wide) == 2
+
+
+# ----- look -----
+
+
+def test_box_look_uses_an_opaque_box_style_with_translucent_black():
+    doc = build_caption_ass(WORDS, preset="pop", look=CaptionLook(box=True))
+    style = next(ln for ln in doc.splitlines() if ln.startswith("Style: Pop")).split(",")
+    assert style[15] == "3"  # BorderStyle: opaque box
+    assert style[5].startswith("&H") and style[5][2:4] not in ("00", "FF")  # translucent
+
+
+def test_outline_look_is_the_default_border_style_when_box_is_off():
+    doc = build_caption_ass(WORDS, preset="pop", look=CaptionLook(box=False))
+    style = next(ln for ln in doc.splitlines() if ln.startswith("Style: Pop")).split(",")
+    assert style[15] == "1"

@@ -69,3 +69,14 @@ def test_render_ass_is_deterministic():
     style = AssStyle(name="S", font="Impact", size=50)
     ev = [AssEvent(start=0, end=1, style="S", text="x")]
     assert render_ass(720, 1280, [style], ev) == render_ass(720, 1280, [style], ev)
+
+
+def test_style_can_ask_for_a_translucent_box():
+    style = AssStyle(name="Box", font="Impact", size=50, border_style=3, outline_alpha=0.55)
+    fields = style.line().split(",")
+    assert fields[15] == "3" and fields[5] == "&H8C000000"
+
+
+def test_style_defaults_stay_outline_and_opaque():
+    fields = AssStyle(name="S", font="Impact", size=50).line().split(",")
+    assert fields[15] == "1" and fields[5] == "&H00000000"
