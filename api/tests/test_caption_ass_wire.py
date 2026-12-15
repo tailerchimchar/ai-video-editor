@@ -20,7 +20,9 @@ from ai_video_editor.caption_ass_wire import (
     ass_caption_vf,
     ass_filter,
     check_ass_style,
+    check_card_options,
     fonts_dir_and_family,
+    with_card_defaults,
 )
 from ai_video_editor.config import settings
 
@@ -485,3 +487,62 @@ def test_router_passes_line_style_and_emphasis(client, asset, poll, monkeypatch)
     assert r.status_code == 200
     poll(client, r.json()["job_id"])
     assert seen["ass_style"] == "line" and seen["ass_emphasis"] == ["victory"]
+
+
+# ---------- title role and per-card position ----------
+
+
+def test_segments_carry_role_and_position_into_the_line_cards(argv, ass_on):
+    out = ass_on / "o.mp4"
+    segs = [{**CARD_SEGS[1], "role": "title", "position": 0.25}]
+    edits.apply_caption(
+        "/in/src.mp4", str(out), start=10.0, end=16.0, segments=segs,
+        aspect="9:16", ass_style="line",
+    )  # fmt: skip
+    (line,) = _sidecar_dialogues(out)
+    assert "\\an5\\pos(360,320)" in line and "\\fs" in line and "&H004AD8FF&" in line
+
+
+def test_card_defaults_fill_only_the_segments_that_lack_them():
+    segs = [{"text": "a"}, {"text": "b", "role": "title", "position": "top"}]
+    got = with_card_defaults(segs, role="title", position=0.4)
+    assert got[0]["role"] == "title" and got[0]["position"] == 0.4
+    assert got[1]["position"] == "top"
+    assert "role" not in segs[0]  # the input is not modified
+    assert with_card_defaults(segs, role=None, position=None) == segs
+
+
+def test_card_options_need_the_line_style_and_valid_values():
+    check_card_options("line", role="title", position=0.5)
+    check_card_options("pop", role=None, position=None)
+    for bad in (
+        {"style": "pop", "role": "title", "position": None},
+        {"style": "line", "role": "huge", "position": None},
+        {"style": "line", "role": None, "position": "sideways"},
+        {"style": "line", "role": None, "position": 3.0},
+    ):
+        with pytest.raises(ValueError):
+            check_card_options(bad["style"], role=bad["role"], position=bad["position"])
+
+
+def test_router_passes_role_and_position_down_as_segment_data(client, asset, poll, monkeypatch):
+    monkeypatch.setattr(settings, "caption_ass_enabled", True)
+    seen = _capture(monkeypatch)
+    r = client.post(
+        "/api/v1/edit/caption",
+        json=_payload(asset, style="line", text="final victory", role="title", position=0.4),
+    )
+    assert r.status_code == 200
+    poll(client, r.json()["job_id"])
+    (seg,) = seen["segments"]
+    assert seg["role"] == "title" and seg["position"] == 0.4
+
+
+def test_router_refuses_role_without_the_line_style(client, asset, monkeypatch):
+    monkeypatch.setattr(settings, "caption_ass_enabled", True)
+    r = client.post(
+        "/api/v1/edit/caption", json=_payload(asset, style="pop", text="x", role="title")
+    )
+    assert r.status_code == 400 and "line" in r.json()["detail"]
+    r = client.post("/api/v1/edit/caption", json=_payload(asset, text="x", position="top"))
+    assert r.status_code == 400

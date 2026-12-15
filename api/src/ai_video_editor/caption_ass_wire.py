@@ -82,10 +82,38 @@ def _segment_emphasis(segments: list[dict]) -> list[str]:
 
 
 def _cards(segments: list[dict]) -> list[dict]:
+    """One card per segment; `role` and `position` ride along when a segment has them."""
     return [
-        {"start": s["start_seconds"], "end": s["end_seconds"], "text": s.get("text") or ""}
+        {
+            "start": s["start_seconds"],
+            "end": s["end_seconds"],
+            "text": s.get("text") or "",
+            **{k: s[k] for k in ("role", "position") if s.get(k) is not None},
+        }
         for s in segments
     ]
+
+
+def with_card_defaults(
+    segments: list[dict], *, role: str | None, position: str | float | None
+) -> list[dict]:
+    """Copies of the segments with a request-wide role/position where a segment has none."""
+    given = {"role": role, "position": position}
+    return [
+        {**{k: v for k, v in given.items() if v is not None and k not in s}, **s} for s in segments
+    ]
+
+
+def check_card_options(
+    style: str | None, *, role: str | None, position: str | float | None
+) -> None:
+    """Raise ValueError (a 400) for a role/position the `line` style cannot honour."""
+    if role is None and position is None:
+        return
+    if style != "line":
+        raise ValueError("role and position apply to the hand-written cards of style 'line'")
+    # the builder owns the rules; one throwaway card checks them
+    build_line_ass([{"text": "x", "start": 0, "end": 1, "role": role, "position": position}])
 
 
 def ass_caption_vf(

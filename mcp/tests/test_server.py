@@ -614,3 +614,14 @@ def test_caption_clip_forwards_line_style_and_emphasis():
         server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
     assert seen[0]["style"] == "line" and seen[0]["emphasis"] == ["victory"]
     assert "emphasis" not in seen[1]
+
+
+def test_caption_clip_forwards_role_and_position_only_when_given():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {"ok": 1}):
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="line", role="title", position=0.2)
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="line", position="top")
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
+    assert seen[0]["role"] == "title" and seen[0]["position"] == 0.2
+    assert "role" not in seen[1] and seen[1]["position"] == "top"
+    assert "role" not in seen[2] and "position" not in seen[2]

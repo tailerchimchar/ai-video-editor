@@ -293,6 +293,8 @@ def caption_clip(
     aspect: str = "16:9",
     style: str | None = None,
     emphasis: list[str] | None = None,
+    role: str | None = None,
+    position: str | float | None = None,
 ) -> dict:
     """Burn timestamped captions onto a clip. When `text` is omitted,
     pulls the transcript segments overlapping [start, end] from the DB
@@ -307,6 +309,9 @@ def caption_clip(
     - 'line': for hand-written text cards (NOT speech): the whole line shows with one
       pop-in, never chunked into words.
     `emphasis`: words to render gold and larger (e.g. ['victory']; any case).
+    Style 'line' only: `role`='title' makes a big all-gold end card (e.g. VICTORY);
+    `position` moves it off the default band: 'top', 'center', or a number 0..1 (its
+    centre as a fraction of the frame height) to keep clear of a panel such as a scoreboard.
     Vertical aspects only ('9:16', '9:16_hud'); the server needs CAPTION_ASS_ENABLED,
     else it answers 400. A <output>.ass sidecar is written next to the video."""
     payload = {
@@ -320,6 +325,10 @@ def caption_clip(
         payload["style"] = style
     if emphasis:
         payload["emphasis"] = emphasis
+    if role:
+        payload["role"] = role
+    if position is not None:
+        payload["position"] = position
     return _edit("caption", payload)
 
 

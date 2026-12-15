@@ -20,7 +20,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from ..caption_ass_wire import check_ass_style
+from ..caption_ass_wire import check_ass_style, check_card_options, with_card_defaults
 from ..compile import (
     add_caption_segment as spec_add_caption_segment,
 )
@@ -151,6 +151,10 @@ class CaptionRequest(_BaseEditRequest):
     style: str | None = None
     # Words to render gold and larger in the ASS styles (any case, punctuation ignored).
     emphasis: list[str] | None = None
+    # Style "line" only: role "title" = a big all-gold end card; position = "band" (default),
+    # "top", "center" or a number 0..1 (the card's centre as a fraction of the frame height).
+    role: str | None = None
+    position: str | float | None = None
 
 
 class FocusRequest(_BaseEditRequest):
@@ -252,6 +256,7 @@ async def caption(req: CaptionRequest):
     _require_aspect(req.aspect)
     try:
         ass_style = check_ass_style(req.style, req.aspect, enabled=settings.caption_ass_enabled)
+        check_card_options(req.style, role=req.role, position=req.position)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     asset, job_id, edit_id, out_path = await _enqueue_edit(req.asset_id, "caption")
@@ -284,6 +289,10 @@ async def caption(req: CaptionRequest):
     if req.style is None:
         params.pop("style")  # stored params stay exactly as before for legacy calls
         params.pop("emphasis")
+        params.pop("role")
+        params.pop("position")
+    else:
+        segments = with_card_defaults(segments, role=req.role, position=req.position)
     cap_scale = settings.caption_fontsize_scale_enabled
 
     def work():
