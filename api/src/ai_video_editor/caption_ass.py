@@ -74,6 +74,10 @@ class CaptionLook:
     box: bool = False  # True: a translucent box behind the text instead of an outline
     box_alpha: float = 0.45  # 0 opaque .. 1 invisible
     box_pad: float = 12.0
+    title_size: int = 180  # the "title" role (end cards), at the 1280-high reference frame
+    title_pop_from: int = 60  # a title grows from this percent...
+    title_pop_to: int = 135  # ...past full size to this one...
+    title_pop_ms: int = 160  # ...in this long, then settles to 100
 
 
 def hud_safe_band(zoom_out: float | None = None) -> SafeBand:
