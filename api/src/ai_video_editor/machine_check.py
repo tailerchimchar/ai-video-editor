@@ -77,6 +77,21 @@ def check_ffmpeg(run: Callable = _run) -> list[Check]:
     return out
 
 
+def check_libass(run: Callable = _run) -> Check:
+    """Word-by-word ASS captions need ffmpeg built with libass (the ass filter)."""
+    code, text = run([settings.ffmpeg_path, "-hide_banner", "-filters"])
+    has = code == 0 and any(
+        len(parts) > 1 and parts[1] == "ass" for parts in (ln.split() for ln in text.splitlines())
+    )
+    return Check(
+        "libass",
+        has,
+        "ffmpeg has the ass filter" if has else "ffmpeg has no ass filter (libass)",
+        "use an ffmpeg build with libass (apt ffmpeg has it; the gyan.dev full build has it)",
+        required=False,
+    )
+
+
 def check_workspace() -> Check:
     ws = Path(settings.workspace_dir)
     ok = ws.is_dir()
@@ -238,7 +253,7 @@ def check_api(url: str) -> Check:
 
 
 def run_checks(*, online: bool = False, api: str | None = None) -> list[Check]:
-    out = [check_python(), *check_ffmpeg(), check_workspace(), *check_fonts()]
+    out = [check_python(), *check_ffmpeg(), check_libass(), check_workspace(), *check_fonts()]
     out += check_supabase(online=online)
     out += [check_data_repo(), check_assets(), check_whisper(), check_ram(), *check_keys()]
     if api:

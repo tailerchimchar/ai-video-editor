@@ -502,6 +502,12 @@ class Settings(BaseSettings):
     # margin, mirroring how zoom_scale_to_1080p normalizes output.
     caption_fontsize_scale_enabled: bool = False
 
+    # Word-by-word ASS captions (caption_ass.py: "pop" and "karaoke" looks)
+    # and animated text cards, rendered through libass. Both default off and
+    # are not read by any render path yet; later PRs gate their wiring here.
+    caption_ass_enabled: bool = False
+    text_cards_enabled: bool = False
+
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.
     intensity_kill_weight: float = 0.15
