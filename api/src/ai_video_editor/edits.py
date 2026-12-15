@@ -853,13 +853,16 @@ def apply_caption(
     game: str | None = None,
     scale_enabled: bool = False,
     ass_style: str | None = None,
+    ass_emphasis: list[str] | None = None,
 ) -> tuple[bool, str | None]:
     if ass_style:
         # Word-by-word pop/karaoke through libass (CAPTION_ASS_ENABLED, gated by the
         # caller). Laid out for 720x1280, so it runs after the aspect crop below.
         from .caption_ass_wire import ass_caption_vf
 
-        caps = ass_caption_vf(segments, preset=ass_style, clip_start=start, out_path=out_path)
+        caps = ass_caption_vf(
+            segments, preset=ass_style, clip_start=start, out_path=out_path, emphasis=ass_emphasis
+        )
     else:
         segs = hud_caption_segments(segments) if aspect == HUD_ASPECT else segments
         if aspect == HUD_ASPECT or aspect == "9:16":

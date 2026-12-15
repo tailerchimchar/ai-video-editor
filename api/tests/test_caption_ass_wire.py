@@ -136,7 +136,7 @@ def test_unknown_style_and_horizontal_aspect_are_refused():
         check_ass_style("pop", "16:9", enabled=True)
 
 
-@pytest.mark.parametrize("style", ["pop", "karaoke"])
+@pytest.mark.parametrize("style", ["pop", "karaoke", "line"])
 @pytest.mark.parametrize("aspect", ["9:16", "9:16_hud"])
 def test_enabled_vertical_styles_pass(style, aspect):
     assert check_ass_style(style, aspect, enabled=True) == style
@@ -289,7 +289,10 @@ def test_router_without_a_style_calls_apply_caption_exactly_as_before(
     r = client.post("/api/v1/edit/caption", json=_payload(asset, text="alpha beta"))
     poll(client, r.json()["job_id"])
     assert seen.get("ass_style") is None
-    assert set(seen) == {"start", "end", "segments", "aspect", "game", "scale_enabled", "ass_style"}
+    assert seen.get("ass_emphasis") is None
+    assert set(seen) == {
+        "start", "end", "segments", "aspect", "game", "scale_enabled", "ass_style", "ass_emphasis",
+    }  # fmt: skip
 
 
 # ---------- real ffmpeg ----------
@@ -380,7 +383,7 @@ def test_flag_off_render_matches_the_legacy_ffmpeg_command_frame_for_frame(tmp_p
 
 @pytest.mark.real_ffmpeg
 @need_ffmpeg
-@pytest.mark.parametrize("style", ["pop", "karaoke"])
+@pytest.mark.parametrize("style", ["pop", "karaoke", "line"])
 def test_hud_render_with_ass_captions_end_to_end(tmp_path, monkeypatch, style):
     monkeypatch.setattr(settings, "ffmpeg_video_codec", "libx264")
     font = tmp_path / "fonts" / "Impact.ttf"
@@ -409,4 +412,76 @@ def test_hud_render_with_ass_captions_end_to_end(tmp_path, monkeypatch, style):
     rows = np.where(changed.any(axis=1))[0]
     assert rows.size, "caption not visible"
     band = hud_safe_band()
-    assert rows.min() >= band.top and rows.max() < 1280 - 40 - 240
+    assert rows.min() >= band.top and rows.max() < 0.70 * 1280  # above the game bar + minimap
+
+
+# ---------- the line preset (hand-written cards) and emphasis through the wire ----------
+
+CARD_SEGS = [
+    {"start_seconds": 12.0, "end_seconds": 14.0, "text": "alpha beta gamma delta epsilon"},
+    {"start_seconds": 14.0, "end_seconds": 16.0, "text": "final victory"},
+]
+
+
+def _sidecar_dialogues(out: Path) -> list[str]:
+    text = out.with_suffix(".ass").read_text(encoding="utf-8")
+    return [ln for ln in text.splitlines() if ln.startswith("Dialogue:")]
+
+
+def test_line_style_writes_one_event_per_card_not_per_word(argv, ass_on):
+    out = ass_on / "o.mp4"
+    edits.apply_caption(
+        "/in/src.mp4", str(out), start=10.0, end=16.0, segments=CARD_SEGS,
+        aspect="9:16", ass_style="line",
+    )  # fmt: skip
+    lines = _sidecar_dialogues(out)
+    assert len(lines) == 2 and "ALPHA" in lines[0] and "EPSILON" in lines[0]
+    assert "Style: Line" in out.with_suffix(".ass").read_text(encoding="utf-8")
+
+
+def test_emphasis_words_given_to_apply_caption_turn_gold(argv, ass_on):
+    out = ass_on / "o.mp4"
+    edits.apply_caption(
+        "/in/src.mp4", str(out), start=10.0, end=16.0, segments=CARD_SEGS,
+        aspect="9:16", ass_style="line", ass_emphasis=["victory"],
+    )  # fmt: skip
+    first, second = _sidecar_dialogues(out)
+    assert "&H004AD8FF&" in second and "&H004AD8FF&" not in first
+
+
+def test_a_segment_can_carry_its_own_emphasis_word(argv, ass_on):
+    out = ass_on / "o.mp4"
+    segs = [{**CARD_SEGS[1], "emphasis": "victory"}]
+    edits.apply_caption(
+        "/in/src.mp4", str(out), start=10.0, end=16.0, segments=segs,
+        aspect="9:16", ass_style="line",
+    )  # fmt: skip
+    assert "&H004AD8FF&" in _sidecar_dialogues(out)[0]
+
+
+def test_speech_pop_takes_emphasis_from_the_request_and_from_segments(argv, ass_on):
+    out = ass_on / "o.mp4"
+    edits.apply_caption(
+        "/in/src.mp4", str(out), start=10.0, end=16.0, segments=_words_segments(),
+        aspect="9:16", ass_style="pop", ass_emphasis=["beta"],
+    )  # fmt: skip
+    assert any("\\fscx125" in ln for ln in _sidecar_dialogues(out))
+    seg = {**_words_segments()[0], "emphasis": ["gamma"]}
+    out2 = ass_on / "o2.mp4"
+    edits.apply_caption(
+        "/in/src.mp4", str(out2), start=10.0, end=16.0, segments=[seg],
+        aspect="9:16", ass_style="pop",
+    )  # fmt: skip
+    assert any("\\fscx125" in ln for ln in _sidecar_dialogues(out2))
+
+
+def test_router_passes_line_style_and_emphasis(client, asset, poll, monkeypatch):
+    monkeypatch.setattr(settings, "caption_ass_enabled", True)
+    seen = _capture(monkeypatch)
+    r = client.post(
+        "/api/v1/edit/caption",
+        json=_payload(asset, style="line", text="final victory", emphasis=["victory"]),
+    )
+    assert r.status_code == 200
+    poll(client, r.json()["job_id"])
+    assert seen["ass_style"] == "line" and seen["ass_emphasis"] == ["victory"]

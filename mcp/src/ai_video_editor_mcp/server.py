@@ -292,6 +292,7 @@ def caption_clip(
     text: str | None = None,
     aspect: str = "16:9",
     style: str | None = None,
+    emphasis: list[str] | None = None,
 ) -> dict:
     """Burn timestamped captions onto a clip. When `text` is omitted,
     pulls the transcript segments overlapping [start, end] from the DB
@@ -300,10 +301,14 @@ def caption_clip(
     auto path. `aspect` is '16:9', '9:16', or '9:16_hud' (HUD layout;
     requires HUD_ASPECT_ENABLED — defaults caption y to the top band).
 
-    `style` (default none = the classic captions): 'pop' (3-word groups, the
-    spoken word turns gold and pops) or 'karaoke' (gold sweep per word). Vertical
-    aspects only ('9:16', '9:16_hud'); the server needs CAPTION_ASS_ENABLED, else
-    it answers 400. A <output>.ass sidecar is written next to the video."""
+    `style` (default none = the classic captions):
+    - 'pop' / 'karaoke': word-by-word captions for SPEECH. Groups end at punctuation
+      (or 3 words); the spoken word turns gold and pops, or a gold sweep runs.
+    - 'line': for hand-written text cards (NOT speech): the whole line shows with one
+      pop-in, never chunked into words.
+    `emphasis`: words to render gold and larger (e.g. ['victory']; any case).
+    Vertical aspects only ('9:16', '9:16_hud'); the server needs CAPTION_ASS_ENABLED,
+    else it answers 400. A <output>.ass sidecar is written next to the video."""
     payload = {
         "asset_id": asset_id,
         "start_seconds": start_seconds,
@@ -313,6 +318,8 @@ def caption_clip(
     }
     if style:
         payload["style"] = style
+    if emphasis:
+        payload["emphasis"] = emphasis
     return _edit("caption", payload)
 
 

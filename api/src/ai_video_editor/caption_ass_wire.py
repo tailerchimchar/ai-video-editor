@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import fonts
 from .caption_ass import PRESETS, CaptionLook, build_caption_ass, words_from_segments
+from .caption_line import build_line_ass
 from .config import settings
 from .edits import _escape_fontfile_path
 
@@ -71,19 +72,53 @@ def ass_filter(ass_path: str, fonts_dir: str) -> str:
     return f"ass='{_escape_fontfile_path(ass_path)}':fontsdir='{_escape_fontfile_path(fonts_dir)}'"
 
 
-def ass_caption_vf(segments: list[dict], *, preset: str, clip_start: float, out_path: str) -> str:
+def _segment_emphasis(segments: list[dict]) -> list[str]:
+    """Words the segments themselves mark for emphasis (`emphasis`: a word or a list)."""
+    out: list[str] = []
+    for seg in segments:
+        value = seg.get("emphasis")
+        out += [value] if isinstance(value, str) else list(value or [])
+    return out
+
+
+def _cards(segments: list[dict]) -> list[dict]:
+    return [
+        {"start": s["start_seconds"], "end": s["end_seconds"], "text": s.get("text") or ""}
+        for s in segments
+    ]
+
+
+def ass_caption_vf(
+    segments: list[dict],
+    *,
+    preset: str,
+    clip_start: float,
+    out_path: str,
+    emphasis: list[str] | None = None,
+) -> str:
     """Write `<out>.ass` beside the output and return the `ass=` filter for it.
+
+    `pop` / `karaoke` are speech presets (word groups, from the segments' word timings).
+    `line` is for hand-written cards: each segment shows whole, never chunked into words.
+    `emphasis` (and a segment's own `emphasis` word or list) marks words to render gold
+    and larger; at most one word per `line` card.
 
     The sidecar is kept: it is a few KB, shows exactly what was burned in, and
     nothing here deletes anything.
     """
     folder, family = fonts_dir_and_family()
-    doc = build_caption_ass(
-        words_from_segments(segments),
-        preset=preset,
-        clip_start=clip_start,
-        look=CaptionLook(font=family),
-    )
+    look = CaptionLook(font=family)
+    marked = [*(emphasis or []), *_segment_emphasis(segments)]
+    if preset == "line":
+        doc = build_line_ass(_cards(segments), clip_start=clip_start, look=look, emphasis=marked)
+    else:
+        doc = build_caption_ass(
+            words_from_segments(segments),
+            preset=preset,
+            clip_start=clip_start,
+            look=look,
+            emphasis=marked,
+        )
     sidecar = Path(out_path).with_suffix(".ass")
     sidecar.parent.mkdir(parents=True, exist_ok=True)
     sidecar.write_text(doc, encoding="utf-8")

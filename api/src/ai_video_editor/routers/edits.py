@@ -146,8 +146,11 @@ class ZoomRequest(_BaseEditRequest):
 class CaptionRequest(_BaseEditRequest):
     text: str | None = None  # override; defaults to the transcript window
     # None/"default" = the legacy drawtext captions; "pop" / "karaoke" = word-by-word
-    # ASS captions (vertical aspects only; needs CAPTION_ASS_ENABLED).
+    # ASS captions for speech; "line" = whole-line ASS cards for hand-written text
+    # (vertical aspects only; needs CAPTION_ASS_ENABLED).
     style: str | None = None
+    # Words to render gold and larger in the ASS styles (any case, punctuation ignored).
+    emphasis: list[str] | None = None
 
 
 class FocusRequest(_BaseEditRequest):
@@ -280,6 +283,7 @@ async def caption(req: CaptionRequest):
     params = req.model_dump() | {"segment_count": len(segments)}
     if req.style is None:
         params.pop("style")  # stored params stay exactly as before for legacy calls
+        params.pop("emphasis")
     cap_scale = settings.caption_fontsize_scale_enabled
 
     def work():
@@ -293,6 +297,7 @@ async def caption(req: CaptionRequest):
             game=asset.get("game"),
             scale_enabled=cap_scale,
             ass_style=ass_style,
+            ass_emphasis=req.emphasis,
         )
 
     _track(_run_edit_job(job_id, edit_id, asset, "caption", params, out_path, work))

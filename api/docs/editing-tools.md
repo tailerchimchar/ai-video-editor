@@ -46,7 +46,7 @@ Run **`list_compilation_clips(compilation_id)`** first to see the map.
 | Tool | Args | What it does |
 |---|---|---|
 | `zoom_clip` | `asset_id`, `start_seconds`, `end_seconds`, `factor=2.0`, `roi="center"`, `aspect="16:9"` | Crop to `roi` and upscale by `factor`. `roi` can be a preset name (`"center"`, `"full"`, `"scoreline_lol"`, `"minimap_lol"`) or an explicit dict `{"x","y","w","h"}` (fractions of the source frame). |
-| `caption_clip` | `asset_id`, `start_seconds`, `end_seconds`, `text=None`, `aspect="16:9"` | Burn captions. When `text` is omitted, **auto-pulls** the transcript segments overlapping the clip window and times each (TikTok-style auto-captions). `style="pop"` or `"karaoke"` (vertical aspects, needs `CAPTION_ASS_ENABLED`) burns word-by-word captions through libass and writes a `.ass` sidecar beside the output. |
+| `caption_clip` | `asset_id`, `start_seconds`, `end_seconds`, `text=None`, `aspect="16:9"` | Burn captions. When `text` is omitted, **auto-pulls** the transcript segments overlapping the clip window and times each (TikTok-style auto-captions). `style="pop"` / `"karaoke"` (speech, word by word) or `"line"` (hand-written cards, shown whole) with optional `emphasis=[words]` (vertical aspects, needs `CAPTION_ASS_ENABLED`) burn captions through libass and write a `.ass` sidecar beside the output. |
 | `focus_clip` | `asset_id`, `start_seconds`, `end_seconds`, `x=0.5`, `y=0.5`, `radius=0.2`, `dim=0.3`, `aspect="16:9"` | Spotlight: dim the frame to `dim` everywhere except a soft circle at fractional position `(x, y)` of radius `radius * min(w, h)`. |
 
 `aspect="9:16"` triggers a centred crop to 9:16 + scale to 720x1280
