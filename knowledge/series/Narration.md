@@ -77,6 +77,16 @@ changes with the part of the video, the voice stays his own.
   distracted by Valorant and bowling).
 - Not built yet: the announcer voice track, image / sticker overlays, graph-paper
   card, LP bar. The hook montage and title already exist ([[Story-join]]).
+- **Credentials belong to the announcer, never to the owner's own takes (owner
+  2026-12-02):** "i was gonna say that when i was playing but seems like a bad
+  idea and would rather have the intro do that for me". One credential, the one
+  every League viewer reads in a second ("five-time Challenger"; not OQ / ACL,
+  which need explaining), placed right after the name and *before* the current
+  rank so the gap between title and rank is the joke. Current line for the
+  Xayah/Kai'sa/Yunara video: "This is Noodlz. Five-time Challenger. Currently:
+  Master tier, 1200 LP. Challenger is 1950. The season is ending, and Noodlz is
+  playing Valorant and bowling. Can he reach Grandmaster before the season ends,
+  or will he crumble?" (replaces the v7 line, which had no credential).
 
 ## After the narrated export (owner 2026-12-02, first narrated story)
 - **Captions only on the funny lines**, TikTok style: one word at a time, **white** Impact with a black outline, **at the bottom, just above the ability bar** (owner: "right above my abilities/summoner spells"). A quote gets its attribution revealed after the last word (Sun Tzu: "— SUN TZU", gong, then "(probably)"). Labels like "LESSON #1" stay gold at the top.
