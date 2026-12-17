@@ -10,6 +10,7 @@ from PIL import Image
 
 from ai_video_editor.config import settings
 from ai_video_editor.league.items import icon_path
+from ai_video_editor.story.polish import overlays
 from ai_video_editor.story.polish.ops import (
     Attribution,
     CaptionWords,
@@ -184,3 +185,53 @@ def test_wasted_text_lands_with_the_grey_and_is_gta_sized(records, fonts):
     assert 100 < im.height < 200 and im.width < 900  # lowercase "wasted", not a banner
     reds = [im.getpixel((x, im.height // 2)) for x in range(0, im.width, 3)]
     assert any(p[0] > 150 and p[1] < 90 and p[3] == 255 for p in reds)
+
+
+def _png(path: Path, size: tuple[int, int] = (300, 200), color=(200, 120, 40, 255)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", size, color).save(path)
+    return path
+
+
+def test_sticker_workspace_copy_wins_over_repo_assets(tmp_path, monkeypatch):
+    ws, repo_assets = tmp_path / "ws", tmp_path / "repo_assets"
+    _png(ws / "stickers" / "dog.png", color=(10, 200, 10, 255))
+    _png(repo_assets / "stickers" / "dog.png", color=(200, 10, 10, 255))
+    monkeypatch.setattr(settings, "workspace_dir", ws)
+    monkeypatch.setattr(overlays, "REPO_ASSETS_DIR", repo_assets)
+    im = overlays.sticker_img("stickers/dog.png", 150)
+    assert im.getpixel((5, 5))[:3] == (10, 200, 10)
+
+
+def test_sticker_falls_back_to_committed_repo_asset(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path / "empty_ws")
+    committed = overlays.REPO_ASSETS_DIR / "stickers" / "side_eye_dog.png"
+    assert committed.is_file()
+    with Image.open(committed) as src:
+        assert src.format == "PNG"
+    im = overlays.sticker_img("stickers/side_eye_dog.png", 200)
+    assert im.mode == "RGBA" and im.width == 200
+
+
+def test_sticker_missing_everywhere_names_workspace_and_repo_assets(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path / "ws")
+    monkeypatch.setattr(overlays, "REPO_ASSETS_DIR", tmp_path / "repo_assets")
+    with pytest.raises(PolishError, match=r"sticker:.*missing\.png.*workspace.*repo assets/"):
+        overlays.sticker_img("stickers/missing.png", 200)
+
+
+def test_sticker_relative_path_cannot_escape_repo_assets(tmp_path, monkeypatch):
+    repo_assets = tmp_path / "repo_assets"
+    repo_assets.mkdir()
+    outside = _png(tmp_path / "outside.png")
+    # Nested so the workspace candidate (ws/deep/../outside.png) is not the outside file.
+    ws = tmp_path / "ws" / "deep"
+    resolved = overlays._resolve_sticker_path(
+        "../outside.png", workspace_dir=ws, repo_assets_dir=repo_assets
+    )
+    assert resolved.resolve() != outside.resolve()
+    assert not resolved.is_file()
+    monkeypatch.setattr(settings, "workspace_dir", ws)
+    monkeypatch.setattr(overlays, "REPO_ASSETS_DIR", repo_assets)
+    with pytest.raises(PolishError, match=r"sticker:"):
+        overlays.sticker_img("../outside.png", 200)

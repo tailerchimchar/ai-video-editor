@@ -194,13 +194,44 @@ def _item_pop(op: ItemPop, fonts: Fonts, icon_for: Callable[[str], Path | None])
     return [Item(out, None, ITEM_Y, op.at_s, op.until_s)]
 
 
-def sticker_img(path: str, size_px: int) -> Image.Image:
-    """A sticker PNG scaled to `size_px` wide; relative paths live under the workspace."""
+# Repo root is parents[5]: polish/ -> story/ -> ai_video_editor/ -> src/ -> api/ -> root.
+REPO_ASSETS_DIR = Path(__file__).resolve().parents[5] / "assets"
+
+
+def _resolve_sticker_path(path: str, *, workspace_dir: Path, repo_assets_dir: Path) -> Path:
+    """Where a sticker file lives.
+
+    Absolute paths are used as given. A relative path is looked up under the
+    workspace first (unchanged behaviour); if it is not there, under the repo's
+    ``assets/`` folder, so committed stickers such as ``stickers/side_eye_dog.png``
+    work on a fresh checkout. A relative path that would resolve outside
+    ``repo_assets_dir`` is never taken from the repo. Returns the workspace
+    candidate when neither exists, so the caller reports it as missing.
+    """
     p = Path(path)
-    if not p.is_absolute():
-        p = Path(settings.workspace_dir) / p
+    if p.is_absolute():
+        return p
+    in_workspace = workspace_dir / p
+    if in_workspace.is_file():
+        return in_workspace
+    root = repo_assets_dir.resolve()
+    in_repo = (repo_assets_dir / p).resolve()
+    if in_repo.is_relative_to(root) and in_repo.is_file():
+        return in_repo
+    return in_workspace
+
+
+def sticker_img(path: str, size_px: int) -> Image.Image:
+    """A sticker PNG scaled to `size_px` wide; relative paths live under the
+    workspace, falling back to the repo's ``assets/`` folder."""
+    p = _resolve_sticker_path(
+        path, workspace_dir=Path(settings.workspace_dir), repo_assets_dir=REPO_ASSETS_DIR
+    )
     if not p.is_file():
-        raise PolishError(f"sticker: {p} not found (stickers/ in the workspace)")
+        raise PolishError(
+            f"sticker: {path} not found (looked for {p} in the workspace, "
+            f"then under repo assets/ at {REPO_ASSETS_DIR})"
+        )
     im = Image.open(p).convert("RGBA")
     h = max(1, round(im.height * size_px / im.width))
     return im.resize((size_px, h), Image.LANCZOS)
