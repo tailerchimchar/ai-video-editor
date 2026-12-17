@@ -102,3 +102,21 @@ def test_keys_print_names_never_values(monkeypatch):
 def test_script_registered():
     text = (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     assert 'machine-check = "ai_video_editor.machine_check:main"' in text
+
+
+def test_libass_present_is_ok_and_optional():
+    listing = " ... ass               V->V       Render ASS subtitles using libass.\n"
+    c = mc.check_libass(lambda cmd: (0, listing))
+    assert c.ok and not c.required
+
+
+def test_libass_missing_warns_with_a_fix_and_never_fails_the_run():
+    listing = " T.C drawtext          V->V       Draw text.\n"
+    c = mc.check_libass(lambda cmd: (0, listing))
+    assert not c.ok and not c.required and "libass" in c.fix
+    assert mc.report([c], lambda _l: None) == 0
+
+
+def test_libass_unrunnable_ffmpeg_is_reported_not_raised():
+    c = mc.check_libass(lambda cmd: (1, "ffmpeg: not found"))
+    assert not c.ok and not c.required
