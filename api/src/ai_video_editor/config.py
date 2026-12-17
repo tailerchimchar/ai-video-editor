@@ -514,6 +514,9 @@ class Settings(BaseSettings):
     # the top for the whole Short, chosen words in an emphasis colour. Both default off.
     shorts_kda_bar_enabled: bool = False
     shorts_title_banner_enabled: bool = False
+    # Where the word-timed captions of short_overlays sit: "center" (vertical centre,
+    # ~50% height), "band" (the caption band), "top", or a number 0..1.
+    shorts_caption_position: str = "center"
 
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.

@@ -101,8 +101,9 @@ class CardLogoParams(_Params):
 class ShortOverlaysParams(_Params):
     kda_bar: bool = False
     title: str | None = None
-    emphasize: list[str] | None = None
+    emphasize: list[str] | dict[str, str] | None = None
     emphasis_color: str | None = None
+    caption_position: str | float | None = None
 
 
 class EffectSpec(BaseModel):
@@ -219,7 +220,9 @@ REGISTRY: dict[EffectKind, EffectSpec] = _specs(
         description=(
             "Vertical Short overlays on the 9:16_hud layout: `kda_bar` = League's live score "
             "strip big at the top centre; `title` = a banner fixed at the top for the whole "
-            "clip, `emphasize` words in `emphasis_color` (default gold). Flags "
+            "clip, `emphasize` words in `emphasis_color` (default gold) or word -> colour; "
+            "a trailing emoji is drawn in full colour. Word captions sit at "
+            "`caption_position` (default center). Flags "
             "SHORTS_KDA_BAR_ENABLED / SHORTS_TITLE_BANNER_ENABLED, both default off."
         ),
     ),

@@ -151,6 +151,7 @@ def build_hud_aspect_filter_complex(
     caption_vf: str = "",
     kda_bar: bool = False,
     title_vf: str = "",
+    title_out: str = "",
 ) -> str:
     """Chain zoom/focus → `cropped_hud_9x16` → optional caption drawtext.
 
@@ -193,7 +194,8 @@ def build_hud_aspect_filter_complex(
         graph = f"{graph};[hud]{caption_vf}[out]"
     if title_vf and title_vf != "null":
         graph = graph[: -len("[out]")] + "[pretitle]"
-        graph = f"{graph};[pretitle]{title_vf}[out]"
+        # title_out: the title step already ends in its own label (colour emoji overlay)
+        graph = f"{graph};[pretitle]{title_vf}" + ("" if title_out else "[out]")
     return graph
 
 
@@ -810,10 +812,16 @@ def _apply_with_hud(
     caption_vf: str = "",
     kda_bar: bool = False,
     title_vf: str = "",
+    title_out: str = "",
 ) -> tuple[bool, str | None]:
     """Run zoom/focus → `cropped_hud_9x16` → optional caption via `-filter_complex`."""
     fc = build_hud_aspect_filter_complex(
-        effect_vf, game=game, caption_vf=caption_vf, kda_bar=kda_bar, title_vf=title_vf
+        effect_vf,
+        game=game,
+        caption_vf=caption_vf,
+        kda_bar=kda_bar,
+        title_vf=title_vf,
+        title_out=title_out,
     )
     cmd = [
         settings.ffmpeg_path,
@@ -956,32 +964,38 @@ def apply_short_overlays(
     segments: list[dict] | None = None,
     caption_style: str | None = None,
     caption_emphasis: list[str] | None = None,
+    caption_position: object = "center",
 ) -> tuple[bool, str | None]:
     """A vertical Short (the 9:16_hud layout) with the Shorts overlays in one pass.
 
     `kda_bar`: the League score strip, live-cropped, big at the top centre.
     `title` (a `title_banner.TitleSpec`): a banner fixed at the top for the whole clip.
     `caption_style` ("pop" / "karaoke") burns the word-timed `segments` in the middle in
-    the same pass. The caller checks the flags (`short_overlays_wire.check_short_overlays`).
+    the same pass, at `caption_position` ("center" by default, "band", "top" or 0..1).
+    The caller checks the flags (`short_overlays_wire.check_short_overlays`).
     """
     caption_vf = ""
     if caption_style and segments:
-        from .caption_ass_wire import ass_caption_vf
+        from .short_overlays_wire import shorts_caption_vf
 
-        caption_vf = ass_caption_vf(
+        caption_vf = shorts_caption_vf(
             segments,
             preset=caption_style,
             clip_start=start,
             out_path=out_path,
             emphasis=caption_emphasis,
+            position=caption_position,
         )
     title_vf = ""
+    title_out = ""
     if title is not None:
-        from .short_overlays_wire import title_banner_vf
+        from .short_overlays_wire import title_banner, title_chain
 
-        title_vf = title_banner_vf(
+        ass_vf, slot = title_banner(
             title, duration=max(0.0, end - start), out_path=out_path, kda_bar=kda_bar
         )
+        title_vf = title_chain(ass_vf, slot)
+        title_out = "[out]" if slot is not None else ""
     return _apply_with_hud(
         asset_path,
         out_path,
@@ -992,6 +1006,7 @@ def apply_short_overlays(
         caption_vf=caption_vf,
         kda_bar=kda_bar,
         title_vf=title_vf,
+        title_out=title_out,
     )
 
 

@@ -145,7 +145,7 @@ def test_bad_titles_are_refused():
     with pytest.raises(ValueError):
         check_title(TitleSpec("   "))
     with pytest.raises(ValueError):
-        check_title(TitleSpec("alpha", emphasis_color="yellow"))
+        check_title(TitleSpec("alpha", emphasis_color="not-a-colour"))
 
 
 # ---------- flags and request checks ----------
@@ -280,7 +280,8 @@ def test_router_refuses_while_the_flags_are_off(client, asset, monkeypatch):
 
 def test_router_refuses_a_bad_colour_and_the_line_caption_style(client, asset, flags_on):
     r = client.post(
-        "/api/v1/edit/short_overlays", json=_payload(asset, title="a", emphasis_color="gold")
+        "/api/v1/edit/short_overlays",
+        json=_payload(asset, title="a", emphasis_color="not-a-colour"),
     )
     assert r.status_code == 400
     settings.caption_ass_enabled = True
@@ -368,3 +369,220 @@ def test_render_puts_the_strip_top_centre_and_the_title_above_it(tmp_path, monke
     assert title_rows.size and title_rows.min() >= 20  # white title, above the bar
     gold = (f[:y, :, 0] > 200) & (f[:y, :, 1] > 170) & (f[:y, :, 2] < 120)
     assert gold.sum() > 50  # the emphasised word
+
+
+# ---------- round 2: per-word colours, colour emoji, caption position ----------
+
+
+def _dlg(doc: str) -> str:
+    return next(ln for ln in doc.splitlines() if ln.startswith("Dialogue:"))
+
+
+def test_named_colours_and_hex_resolve_to_hex():
+    from ai_video_editor.title_banner import resolve_color
+
+    assert resolve_color("gold") == "#FFD84A"
+    assert resolve_color("Cyan") == "#00E5FF"
+    assert resolve_color("#d81b60") == "#D81B60"
+    assert resolve_color("D81B60") == "#D81B60"
+    with pytest.raises(ValueError):
+        resolve_color("not-a-colour")
+
+
+def test_emphasis_dict_gives_each_word_its_own_colour_in_bgr():
+    from ai_video_editor.title_banner import emphasis_colors
+
+    spec = TitleSpec("alpha bravo", emphasize={"alpha": "#D81B60", "BRAVO": "gold"})
+    assert emphasis_colors(spec) == {"alpha": "#D81B60", "bravo": "#FFD84A"}
+    text = _dlg(build_title_ass(spec, duration=1, bottom=130))
+    assert "{\\1c&H00601BD8&}alpha{\\1c&H00FFFFFF&}" in text  # #D81B60 -> BGR 60 1B D8
+    assert "{\\1c&H004AD8FF&}bravo{\\1c&H00FFFFFF&}" in text  # gold #FFD84A -> BGR 4A D8 FF
+
+
+def test_emphasis_list_still_uses_the_one_emphasis_colour():
+    text = _dlg(build_title_ass(SPEC, duration=1, bottom=130))
+    assert text.count("{\\1c&H004AD8FF&}bravo") == 1
+    named = TitleSpec("alpha ME", emphasize=["ME"], emphasis_color="cyan")
+    assert "{\\1c&H00FFE500&}ME" in _dlg(build_title_ass(named, duration=1, bottom=130))
+
+
+def test_a_bad_colour_in_the_emphasis_dict_is_refused():
+    with pytest.raises(ValueError):
+        check_title(TitleSpec("alpha", emphasize={"alpha": "blurple"}))
+
+
+def test_trailing_emoji_are_split_off_but_inner_ones_stay():
+    from ai_video_editor.title_banner import trailing_emoji
+
+    assert trailing_emoji("nerf ME \U0001f60e") == ("nerf ME", ("\U0001f60e",))
+    assert "".join(trailing_emoji("nerf ME\U0001f60e\U0001f525")[1]) == "\U0001f60e\U0001f525"
+    assert trailing_emoji("nerf \U0001f60e ME") == ("nerf \U0001f60e ME", ())
+    assert trailing_emoji("\U0001f60e") == ("\U0001f60e", ())
+    assert trailing_emoji("plain") == ("plain", ())
+
+
+def test_dropping_the_trailing_emoji_leaves_it_out_of_the_ass_text_and_shifts_left():
+    spec = TitleSpec("alpha ME \U0001f60e")
+    kept = _dlg(build_title_ass(spec, duration=1, bottom=130))
+    dropped = _dlg(build_title_ass(spec, duration=1, bottom=130, drop_trailing_emoji=True,
+                                   shift_x=-30))  # fmt: skip
+    assert "\U0001f60e" in kept and "\U0001f60e" not in dropped
+    assert "\\pos(330,34)" in dropped
+
+
+def _emoji_font() -> str | None:
+    return fonts.resolve("emoji", settings.caption_emoji_font_path)
+
+
+def test_colour_emoji_png_is_drawn_in_colour(tmp_path):
+    from PIL import Image
+
+    from ai_video_editor.title_emoji import render_emoji
+
+    font = _emoji_font()
+    if not font or not Path(font).is_file():
+        pytest.skip("no colour emoji font on this machine")
+    img = render_emoji("\U0001f60e", 60, font, tmp_path / "e.png")
+    if img is None:
+        pytest.skip("this emoji font has no colour glyphs")
+    assert img.height == 60 and (tmp_path / "e.png").is_file()
+    colours = Image.open(img.path).convert("RGBA")
+    px = [p for p in colours.getdata() if p[3] > 200]
+    assert any(p[0] > 180 and p[1] > 140 and p[2] < 120 for p in px)  # yellow face
+
+
+def test_missing_emoji_font_fails_safe(tmp_path):
+    from ai_video_editor.title_emoji import render_emoji
+
+    assert render_emoji("\U0001f60e", 60, None, tmp_path / "e.png") is None
+    assert render_emoji("\U0001f60e", 60, str(tmp_path / "nope.ttf"), tmp_path / "e.png") is None
+    assert render_emoji("\U0001f60e", 60, _any_font(), tmp_path / "e.png") is None  # no colour
+
+
+def test_libass_scale_matches_the_measured_barlow_ratio():
+    from ai_video_editor.title_emoji import libass_scale
+
+    assert libass_scale("/no/such/font.ttf") == 1.0
+    font = Path("/workspace/devops-renders/fonts/BarlowCondensed-ExtraBold")
+    ttf = font / "BarlowCondensed-ExtraBold.ttf"
+    if ttf.is_file():
+        assert libass_scale(str(ttf)) == pytest.approx(1000 / 1349, rel=1e-6)
+
+
+def test_colour_emoji_is_laid_after_the_text_and_the_graph_ends_in_out(stub, tmp_path, monkeypatch):
+    font = _emoji_font()
+    if not font or not Path(font).is_file():
+        pytest.skip("no colour emoji font on this machine")
+    out = tmp_path / "o.mp4"
+    edits.apply_short_overlays(
+        "/in/src.mp4", str(out), start=0.0, end=4.0, kda_bar=True,
+        title=TitleSpec("alpha ME \U0001f60e"),
+    )  # fmt: skip
+    fc = stub[0][stub[0].index("-filter_complex") + 1]
+    png = out.with_name("o.title_emoji.png")
+    if not png.is_file():
+        pytest.skip("this emoji font has no colour glyphs")
+    assert "\U0001f60e" not in out.with_name("o.title.ass").read_text(encoding="utf-8")
+    assert f"movie='{png.as_posix()}'" in fc and fc.endswith("[out]")
+    assert "[ttxt][temoji]overlay=" in fc
+
+
+def test_without_a_colour_emoji_font_the_outlined_glyph_stays(stub, tmp_path, monkeypatch):
+    monkeypatch.setattr("ai_video_editor.short_overlays_wire._emoji_font_path", lambda: None)
+    out = tmp_path / "o.mp4"
+    ok, _ = edits.apply_short_overlays(
+        "/in/src.mp4", str(out), start=0.0, end=4.0, title=TitleSpec("alpha ME \U0001f60e")
+    )
+    assert ok
+    fc = stub[0][stub[0].index("-filter_complex") + 1]
+    assert "\U0001f60e" in out.with_name("o.title.ass").read_text(encoding="utf-8")
+    assert "movie=" not in fc and fc.endswith("[out]")
+
+
+CAP_DOC = (
+    "[Events]\n"
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    "Dialogue: 0,0:00:01.00,0:00:02.00,Pop,,0,0,0,,{\\1c&H004AD8FF&}ALPHA beta\n"
+    "Dialogue: 0,0:00:02.00,0:00:03.00,Pop,,0,0,0,,plain words\n"
+)
+
+
+def test_caption_position_center_and_half_put_events_at_the_vertical_centre():
+    from ai_video_editor.short_overlays_wire import place_captions
+
+    for pos in ("center", 0.5, "0.5"):
+        doc = place_captions(CAP_DOC, pos)
+        lines = [ln for ln in doc.splitlines() if ln.startswith("Dialogue:")]
+        assert all("{\\an5\\pos(360,640)" in ln for ln in lines), pos
+        assert "{\\an5\\pos(360,640)\\1c&H004AD8FF&}ALPHA beta" in doc
+        assert "{\\an5\\pos(360,640)}plain words" in doc
+
+
+def test_caption_position_band_keeps_the_document_and_custom_float_moves_it():
+    from ai_video_editor.short_overlays_wire import place_captions
+
+    assert place_captions(CAP_DOC, "band") == CAP_DOC
+    assert "\\pos(360,384)" in place_captions(CAP_DOC, 0.3)
+    assert "\\an8\\pos(360," in place_captions(CAP_DOC, "top")
+
+
+def test_bad_caption_positions_are_refused():
+    from ai_video_editor.short_overlays_wire import check_caption_position
+
+    for bad in ("middle", 1.5, -0.1, True):
+        with pytest.raises(ValueError):
+            check_caption_position(bad)
+    for good in ("center", "band", "top", 0.0, 1, 0.42, None):
+        check_caption_position(good)
+
+
+def test_shorts_captions_default_to_the_vertical_centre(stub, tmp_path):
+    out = tmp_path / "o.mp4"
+    seg = {"start_seconds": 0.0, "end_seconds": 1.0, "text": "alpha bravo",
+           "words": [{"word": "alpha", "start": 0.0, "end": 0.5},
+                     {"word": "bravo", "start": 0.5, "end": 1.0}]}  # fmt: skip
+    edits.apply_short_overlays(
+        "/in/src.mp4", str(out), start=0.0, end=2.0, kda_bar=True,
+        segments=[seg], caption_style="pop",
+    )  # fmt: skip
+    assert "\\an5\\pos(360,640)" in out.with_suffix(".ass").read_text(encoding="utf-8")
+    edits.apply_short_overlays(
+        "/in/src.mp4", str(out), start=0.0, end=2.0, kda_bar=True,
+        segments=[seg], caption_style="pop", caption_position="band",
+    )  # fmt: skip
+    assert "\\pos(" not in out.with_suffix(".ass").read_text(encoding="utf-8")
+
+
+def test_router_passes_the_emphasis_dict_and_caption_position(
+    client, asset, poll, flags_on, monkeypatch
+):
+    seen: dict = {}
+    monkeypatch.setattr(
+        "ai_video_editor.routers.edits.apply_short_overlays",
+        lambda *a, **kw: seen.update(kw) or (True, None),
+    )
+    body = _payload(asset, title="alpha ME", emphasize={"alpha": "#D81B60", "ME": "gold"},
+                    caption_position=0.45)  # fmt: skip
+    r = client.post("/api/v1/edit/short_overlays", json=body)
+    assert r.status_code == 200
+    poll(client, r.json()["job_id"])
+    assert seen["title"].emphasize == {"alpha": "#D81B60", "ME": "gold"}
+    assert seen["caption_position"] == 0.45
+
+
+def test_router_uses_the_configured_caption_position_and_refuses_a_bad_one(
+    client, asset, poll, flags_on, monkeypatch
+):
+    seen: dict = {}
+    monkeypatch.setattr(
+        "ai_video_editor.routers.edits.apply_short_overlays",
+        lambda *a, **kw: seen.update(kw) or (True, None),
+    )
+    monkeypatch.setattr(settings, "shorts_caption_position", "band")
+    r = client.post("/api/v1/edit/short_overlays", json=_payload(asset, kda_bar=True))
+    poll(client, r.json()["job_id"])
+    assert seen["caption_position"] == "band"
+    r = client.post(
+        "/api/v1/edit/short_overlays", json=_payload(asset, kda_bar=True, caption_position="x")
+    )
+    assert r.status_code == 400

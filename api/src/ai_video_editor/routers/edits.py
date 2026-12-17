@@ -102,7 +102,7 @@ from ..intros import (
 )
 from ..jobs import finish_job
 from ..models import RankResponse
-from ..short_overlays_wire import check_short_overlays
+from ..short_overlays_wire import check_caption_position, check_short_overlays
 from ..title_banner import TitleSpec
 from ..transcript_track import MIXED_TRACK_SQL
 
@@ -175,12 +175,17 @@ class ShortOverlaysRequest(BaseModel):
     end_seconds: float = Field(..., gt=0.0)
     kda_bar: bool = False  # SHORTS_KDA_BAR_ENABLED
     title: str | None = None  # SHORTS_TITLE_BANNER_ENABLED
-    emphasize: list[str] | None = None  # title words in the emphasis colour (any case)
-    emphasis_color: str = "#FFD84A"  # #RRGGBB, e.g. cyan #00E5FF
+    # Title words in the emphasis colour (a list, any case), or word -> colour (a dict),
+    # e.g. {"yunara": "#D81B60", "ME": "gold"}. Colours: a name or #RRGGBB.
+    emphasize: list[str] | dict[str, str] | None = None
+    emphasis_color: str = "#FFD84A"  # a name or #RRGGBB, e.g. cyan #00E5FF
     # Word-timed captions from the transcript in the same pass: "pop" / "karaoke"
     # (CAPTION_ASS_ENABLED). None = no captions.
     caption_style: str | None = None
     caption_emphasis: list[str] | None = None
+    # Where those captions sit: "center" (vertical centre), "band", "top", or 0..1.
+    # None = SHORTS_CAPTION_POSITION (default "center").
+    caption_position: str | float | None = None
 
 
 class FocusRequest(_BaseEditRequest):
@@ -357,7 +362,9 @@ async def short_overlays(req: ShortOverlaysRequest):
     title = (
         TitleSpec(
             text=req.title,
-            emphasize=tuple(req.emphasize or ()),
+            emphasize=dict(req.emphasize)
+            if isinstance(req.emphasize, dict)
+            else tuple(req.emphasize or ()),
             emphasis_color=req.emphasis_color,
         )
         if req.title is not None
@@ -368,6 +375,11 @@ async def short_overlays(req: ShortOverlaysRequest):
         game = (await _load_asset(db, req.asset_id)).get("game")
     finally:
         await db.close()
+    caption_position = (
+        req.caption_position
+        if req.caption_position is not None
+        else settings.shorts_caption_position
+    )
     try:
         check_short_overlays(
             kda_bar=req.kda_bar,
@@ -379,6 +391,7 @@ async def short_overlays(req: ShortOverlaysRequest):
         style = check_ass_style(req.caption_style, HUD_ASPECT, enabled=settings.caption_ass_enabled)
         if style == "line":
             raise ValueError("caption_style here is for speech: 'pop' or 'karaoke'")
+        check_caption_position(caption_position)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     asset, job_id, edit_id, out_path = await _enqueue_edit(req.asset_id, "short_overlays")
@@ -401,6 +414,7 @@ async def short_overlays(req: ShortOverlaysRequest):
             segments=segments,
             caption_style=style,
             caption_emphasis=req.caption_emphasis,
+            caption_position=caption_position,
         )
 
     _track(_run_edit_job(job_id, edit_id, asset, "short_overlays", params, out_path, work))
