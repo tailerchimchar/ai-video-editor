@@ -26,6 +26,10 @@ tags: [moc]
 - [[Side-eye dog]]
 - [[Wasted]]
 
+## Shorts
+- [[Noodlz Shorts preset]]
+- [[Yunara story arc Short - workflow retro (Dec 16-17)]]
+
 ## Superseded
 - [[Early fight start - solo vs team]]
 - [[Opening at 0-50 (superseded)]]
