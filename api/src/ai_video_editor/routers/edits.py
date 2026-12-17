@@ -2,6 +2,7 @@
 
 POST /edit/zoom    — crop+scale on an ROI
 POST /edit/caption — burn transcript text over the clip
+POST /edit/short_overlays — vertical Short with the KDA bar and/or the title banner
 POST /edit/focus   — spotlight: dim except for a soft circle
 
 All three take an asset + sub-range and produce a new .mp4 in
@@ -84,7 +85,14 @@ from ..compile_journal import (
 )
 from ..config import settings
 from ..database import get_db
-from ..edits import apply_caption, apply_focus, apply_zoom, validate_edit_aspect
+from ..edits import (
+    HUD_ASPECT,
+    apply_caption,
+    apply_focus,
+    apply_short_overlays,
+    apply_zoom,
+    validate_edit_aspect,
+)
 from ..feedback import log_event as _log_feedback
 from ..intros import (
     get_default_intro_name,
@@ -94,6 +102,8 @@ from ..intros import (
 )
 from ..jobs import finish_job
 from ..models import RankResponse
+from ..short_overlays_wire import check_caption_position, check_short_overlays
+from ..title_banner import TitleSpec
 from ..transcript_track import MIXED_TRACK_SQL
 
 router = APIRouter(tags=["edit"], prefix="/edit")
@@ -155,6 +165,27 @@ class CaptionRequest(_BaseEditRequest):
     # "top", "center" or a number 0..1 (the card's centre as a fraction of the frame height).
     role: str | None = None
     position: str | float | None = None
+
+
+class ShortOverlaysRequest(BaseModel):
+    """A vertical Short (9:16_hud layout) with the KDA bar and/or the title banner."""
+
+    asset_id: str
+    start_seconds: float = Field(0.0, ge=0.0)
+    end_seconds: float = Field(..., gt=0.0)
+    kda_bar: bool = False  # SHORTS_KDA_BAR_ENABLED
+    title: str | None = None  # SHORTS_TITLE_BANNER_ENABLED
+    # Title words in the emphasis colour (a list, any case), or word -> colour (a dict),
+    # e.g. {"yunara": "#D81B60", "ME": "gold"}. Colours: a name or #RRGGBB.
+    emphasize: list[str] | dict[str, str] | None = None
+    emphasis_color: str = "#FFD84A"  # a name or #RRGGBB, e.g. cyan #00E5FF
+    # Word-timed captions from the transcript in the same pass: "pop" / "karaoke"
+    # (CAPTION_ASS_ENABLED). None = no captions.
+    caption_style: str | None = None
+    caption_emphasis: list[str] | None = None
+    # Where those captions sit: "center" (vertical centre), "band", "top", or 0..1.
+    # None = SHORTS_CAPTION_POSITION (default "center").
+    caption_position: str | float | None = None
 
 
 class FocusRequest(_BaseEditRequest):
@@ -223,6 +254,24 @@ async def _enqueue_edit(asset_id: str, kind: str) -> tuple[dict, str, str, str]:
     return asset, job_id, edit_id, output_path
 
 
+async def _transcript_segments(
+    asset_id: str, start: float, end: float, *, words: bool
+) -> list[dict]:
+    """Transcript segments overlapping [start, end] (with word timings when asked)."""
+    db = await get_db()
+    try:
+        rows = await db.execute_fetchall(
+            f"SELECT start_seconds, end_seconds, text{', words' if words else ''} "
+            f"FROM transcripts WHERE video_id = ? AND {MIXED_TRACK_SQL} "
+            "AND end_seconds >= ? AND start_seconds <= ? "
+            "ORDER BY start_seconds",
+            (asset_id, start, end),
+        )
+        return [_with_parsed_words(dict(r)) for r in rows]
+    finally:
+        await db.close()
+
+
 # --- endpoints ---
 @router.post("/zoom", response_model=RankResponse)
 async def zoom(req: ZoomRequest):
@@ -263,18 +312,9 @@ async def caption(req: CaptionRequest):
 
     # Default: auto-pull transcript segments overlapping the clip window.
     if req.text is None:
-        db = await get_db()
-        try:
-            rows = await db.execute_fetchall(
-                f"SELECT start_seconds, end_seconds, text{', words' if ass_style else ''} "
-                f"FROM transcripts WHERE video_id = ? AND {MIXED_TRACK_SQL} "
-                "AND end_seconds >= ? AND start_seconds <= ? "
-                "ORDER BY start_seconds",
-                (req.asset_id, req.start_seconds, req.end_seconds),
-            )
-            segments = [_with_parsed_words(dict(r)) for r in rows]
-        finally:
-            await db.close()
+        segments = await _transcript_segments(
+            req.asset_id, req.start_seconds, req.end_seconds, words=bool(ass_style)
+        )
     else:
         # Single synthetic segment spanning the whole clip
         segments = [
@@ -310,6 +350,74 @@ async def caption(req: CaptionRequest):
         )
 
     _track(_run_edit_job(job_id, edit_id, asset, "caption", params, out_path, work))
+    return RankResponse(job_id=job_id)
+
+
+@router.post("/short_overlays", response_model=RankResponse)
+async def short_overlays(req: ShortOverlaysRequest):
+    """KDA bar + title banner (+ optional word captions) on the 9:16_hud layout."""
+    if req.end_seconds <= req.start_seconds:
+        raise HTTPException(400, "end_seconds must be greater than start_seconds")
+    _require_aspect(HUD_ASPECT)
+    title = (
+        TitleSpec(
+            text=req.title,
+            emphasize=dict(req.emphasize)
+            if isinstance(req.emphasize, dict)
+            else tuple(req.emphasize or ()),
+            emphasis_color=req.emphasis_color,
+        )
+        if req.title is not None
+        else None
+    )
+    db = await get_db()
+    try:
+        game = (await _load_asset(db, req.asset_id)).get("game")
+    finally:
+        await db.close()
+    caption_position = (
+        req.caption_position
+        if req.caption_position is not None
+        else settings.shorts_caption_position
+    )
+    try:
+        check_short_overlays(
+            kda_bar=req.kda_bar,
+            title=title,
+            game=game,
+            kda_enabled=settings.shorts_kda_bar_enabled,
+            title_enabled=settings.shorts_title_banner_enabled,
+        )
+        style = check_ass_style(req.caption_style, HUD_ASPECT, enabled=settings.caption_ass_enabled)
+        if style == "line":
+            raise ValueError("caption_style here is for speech: 'pop' or 'karaoke'")
+        check_caption_position(caption_position)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    asset, job_id, edit_id, out_path = await _enqueue_edit(req.asset_id, "short_overlays")
+    segments = (
+        await _transcript_segments(req.asset_id, req.start_seconds, req.end_seconds, words=True)
+        if style
+        else []
+    )
+    params = req.model_dump() | {"segment_count": len(segments)}
+
+    def work():
+        return apply_short_overlays(
+            asset["path"],
+            out_path,
+            start=req.start_seconds,
+            end=req.end_seconds,
+            game=asset.get("game"),
+            kda_bar=req.kda_bar,
+            title=title,
+            segments=segments,
+            caption_style=style,
+            caption_emphasis=req.caption_emphasis,
+            caption_position=caption_position,
+        )
+
+    _track(_run_edit_job(job_id, edit_id, asset, "short_overlays", params, out_path, work))
     return RankResponse(job_id=job_id)
 
 

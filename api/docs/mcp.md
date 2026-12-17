@@ -47,6 +47,7 @@ Claude.
 | `search_clips(query, limit?, asset_id?)` | Natural-language clip search across indexed transcripts |
 | `zoom_clip(asset_id, start, end, factor?, roi?, aspect?)` | Crop+scale around an ROI preset or box; renders a new .mp4 |
 | `caption_clip(asset_id, start, end, text?, aspect?)` | Burn captions; defaults to auto-pull from the transcript |
+| `short_overlays_clip(asset_id, start, end, kda_bar?, title?, emphasize?, emphasis_color?, caption_style?, caption_emphasis?, caption_position?)` | Vertical Short with the big top-centre KDA bar and/or a fixed title banner (flags `SHORTS_KDA_BAR_ENABLED`, `SHORTS_TITLE_BANNER_ENABLED`) |
 | `focus_clip(asset_id, start, end, x, y, radius, dim?, aspect?)` | Spotlight: dim the frame, keep a soft circle highlighted |
 | `compile_highlights(asset_id, aspect?, order?, limit?, fade_seconds?, music_path?, music_volume?)` | Stitch kept rankings into one polished reel: per-clip auto-captions + fades + optional music mix |
 | `list_compilations(asset_id?, limit?)` | Find existing `compilation_id`s to iterate on |

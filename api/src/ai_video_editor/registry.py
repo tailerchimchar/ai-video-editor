@@ -29,6 +29,7 @@ EffectKind = Literal[
     "music",
     "card_text",
     "card_logo",
+    "short_overlays",
 ]
 Scope = Literal["clip", "compilation", "short"]
 
@@ -95,6 +96,14 @@ class CardLogoParams(_Params):
     name: str
     preset: str | None = None
     duration: float = 2.5
+
+
+class ShortOverlaysParams(_Params):
+    kda_bar: bool = False
+    title: str | None = None
+    emphasize: list[str] | dict[str, str] | None = None
+    emphasis_color: str | None = None
+    caption_position: str | float | None = None
 
 
 class EffectSpec(BaseModel):
@@ -202,6 +211,20 @@ REGISTRY: dict[EffectKind, EffectSpec] = _specs(
         mcp_tool="create_intro",
         description="Logo intro card (Noodlz preset).",
         also_tools=("set_default_intro", "update_intro"),
+    ),
+    EffectSpec(
+        kind="short_overlays",
+        params_model=ShortOverlaysParams,
+        scope="clip",
+        mcp_tool="short_overlays_clip",
+        description=(
+            "Vertical Short overlays on the 9:16_hud layout: `kda_bar` = League's live score "
+            "strip big at the top centre; `title` = a banner fixed at the top for the whole "
+            "clip, `emphasize` words in `emphasis_color` (default gold) or word -> colour; "
+            "a trailing emoji is drawn in full colour. Word captions sit at "
+            "`caption_position` (default center). Flags "
+            "SHORTS_KDA_BAR_ENABLED / SHORTS_TITLE_BANNER_ENABLED, both default off."
+        ),
     ),
 )
 
@@ -417,6 +440,7 @@ _CLIP_KINDS: tuple[EffectKind, ...] = (
     "caption",
     "caption_video",
     "beat_flash",
+    "short_overlays",
 )
 _SOUND_KINDS: tuple[EffectKind, ...] = ("sfx", "music")
 _CARD_KINDS: tuple[EffectKind, ...] = ("card_text", "card_logo")

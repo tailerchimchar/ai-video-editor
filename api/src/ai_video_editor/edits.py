@@ -149,6 +149,9 @@ def build_hud_aspect_filter_complex(
     *,
     game: str | None = None,
     caption_vf: str = "",
+    kda_bar: bool = False,
+    title_vf: str = "",
+    title_out: str = "",
 ) -> str:
     """Chain zoom/focus → `cropped_hud_9x16` → optional caption drawtext.
 
@@ -164,26 +167,43 @@ def build_hud_aspect_filter_complex(
 
     Empty / ``"null"`` for either side skips that stage. Entry is still
     driven from input 0; exit label is ``[out]``.
+
+    Shorts overlays (both default off, so the graph is unchanged without them):
+    ``kda_bar`` swaps the small top-right scoreline for the big top-centre KDA bar,
+    cropped live from the untouched source; ``title_vf`` (an ``ass=`` filter) burns
+    the title banner last, on the composed frame.
     """
-    hud = cropped_hud_9x16(game=game)
+    hud = cropped_hud_9x16(game=game, scoreline=not kda_bar)
     if effect_vf and effect_vf != "null":
         # Apply the effect once, then feed that stream into the HUD graph
         # (which otherwise starts at [0:v]).
         graph = f"[0:v]{effect_vf}[fx];" + hud.replace("[0:v]", "[fx]", 1)
     else:
         graph = hud
+    if kda_bar:
+        from .kda_bar import kda_bar_graph
+
+        # The bar crops the raw source (not the zoomed/focused one): it is the HUD.
+        graph = "[0:v]split=2[hudsrc][kdasrc];" + graph.replace("[0:v]", "[hudsrc]", 1)
+        graph = graph[: -len("[out]")] + "[kdabase];" + kda_bar_graph("kdasrc", "kdabase", "out")
     if caption_vf and caption_vf != "null":
         if not graph.endswith("[out]"):
             raise ValueError("HUD graph must end with [out] before caption")
         # Relabel layout exit, then burn captions on the composed frame.
         graph = graph[: -len("[out]")] + "[hud]"
         graph = f"{graph};[hud]{caption_vf}[out]"
+    if title_vf and title_vf != "null":
+        graph = graph[: -len("[out]")] + "[pretitle]"
+        # title_out: the title step already ends in its own label (colour emoji overlay)
+        graph = f"{graph};[pretitle]{title_vf}" + ("" if title_out else "[out]")
     return graph
 
 
 def cropped_hud_9x16(
     zoom_out: float | None = None,
     game: str | None = None,
+    *,
+    scoreline: bool = True,
 ) -> str:
     """9:16 layout that trades a tighter play area for OVERLAID HUD.
 
@@ -199,7 +219,7 @@ def cropped_hud_9x16(
     resolved = _hud_game(game)
     if resolved == "valorant":
         return _cropped_hud_valorant(zoom_out)
-    return _cropped_hud_lol(zoom_out)
+    return _cropped_hud_lol(zoom_out, scoreline=scoreline)
 
 
 def _hud_game(game: str | None) -> str:
@@ -238,13 +258,29 @@ def lol_scoreline_overlay_rect(
     return (x, y, _HUD_SCORELINE_WIDTH_PX, _HUD_SCORELINE_HEIGHT_PX)
 
 
-def _cropped_hud_lol(zoom_out: float | None) -> str:
-    """LoL variant — scoreline top-right + minimap bottom-right."""
+def _cropped_hud_lol(zoom_out: float | None, *, scoreline: bool = True) -> str:
+    """LoL variant — scoreline top-right + minimap bottom-right.
+
+    ``scoreline=False`` leaves the top-right scoreline out (the KDA bar replaces it).
+    """
     from .config import settings
 
     factor = float(zoom_out) if zoom_out is not None else float(settings.shorts_zoom_out)
     crop_w = f"ih*9/16*{factor:.4f}"
     _, scoreline_y, _, _ = lol_scoreline_overlay_rect(factor)
+    if not scoreline:
+        return (
+            "[0:v]split=3[main][blur_src][mm];"
+            f"[main]crop={crop_w}:ih:(iw-{crop_w})/2:0,"
+            "scale=720:-2:flags=lanczos,setsar=1[fg];"
+            "[blur_src]scale=720:1280:force_original_aspect_ratio=increase:"
+            "flags=lanczos,crop=720:1280,boxblur=luma_radius=25:luma_power=2,"
+            "setsar=1[bg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2[main_composed];"
+            "[mm]crop=ih*0.22:ih*0.22:iw-ih*0.23:ih*0.77,"
+            "scale=240:240:flags=lanczos,setsar=1[mms];"
+            "[main_composed][mms]overlay=W-w-16:H-h-40[out]"
+        )
     return (
         "[0:v]split=4[main][blur_src][sl][mm];"
         f"[main]crop={crop_w}:ih:(iw-{crop_w})/2:0,"
@@ -774,9 +810,19 @@ def _apply_with_hud(
     effect_vf: str,
     game: str | None,
     caption_vf: str = "",
+    kda_bar: bool = False,
+    title_vf: str = "",
+    title_out: str = "",
 ) -> tuple[bool, str | None]:
     """Run zoom/focus → `cropped_hud_9x16` → optional caption via `-filter_complex`."""
-    fc = build_hud_aspect_filter_complex(effect_vf, game=game, caption_vf=caption_vf)
+    fc = build_hud_aspect_filter_complex(
+        effect_vf,
+        game=game,
+        caption_vf=caption_vf,
+        kda_bar=kda_bar,
+        title_vf=title_vf,
+        title_out=title_out,
+    )
     cmd = [
         settings.ffmpeg_path,
         "-y",
@@ -904,6 +950,64 @@ def apply_caption(
         out_path,
     ]
     return _run_ffmpeg(cmd)
+
+
+def apply_short_overlays(
+    asset_path: str,
+    out_path: str,
+    *,
+    start: float,
+    end: float,
+    game: str | None = None,
+    kda_bar: bool = False,
+    title=None,
+    segments: list[dict] | None = None,
+    caption_style: str | None = None,
+    caption_emphasis: list[str] | None = None,
+    caption_position: object = "center",
+) -> tuple[bool, str | None]:
+    """A vertical Short (the 9:16_hud layout) with the Shorts overlays in one pass.
+
+    `kda_bar`: the League score strip, live-cropped, big at the top centre.
+    `title` (a `title_banner.TitleSpec`): a banner fixed at the top for the whole clip.
+    `caption_style` ("pop" / "karaoke") burns the word-timed `segments` in the middle in
+    the same pass, at `caption_position` ("center" by default, "band", "top" or 0..1).
+    The caller checks the flags (`short_overlays_wire.check_short_overlays`).
+    """
+    caption_vf = ""
+    if caption_style and segments:
+        from .short_overlays_wire import shorts_caption_vf
+
+        caption_vf = shorts_caption_vf(
+            segments,
+            preset=caption_style,
+            clip_start=start,
+            out_path=out_path,
+            emphasis=caption_emphasis,
+            position=caption_position,
+        )
+    title_vf = ""
+    title_out = ""
+    if title is not None:
+        from .short_overlays_wire import title_banner, title_chain
+
+        ass_vf, slot = title_banner(
+            title, duration=max(0.0, end - start), out_path=out_path, kda_bar=kda_bar
+        )
+        title_vf = title_chain(ass_vf, slot)
+        title_out = "[out]" if slot is not None else ""
+    return _apply_with_hud(
+        asset_path,
+        out_path,
+        start=start,
+        end=end,
+        effect_vf="null",
+        game=game,
+        caption_vf=caption_vf,
+        kda_bar=kda_bar,
+        title_vf=title_vf,
+        title_out=title_out,
+    )
 
 
 def focus_filter(x_frac: float, y_frac: float, r_frac: float, dim: float) -> str:

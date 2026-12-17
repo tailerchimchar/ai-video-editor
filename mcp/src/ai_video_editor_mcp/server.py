@@ -333,6 +333,52 @@ def caption_clip(
 
 
 @mcp.tool()
+def short_overlays_clip(
+    asset_id: str,
+    start_seconds: float,
+    end_seconds: float,
+    kda_bar: bool = False,
+    title: str | None = None,
+    emphasize: list[str] | dict[str, str] | None = None,
+    emphasis_color: str | None = None,
+    caption_style: str | None = None,
+    caption_emphasis: list[str] | None = None,
+    caption_position: str | float | None = None,
+) -> dict:
+    """Render a vertical Short (the '9:16_hud' layout) with the Shorts overlays.
+
+    `kda_bar`: League's own score strip (team kills vs enemy kills, K/D/A, CS, game
+    clock), cropped live from the footage and shown big at the top centre (replaces
+    the small top-right scoreline). Needs SHORTS_KDA_BAR_ENABLED. League only.
+    `title`: a banner fixed at the top for the whole clip, big bold outlined text;
+    `emphasize` lists words drawn in `emphasis_color` (default gold '#FFD84A'), or maps
+    each word to its own colour, e.g. {'yunara': '#D81B60', 'ME': 'gold'}. Colours are
+    names ('gold', 'cyan', 'pink', 'crimson', ...) or '#RRGGBB'. An emoji at the end of
+    the title is drawn as a full-colour image. Needs SHORTS_TITLE_BANNER_ENABLED.
+    Example: title='nerf it? nerf ME', emphasize=['ME'].
+    `caption_style` 'pop' / 'karaoke' burns the transcript's word-timed captions in
+    the same pass (CAPTION_ASS_ENABLED), at `caption_position`: 'center' (vertical
+    centre, the default), 'band', 'top', or a number 0..1. The server also needs
+    HUD_ASPECT_ENABLED; a flag that is off answers 400."""
+    payload: dict = {
+        "asset_id": asset_id,
+        "start_seconds": start_seconds,
+        "end_seconds": end_seconds,
+        "kda_bar": kda_bar,
+    }
+    optional = {
+        "title": title,
+        "emphasize": emphasize,
+        "emphasis_color": emphasis_color,
+        "caption_style": caption_style,
+        "caption_emphasis": caption_emphasis,
+        "caption_position": caption_position,
+    }
+    payload |= {k: v for k, v in optional.items() if v}
+    return _edit("short_overlays", payload)
+
+
+@mcp.tool()
 def focus_clip(
     asset_id: str,
     start_seconds: float,

@@ -625,3 +625,20 @@ def test_caption_clip_forwards_role_and_position_only_when_given():
     assert seen[0]["role"] == "title" and seen[0]["position"] == 0.2
     assert "role" not in seen[1] and seen[1]["position"] == "top"
     assert "role" not in seen[2] and "position" not in seen[2]
+
+
+def test_short_overlays_clip_forwards_only_what_was_given():
+    seen: list[tuple[str, dict]] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append((kind, payload)) or {}):
+        server.short_overlays_clip("a1", 0.0, 5.0, kda_bar=True)
+        server.short_overlays_clip(
+            "a1", 0.0, 5.0, title="alpha ME", emphasize=["ME"], emphasis_color="#00E5FF",
+            caption_style="pop",
+        )  # fmt: skip
+    kind, first = seen[0]
+    assert kind == "short_overlays" and first["kda_bar"] is True
+    assert "title" not in first and "emphasize" not in first and "caption_style" not in first
+    second = seen[1][1]
+    assert second["title"] == "alpha ME" and second["emphasize"] == ["ME"]
+    assert second["emphasis_color"] == "#00E5FF" and second["caption_style"] == "pop"
+    assert second["kda_bar"] is False

@@ -508,6 +508,16 @@ class Settings(BaseSettings):
     caption_ass_enabled: bool = False
     text_cards_enabled: bool = False
 
+    # Shorts overlays on the 9:16_hud layout (POST /edit/short_overlays, MCP
+    # short_overlays_clip). KDA bar: League's score strip, live-cropped and big at the
+    # top centre (replaces the small top-right scoreline). Title banner: fixed text at
+    # the top for the whole Short, chosen words in an emphasis colour. Both default off.
+    shorts_kda_bar_enabled: bool = False
+    shorts_title_banner_enabled: bool = False
+    # Where the word-timed captions of short_overlays sit: "center" (vertical centre,
+    # ~50% height), "band" (the caption band), "top", or a number 0..1.
+    shorts_caption_position: str = "center"
+
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.
     intensity_kill_weight: float = 0.15
