@@ -20,6 +20,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from ..caption_ass_wire import check_ass_style, check_card_options, with_card_defaults
 from ..compile import (
     add_caption_segment as spec_add_caption_segment,
 )
@@ -144,6 +145,16 @@ class ZoomRequest(_BaseEditRequest):
 
 class CaptionRequest(_BaseEditRequest):
     text: str | None = None  # override; defaults to the transcript window
+    # None/"default" = the legacy drawtext captions; "pop" / "karaoke" = word-by-word
+    # ASS captions for speech; "line" = whole-line ASS cards for hand-written text
+    # (vertical aspects only; needs CAPTION_ASS_ENABLED).
+    style: str | None = None
+    # Words to render gold and larger in the ASS styles (any case, punctuation ignored).
+    emphasis: list[str] | None = None
+    # Style "line" only: role "title" = a big all-gold end card; position = "band" (default),
+    # "top", "center" or a number 0..1 (the card's centre as a fraction of the frame height).
+    role: str | None = None
+    position: str | float | None = None
 
 
 class FocusRequest(_BaseEditRequest):
@@ -151,6 +162,13 @@ class FocusRequest(_BaseEditRequest):
     y: float = Field(0.5, ge=0.0, le=1.0)
     radius: float = Field(0.2, gt=0.0, le=1.0)  # x min(w, h)
     dim: float = Field(0.3, ge=0.0, le=1.0)  # outside-circle brightness
+
+
+def _with_parsed_words(seg: dict) -> dict:
+    """`words` comes back from SQLite as JSON text; hand the renderer a list."""
+    if "words" in seg:
+        seg["words"] = json.loads(seg["words"]) if seg["words"] else []
+    return seg
 
 
 # --- core job wrapper ---
@@ -236,6 +254,11 @@ async def caption(req: CaptionRequest):
     if req.end_seconds <= req.start_seconds:
         raise HTTPException(400, "end_seconds must be greater than start_seconds")
     _require_aspect(req.aspect)
+    try:
+        ass_style = check_ass_style(req.style, req.aspect, enabled=settings.caption_ass_enabled)
+        check_card_options(req.style, role=req.role, position=req.position)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     asset, job_id, edit_id, out_path = await _enqueue_edit(req.asset_id, "caption")
 
     # Default: auto-pull transcript segments overlapping the clip window.
@@ -243,13 +266,13 @@ async def caption(req: CaptionRequest):
         db = await get_db()
         try:
             rows = await db.execute_fetchall(
-                f"SELECT start_seconds, end_seconds, text FROM transcripts "
-                f"WHERE video_id = ? AND {MIXED_TRACK_SQL} "
+                f"SELECT start_seconds, end_seconds, text{', words' if ass_style else ''} "
+                f"FROM transcripts WHERE video_id = ? AND {MIXED_TRACK_SQL} "
                 "AND end_seconds >= ? AND start_seconds <= ? "
                 "ORDER BY start_seconds",
                 (req.asset_id, req.start_seconds, req.end_seconds),
             )
-            segments = [dict(r) for r in rows]
+            segments = [_with_parsed_words(dict(r)) for r in rows]
         finally:
             await db.close()
     else:
@@ -263,6 +286,13 @@ async def caption(req: CaptionRequest):
         ]
 
     params = req.model_dump() | {"segment_count": len(segments)}
+    if req.style is None:
+        params.pop("style")  # stored params stay exactly as before for legacy calls
+        params.pop("emphasis")
+        params.pop("role")
+        params.pop("position")
+    else:
+        segments = with_card_defaults(segments, role=req.role, position=req.position)
     cap_scale = settings.caption_fontsize_scale_enabled
 
     def work():
@@ -275,6 +305,8 @@ async def caption(req: CaptionRequest):
             aspect=req.aspect,
             game=asset.get("game"),
             scale_enabled=cap_scale,
+            ass_style=ass_style,
+            ass_emphasis=req.emphasis,
         )
 
     _track(_run_edit_job(job_id, edit_id, asset, "caption", params, out_path, work))

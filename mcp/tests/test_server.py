@@ -596,3 +596,32 @@ def test_story_polish_returns_the_422_text():
     with _patch_client(handler):
         out = server.story_polish("joined_x", [{"op": "duck", "at_s": 1, "until_s": 2}])
     assert out["status"] == "failed" and "stems" in out["error"]
+
+
+def test_caption_clip_forwards_style_only_when_given():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {"ok": 1}):
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="pop")
+    assert "style" not in seen[0]
+    assert seen[1]["style"] == "pop" and seen[1]["aspect"] == "9:16"
+
+
+def test_caption_clip_forwards_line_style_and_emphasis():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {"ok": 1}):
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="line", emphasis=["victory"])
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
+    assert seen[0]["style"] == "line" and seen[0]["emphasis"] == ["victory"]
+    assert "emphasis" not in seen[1]
+
+
+def test_caption_clip_forwards_role_and_position_only_when_given():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {"ok": 1}):
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="line", role="title", position=0.2)
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16", style="line", position="top")
+        server.caption_clip("a1", 0.0, 5.0, aspect="9:16")
+    assert seen[0]["role"] == "title" and seen[0]["position"] == 0.2
+    assert "role" not in seen[1] and seen[1]["position"] == "top"
+    assert "role" not in seen[2] and "position" not in seen[2]
