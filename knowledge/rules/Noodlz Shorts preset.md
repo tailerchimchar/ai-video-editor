@@ -1,0 +1,53 @@
+---
+tags: [rule, shorts, preset]
+status: active
+taught: 2026-12-17
+---
+# Noodlz Shorts preset
+
+Owner rules from the Yunara story arc Short, Dec 16-17. Retro: [[Yunara story arc Short - workflow retro (Dec 16-17)]].
+
+## Picture and cuts
+- **No random punch-in zooms** (they give him a headache).
+- **Enough lead-in before fights** (2-3s earlier) so big plays like a flash have context.
+- **Never insert freeze frames** (a 0.45s freeze read as a stutter).
+- No KDA overlay (KDA already shows top right) and no setup text captions (look distracting and AI-made).
+- Cut sound bites that land on nothing ("whoops"). Let the visual land before a reaction line ("I'm chunked": show the HP drop first).
+- A clip never ends before the kill/death lands; [[Kills you assist keep their payoff]] applies to Shorts too.
+- Keep all of his kills if he asks for them; ask before cutting any.
+
+## Length
+- He picked the ~90-110s version over the sub-60s one. Final was 1:49.
+- Caveat: a Short over 1 minute with a Content ID claim (e.g. Nintendo's Coconut Mall) can be blocked worldwide. He accepted that risk; flag it before ship.
+
+## Audio mix
+- Music (Coconut Mall) loud, as ambiance. Game audio soft, as a background bed. His mic, his clicks and the edit's sound effects are the main attraction, but clicks must stay audible.
+- Music ducks under his voice and meme sounds.
+- v8/v10 balance: after v7 overdid it, music down ~5% and game/clicks up ~20%. Use this as the starting point.
+
+## Sound effects
+- First death: Roblox oof. Later death (right before the side-eye dog): FAAAH.
+- Ka-ching on the **first 5 kills only**; it gets repetitive after that. For timing see [[Kill and death sounds on the HUD change]].
+- Reaction flash: Anime Wow (Viewer's pick from MyInstants trending).
+- Vine boom with the side-eye dog. **No vine boom on the Nexus explosion.**
+- **One sound per beat, never stacked.**
+- Verify kill ownership in the kill feed before adding a ka-ching or calling something his kill.
+- Copyrighted game music and real meme sounds are allowed until monetization; log them as uncleared.
+
+## Voice and language
+- **Don't censor his own swearing** (no bleep, no mute).
+- Teammate voice lines stay muted unless he asks to keep one.
+- His live in-game mic is fine; no separate voiceover to start.
+
+## Captions
+- TikTok-style captions **must use the repo's caption code** (ASS "pop" style, PRs #53/#55/#54; flags `CAPTION_ASS_ENABLED`, `TEXT_CARDS_ENABLED`), word-timed to the faster-whisper transcription. Don't place them by hand.
+- Font: point the caption code at Anton if it falls back to a plain font.
+- Captions only on his own words, never teammates'.
+- If the transcription disagrees with the wording he remembers, confirm with him.
+
+## Side-eye dog
+- File: `assets/stickers/side_eye_dog.png` (PR #56). See [[Side-eye dog]].
+- ~55% opacity (40% was too faint), ~1.4s, with a vine boom, right after the caption it reacts to.
+
+## Copy
+- No spoilers (scores, LP, surrender), no hashtags, no quoting other players.
