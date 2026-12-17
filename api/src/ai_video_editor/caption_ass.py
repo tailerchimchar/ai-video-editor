@@ -4,6 +4,8 @@ Presets, picked by name:
 
 - `pop`: speech captions. The spoken word turns gold and pops to ~115%.
 - `karaoke`: speech captions. A gold sweep runs across each word as it is said.
+- `line`: hand-written text cards, NOT speech. The whole line shows with one pop-in
+  (see `caption_line.build_line_ass`); it is never chunked into word pops.
 
 Word groups end at sentence and clause punctuation (and at 3 words, or a long pause when
 a transcript has none). Emphasised words, given as data (a set of words or a per-word
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 from .ass_core import AssEvent, AssStyle, ass_color, escape_text, render_ass
 
 WORD_PRESETS = ("pop", "karaoke")
-PRESETS = WORD_PRESETS
+PRESETS = (*WORD_PRESETS, "line")
 
 REF_W, REF_H = 720, 1280  # the HUD frame every constant below is measured in
 MINIMAP_SIZE = 240  # cropped_hud_9x16: scale=240:240, overlay=W-w-16:H-h-40
@@ -72,6 +74,10 @@ class CaptionLook:
     box: bool = False  # True: a translucent box behind the text instead of an outline
     box_alpha: float = 0.45  # 0 opaque .. 1 invisible
     box_pad: float = 12.0
+    title_size: int = 180  # the "title" role (end cards), at the 1280-high reference frame
+    title_pop_from: int = 60  # a title grows from this percent...
+    title_pop_to: int = 135  # ...past full size to this one...
+    title_pop_ms: int = 160  # ...in this long, then settles to 100
 
 
 def hud_safe_band(zoom_out: float | None = None) -> SafeBand:
@@ -347,8 +353,10 @@ def build_caption_ass(
     `clip_start` is the source time at which the output clip begins, so event times come
     out relative to the clip, like `edits.caption_filters`. `emphasis` is a set of words
     (any case, punctuation ignored) to render gold and larger; a word dict can also carry
-    `"emphasis": True`.
+    `"emphasis": True`. Hand-written cards use `caption_line.build_line_ass` instead.
     """
+    if preset == "line":
+        raise ValueError("preset 'line' is for hand-written cards: use build_line_ass, not words")
     if preset not in WORD_PRESETS:
         raise ValueError(f"unknown caption preset {preset!r}; expected one of {PRESETS}")
     look = look or CaptionLook()
