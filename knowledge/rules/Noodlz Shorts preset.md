@@ -33,6 +33,8 @@ Owner rules from the Yunara story arc Short, Dec 16-17. Retro: [[Yunara story ar
 - **One sound per beat, never stacked.**
 - Verify kill ownership in the kill feed before adding a ka-ching or calling something his kill.
 - Copyrighted game music and real meme sounds are allowed until monetization; log them as uncleared.
+- **TikTok is stricter than YouTube** (2026-12-18, Yunara Short): TikTok Studio's music check flagged Coconut Mall for the whole video. "Replace music" drops the *entire* original audio (his mic too); "Remove music" tries to strip only the music. The owner posted as-is and accepted the risk of a later mute. Next time, keep a **no-music render (mic + game + SFX stems)** with every TikTok version, so a cleared track can be swapped in without losing his voice.
+- TikTok caption: the hook line plus 3 hashtags (`#leagueoflegends #<champion> #adc`). Hashtags are OK on TikTok only; YouTube copy stays hashtag-free.
 
 ## Voice and language
 - **Don't censor his own swearing** (no bleep, no mute).
