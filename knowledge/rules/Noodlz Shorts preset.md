@@ -39,7 +39,12 @@ Owner rules from the Yunara story arc Short, Dec 16-17. Retro: [[Yunara story ar
 - Teammate voice lines stay muted unless he asks to keep one.
 - His live in-game mic is fine; no separate voiceover to start.
 
+## Title banner
+- The top title banner shows for the **first ~4s only** (owner said 3-5s), then it's gone. (2026-12-18, v12 of the Yunara Short.)
+
 ## Captions
+- **Fewer is better: caption only the one key line of the Short.** On the Yunara Short he kept just "all good, all good, he flashed" and dropped every other caption ("fuck", "I'm chunked", "you can press / your end here"). Ask which line before rendering. (2026-12-18)
+- Render captions and the title as separate toggles so a later "remove it" doesn't mean patching burned-in text; keep the clean (no-text) render with every version.
 - TikTok-style captions **must use the repo's caption code** (ASS "pop" style, PRs #53/#55/#54; flags `CAPTION_ASS_ENABLED`, `TEXT_CARDS_ENABLED`), word-timed to the faster-whisper transcription. Don't place them by hand.
 - Font: point the caption code at Anton if it falls back to a plain font.
 - Captions only on his own words, never teammates'.
