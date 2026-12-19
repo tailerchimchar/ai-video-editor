@@ -107,6 +107,11 @@ class Settings(BaseSettings):
     # Owner mic tracks record very quiet (~-70 dB mean vs a -24 dB game mix);
     # single-pass loudnorm per chapter brings the mic up before the mix.
     story_mic_loudnorm: bool = True
+    # OBS three-track recordings (track 1 game + mic, track 2 game only,
+    # track 3 mic only): mixing the mic over track 1 plays the voice twice.
+    # On, the story mixes the mic over the game-only track 2 when the source
+    # has 3+ audio tracks; off (default) keeps track 1.
+    story_clean_game_audio: bool = False
     story_card_seconds: float = 2.5
     # Digest voice paraphrase (grokbot/voice.py): one short Haiku call per
     # digest clip with transcript speech; counted in the dollar ledger.
