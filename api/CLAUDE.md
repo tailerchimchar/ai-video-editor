@@ -99,6 +99,13 @@ Rules:
 - **Raw VODs never upload automatically.** A VOD goes up only when the owner
   asks (`upload_vod_to_cloud` MCP tool → `POST /assets/{id}/cloud`). No bulk
   sync of recordings.
+- **The upload label carries the recorder's events** (`<key>.meta.json`,
+  `events`: `counts` per type and `items` with `t_s` seconds into the file,
+  from Outplayed's log via `overwolf_log.events_for_video`; any game, no
+  identities). The log lives only on the recording machine and rotates after
+  about two weeks, so a Valorant VOD's kill / death / clutch times reach the
+  other machines this way. A re-upload after the log rotated keeps the events
+  the earlier label had. `events` is null for a recording the log never held.
 - **Every other stage publishes itself** (owner 2026-12-03): `story-join`, the
   narration export and `story-polish` push their output to `videos/` when they
   finish (`VIDEO_AUTO_PUBLISH`, `--no-publish` to skip) and write the stage

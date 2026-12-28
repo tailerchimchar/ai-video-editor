@@ -1345,7 +1345,12 @@ def list_cloud_vods() -> dict:
     matching local `asset_id` (null if that recording isn't indexed here)
     and a `label` (champion, K/D/A, result, length, date; from the
     `<key>.meta.json` sidecar written at upload, null for older uploads
-    until they are re-uploaded once). Also returns `used_bytes` (all cloud buckets) and `budget_gb`,
+    until they are re-uploaded once). `label.events`, when not null, holds the
+    recorder's own events for that file (any game, Valorant included):
+    `counts` per type (kill, death, assist, headshot, clutch, victory, spike_*)
+    and `items` as `{type, t_s, data}` with `t_s` = seconds into the recording.
+    Cut on those times instead of searching frames for kills.
+    Also returns `used_bytes` (all cloud buckets) and `budget_gb`,
     so you can tell the user how much room is left."""
     with _client() as c:
         return c.get(f"{API}/cloud/vods").json()

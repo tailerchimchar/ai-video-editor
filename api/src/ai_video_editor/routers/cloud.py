@@ -23,6 +23,7 @@ from ..database import get_db
 from ..jobs import finish_job
 from ..league.riot_timeline import cache_dir_for
 from ..models import RankResponse
+from ..overwolf_log import events_for_video, game_for_video
 from ..thumbnail import safe_extract_asset_thumbnail
 
 router = APIRouter(tags=["cloud"])
@@ -61,10 +62,26 @@ _log = logging.getLogger(__name__)
 
 
 def _write_label(s3, bucket: str, key: str, asset: dict) -> dict | None:
-    """The `<key>.meta.json` sidecar; never fails the upload. Returns the label written."""
+    """The `<key>.meta.json` sidecar; never fails the upload. Returns the label written.
+
+    The recorder's events (kill / death / clutch times) exist only in a log on
+    the recording machine that rotates after about two weeks, so they ride in
+    the label. A re-upload after the log has rotated keeps the events the
+    earlier label carried."""
     try:
-        label = storage.vod_label(asset, riot_dir=cache_dir_for(str(asset.get("id"))))
-        storage.put_json(s3, bucket, storage.meta_key(key), label)
+        sidecar = storage.meta_key(key)
+        path = asset.get("path")
+        events = storage.events_block(
+            events_for_video(path) if path else None,
+            title=game_for_video(path) if path else None,
+        )
+        if events is None:
+            with contextlib.suppress(Exception):  # a failed read must not cost the label
+                events = (storage.get_json(s3, bucket, sidecar) or {}).get("events")
+        label = storage.vod_label(
+            asset, riot_dir=cache_dir_for(str(asset.get("id"))), events=events
+        )
+        storage.put_json(s3, bucket, sidecar, label)
         return label
     except Exception as exc:  # the VOD is up; a missing label is a warning, not a failure
         _log.warning("cloud label for %s not written: %s", key, exc)

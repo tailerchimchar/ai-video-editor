@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -112,11 +113,46 @@ def _owner_from_match(match: dict, puuid: str | None) -> dict | None:
     return None
 
 
-def vod_label(asset: dict, *, riot_dir: Path | None = None) -> dict:
+def events_block(events: Iterable[dict] | None, *, title: str | None) -> dict | None:
+    """The recorder's own events for one recording, ready for the label:
+    `counts` per type and `items` in video order (`t_s` = seconds from the
+    start of the file). `events` is what `overwolf_log.events_for_video`
+    returns; None or empty gives None. `title` is the game the recorder filed
+    the video under ("Valorant"). Holds no player identity."""
+    items = sorted(
+        (
+            {
+                "type": str(e["type"]),
+                "t_s": round(e["time_ms_in_video"] / 1000, 1),
+                "data": str(e.get("data", "")),
+            }
+            for e in events or ()
+        ),
+        key=lambda e: e["t_s"],
+    )
+    if not items:
+        return None
+    counts: dict[str, int] = {}
+    for e in items:
+        counts[e["type"]] = counts.get(e["type"], 0) + 1
+    return {"source": "outplayed_log", "title": title, "counts": counts, "items": items}
+
+
+def _events_head(block: dict, fallback: str) -> str:
+    """`Valorant 31/20/5 WIN`; the result only when the log saw a victory
+    (no victory event is not proof of a loss)."""
+    c = block.get("counts") or {}
+    head = f"{block.get('title') or fallback} {c.get('kill', 0)}/{c.get('death', 0)}"
+    head += f"/{c.get('assist', 0)}"
+    return head + (" WIN" if c.get("victory") else "")
+
+
+def vod_label(asset: dict, *, riot_dir: Path | None = None, events: dict | None = None) -> dict:
     """What the cloud copy is, in plain fields: the recording (asset id, file,
     session folder, local start time, length) plus, when the Riot cache for
     the asset exists, the game (champion, K/D/A, result, match id, patch,
-    queue, sync offset). Never includes a puuid or Riot ID. `label` is the
+    queue, sync offset), plus `events` (an `events_block`, any game) when the
+    recorder logged them. Never includes a puuid or Riot ID. `label` is the
     one-line summary shown in listings."""
     name = str(asset.get("filename") or Path(str(asset.get("path", ""))).name)
     dur = asset.get("duration_seconds")
@@ -152,12 +188,15 @@ def vod_label(asset: dict, *, riot_dir: Path | None = None) -> dict:
         except (OSError, ValueError):
             game = None
     out["game"] = game
+    out["events"] = events
     date = (out["recorded_at"] or "")[:10]
     mins = f"{out['duration_s'] / 60:.0f} min" if out["duration_s"] else ""
     if game and game.get("champion"):
         result = "WIN" if game.get("win") else "LOSS"
         kda = f"{game.get('kills')}/{game.get('deaths')}/{game.get('assists')}"
         head = f"{game['champion']} {kda} {result}"
+    elif events:
+        head = _events_head(events, name)
     else:
         head = name
     out["label"] = " \u00b7 ".join(x for x in (head, mins, date) if x)
