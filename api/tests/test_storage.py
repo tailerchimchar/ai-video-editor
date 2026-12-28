@@ -126,6 +126,52 @@ def test_vod_label_with_riot_cache_names_the_game_without_ids(tmp_path: Path):
     assert "ME-PUUID" not in dumped and "name#tag" not in dumped
 
 
+def _log_events() -> list[dict]:
+    return [
+        {"type": "kill", "time_ms_in_video": 61500, "data": "1"},
+        {"type": "headshot", "time_ms_in_video": 61500, "data": "1"},
+        {"type": "death", "time_ms_in_video": 90040, "data": "1"},
+        {"type": "kill", "time_ms_in_video": 30000, "data": "2"},
+        {"type": "assist", "time_ms_in_video": 120000, "data": "1"},
+        {"type": "victory", "time_ms_in_video": 2000000, "data": ""},
+    ]
+
+
+def test_events_block_counts_and_sorts_by_time():
+    block = storage.events_block(_log_events(), title="Valorant")
+    assert block["source"] == "outplayed_log"
+    assert block["title"] == "Valorant"
+    assert block["counts"] == {"kill": 2, "headshot": 1, "death": 1, "assist": 1, "victory": 1}
+    assert [e["t_s"] for e in block["items"]] == [30.0, 61.5, 61.5, 90.0, 120.0, 2000.0]
+    assert block["items"][0] == {"type": "kill", "t_s": 30.0, "data": "2"}
+
+
+@pytest.mark.parametrize("events", [None, [], ()])
+def test_events_block_is_none_without_events(events):
+    assert storage.events_block(events, title="Valorant") is None
+
+
+def test_vod_label_with_events_names_the_game_from_the_log(tmp_path: Path):
+    block = storage.events_block(_log_events(), title="Valorant")
+    label = storage.vod_label(_asset(), riot_dir=tmp_path / "missing", events=block)
+    assert label["game"] is None
+    assert label["events"] == block
+    assert label["label"] == "Valorant 2/1/1 WIN \u00b7 35 min \u00b7 2026-11-23"
+
+
+def test_vod_label_events_without_victory_claims_no_result(tmp_path: Path):
+    events = [e for e in _log_events() if e["type"] != "victory"]
+    block = storage.events_block(events, title=None)
+    label = storage.vod_label(_asset(), riot_dir=tmp_path / "missing", events=block)
+    assert label["label"] == (
+        "League of Legends_11-23-2026_21-30-50-0.mp4 2/1/1 \u00b7 35 min \u00b7 2026-11-23"
+    )
+
+
+def test_vod_label_without_events_has_a_null_events_field(tmp_path: Path):
+    assert storage.vod_label(_asset(), riot_dir=tmp_path / "missing")["events"] is None
+
+
 def test_merge_labels_drops_sidecars_and_attaches_labels():
     objects = [
         {"key": "a.mp4", "size": 10},
