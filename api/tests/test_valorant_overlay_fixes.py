@@ -191,6 +191,7 @@ def test_sfx_wiring(cmds, tmp_path, monkeypatch):
     monkeypatch.setattr(audio, "pick_tracks", lambda s, layout: (1, 2))
     edits.apply_short_overlays("v.mp4", str(tmp_path / "o.mp4"), start=100, end=110, valorant=plan)
     fc = _fc(cmds[0])
+    assert cmds[0][cmds[0].index(str(wav)) + 1 : cmds[0].index("-filter_complex")] == ["-t", "10"]
     assert str(wav) in cmds[0] and "[1:a:0]" in fc and "adelay=5000" in fc
     assert "volume=-6dB" in fc and "sidechaincompress" in fc and "[0:a:0]" not in fc
     edits.apply_short_overlays("v.mp4", str(tmp_path / "o.mp4"), start=200, end=210, valorant=plan)

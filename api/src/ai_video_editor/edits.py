@@ -869,17 +869,17 @@ def _apply_with_hud(
         if valorant.safe_audio:
             fc += ";" + audio_graph(asset_path, valorant, start, end)
             audio_map, audio_codec = ["[aout]"], ["aac", "-b:a", "192k"]
-    sfx_inputs: list[str] = []
+    src_args = _src_args(asset_path, start, end)
     if valorant is not None and valorant.safe_audio and valorant.sfx:
         from .valorant.render import sfx_in
 
-        for s in sfx_in(valorant, start, end):
-            sfx_inputs += ["-i", str(s.path)]
+        # SFX inputs go before the trailing "-t", which must stay an output option.
+        extra_in = [arg for s in sfx_in(valorant, start, end) for arg in ("-i", str(s.path))]
+        src_args = [*src_args[:-2], *extra_in, *src_args[-2:]]
     cmd = [
         settings.ffmpeg_path,
         "-y",
-        *_src_args(asset_path, start, end),
-        *sfx_inputs,
+        *src_args,
         "-filter_complex",
         fc,
         "-map",
