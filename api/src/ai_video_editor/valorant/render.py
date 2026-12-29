@@ -53,12 +53,27 @@ def _sidecar(out_path: str, suffix: str, doc: str, folder: str) -> str:
     return ass_filter(path.as_posix(), folder)
 
 
+def _regions():
+    """The measured regions when VALORANT_CALIBRATED_PROFILE_ENABLED, else the guesses."""
+    from ..profiles import load_profile
+
+    return load_profile("valorant").regions
+
+
+def scoreboard_cut(short: ValorantShort) -> float:
+    """Fraction of the source height to drop from the top so the game's own
+    scoreboard is not shown under the strip. 0 without the strip."""
+    if short.board is None or not short.strip:
+        return 0.0
+    r = _regions().get("scoreboard")
+    return round(r.y + r.h, 4) if r else 0.0
+
+
 def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out_path: str) -> str:
     """Append the overlays to a graph that ends in [out]."""
     if short.board is None or not (short.strip or short.callouts):
         return graph
     from ..caption_ass_wire import fonts_dir_and_family
-    from ..profiles import load_profile
     from . import overlays
 
     folder, font = fonts_dir_and_family()
@@ -68,7 +83,8 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
         doc = overlays.strip_ass(short.board, start, end, font=font)
         strip_vf = _sidecar(out_path, ".score.ass", doc, folder)
         if overlays.needs_live_score(short.board, start, end):
-            r = load_profile("valorant").calibrated_regions["round_score"]
+            regions = _regions()
+            r = regions.get("round_score") or regions["scoreboard"]
             live = HudStrip(r.x, r.y, r.w, r.h)
             graph = "[0:v]split=2[valhud][valsrc];" + graph.replace("[0:v]", "[valhud]", 1)
     if short.callouts:

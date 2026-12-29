@@ -8,10 +8,25 @@ stays None. Notes (bounds plus optional facts) make the chapters exact.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
+from itertools import pairwise
 
 from ..candidates.overwolf_events import _cluster_multikills
-from .models import Burst, Event, Kda, Kill, Outcome, Round, RoundNote, Score, Side, Window
+from .models import (
+    Burst,
+    Event,
+    Kda,
+    KdaRead,
+    Kill,
+    Outcome,
+    Round,
+    RoundNote,
+    Score,
+    ScoreRead,
+    Side,
+    Window,
+)
 
 EVENT_TYPES = frozenset(
     {
@@ -40,6 +55,7 @@ VICTORY_TRAIL_S = 3.0  # ends on the VICTORY frame; later footage carries comms
 MAX_PLAY_S = 40.0
 HALF = 12
 KNIFE_MATCH_S = 1.5
+EVENT_LAG_S = 2.0  # the recorder logs an event a little after the HUD shows it
 
 
 def parse_events(items: Iterable[dict]) -> list[Event]:
@@ -273,3 +289,89 @@ def build_rounds(
             _chapter(i, i, False, start, end, group, events, duration_s, first_side, None)
         )
     return rounds
+
+
+# ---------- rounds from the HUD score ----------
+
+
+def _triple(k: Kda) -> tuple[int, int, int]:
+    return k.kills, k.deaths, k.assists
+
+
+def _offsets(read: KdaRead, events: list[Event]) -> list[tuple[int, ...]]:
+    """OCR minus the recorder's count, allowing for the recorder's lag."""
+    return [
+        tuple(a - b for a, b in zip(_triple(read.kda), _triple(kda_at(events, t)), strict=True))
+        for t in (read.t_s + EVENT_LAG_S, read.t_s, read.t_s - 1, read.t_s + 2 * EVENT_LAG_S)
+    ]
+
+
+def checked_kda(reads: list[KdaRead], events: list[Event]) -> list[KdaRead]:
+    """Drop reads that contradict the recorder's events. The events only veto:
+    no value is ever taken from them. A constant offset (a recording that began
+    mid-match) is fine."""
+    if not reads:
+        return []
+    offsets = [_offsets(r, events) for r in reads]
+    usual = Counter(o[0] for o in offsets).most_common(1)[0][0]
+    return [r for r, o in zip(reads, offsets, strict=True) if usual in o]
+
+
+def _kda_events(events: list[Event], a: float, b: float) -> bool:
+    return any(e.type in ("kill", "death", "assist") and a < e.t_s <= b for e in events)
+
+
+def _result_between(a: Score, b: Score | None):
+    if b is None:
+        return None
+    step = (b.ally - a.ally, b.enemy - a.enemy)
+    return {(1, 0): "won", (0, 1): "lost"}.get(step)
+
+
+def build_ocr_rounds(
+    events: list[Event],
+    duration_s: float,
+    scores: list[ScoreRead],
+    *,
+    final: ScoreRead | None = None,
+    end_s: float | None = None,
+    kda: list[KdaRead] | None = None,
+    first_side: Side | None = None,
+) -> list[Round]:
+    """One chapter per score read off the HUD. A round is decided when the score
+    steps up; events in the seconds after that still belong to it. Score, result
+    and K/D/A hold only what was read."""
+    kda = checked_kda(kda or [], events)
+    edges = [s.t_s for s in scores]
+    last_end = final.t_s if final else (end_s if end_s is not None else duration_s)
+    edges.append(min(duration_s, max(last_end, edges[-1] + 1)))
+    out: list[Round] = []
+    for i, read in enumerate(scores):
+        start, end = edges[i], edges[i + 1]
+        lo = start + POST_ROUND_S if i else start
+        is_last = i == len(scores) - 1
+        hi = end + (2 * POST_ROUND_S if is_last else POST_ROUND_S)
+        mine = [e for e in events if lo <= e.t_s < hi]
+        number = read.score.ally + read.score.enemy + 1
+        r = _chapter(i + 1, number, True, start, end, mine, events, duration_s, first_side, None)
+        after = scores[i + 1].score if not is_last else (final.score if final else None)
+        r.score = read.score
+        r.match_point = is_match_point(r.score)
+        r.result = _result_between(r.score, after)
+        # Before: a read taken in the opening, or an earlier one nothing has changed since.
+        opening = next((e.t_s for e in mine if e.type in ("kill", "death", "assist")), hi)
+        before = [k for k in kda if k.t_s < opening - EVENT_LAG_S]
+        r.kda_before = None
+        if before and not _kda_events(events, before[-1].t_s + EVENT_LAG_S, opening - 0.01):
+            r.kda_before = before[-1].kda
+        # After: the last read of the round, if nothing happened after it.
+        inside = [k for k in kda if lo <= k.t_s < hi]
+        r.kda_after = None
+        if inside and not _kda_events(mine, inside[-1].t_s + EVENT_LAG_S, hi):
+            r.kda_after = inside[-1].kda
+        out.append(r)
+    # The read that opens the next round also closes this one.
+    for r, nxt in pairwise(out):
+        if r.kda_after is None and nxt.number == r.number + 1:
+            r.kda_after = nxt.kda_before
+    return out

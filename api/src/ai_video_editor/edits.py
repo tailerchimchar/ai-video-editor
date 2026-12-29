@@ -305,15 +305,21 @@ def _cropped_hud_lol(zoom_out: float | None, *, scoreline: bool = True) -> str:
     )
 
 
-def plain_hud_9x16() -> str:
+def plain_hud_9x16(cut_top: float = 0.0) -> str:
     """The blurred-fill vertical layout with no HUD insets: the Valorant score
-    strip takes the top of the frame, where the insets would sit."""
+    strip takes the top of the frame, where the insets would sit. `cut_top`
+    (a fraction of the height) drops the game's own scoreboard band from both
+    layers."""
     crop_w = f"ih*9/16*{float(settings.shorts_zoom_out):.4f}"
+    keep, top, blur_cut = "ih", "0", ""
+    if cut_top > 0:
+        keep, top = f"ih*{1 - cut_top:.4f}", f"ih*{cut_top:.4f}"
+        blur_cut = f"crop=iw:{keep}:0:{top},"
     return (
         "[0:v]split=2[main][blur_src];"
-        f"[main]crop={crop_w}:ih:(iw-{crop_w})/2:0,"
+        f"[main]crop={crop_w}:{keep}:(iw-{crop_w})/2:{top},"
         "scale=720:-2:flags=lanczos,setsar=1[fg];"
-        "[blur_src]scale=720:1280:force_original_aspect_ratio=increase:"
+        f"[blur_src]{blur_cut}scale=720:1280:force_original_aspect_ratio=increase:"
         "flags=lanczos,crop=720:1280,boxblur=luma_radius=25:luma_power=2,"
         "setsar=1[bg];"
         "[bg][fg]overlay=(W-w)/2:(H-h)/2[out]"
@@ -840,10 +846,10 @@ def _apply_with_hud(
     """Run zoom/focus → `cropped_hud_9x16` → optional caption via `-filter_complex`."""
     extra: dict = {}
     if valorant is not None and (valorant.strip or valorant.callouts):
-        from .valorant.render import add_overlays
+        from .valorant.render import add_overlays, scoreboard_cut
 
         extra = {
-            "hud_graph": plain_hud_9x16(),
+            "hud_graph": plain_hud_9x16(scoreboard_cut(valorant)),
             "overlay_hook": lambda g: add_overlays(g, valorant, start, end, out_path),
         }
     fc = build_hud_aspect_filter_complex(

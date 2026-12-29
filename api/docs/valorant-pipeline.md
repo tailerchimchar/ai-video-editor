@@ -23,9 +23,22 @@ that names it, `WORKSPACE/events/<id>.json`, or the local Outplayed log. The res
 is frozen to `WORKSPACE/plays/<id>.json` under `rounds` and is internal only. Only
 numbers and fixed vocabularies are stored, never a name or tag.
 
-Outplayed logs no round bounds, score, side, buy or knife kills. Without notes the
-rounds are inferred from event gaps, their numbers are approximate, and score, side
-and buy stay empty. Notes make them exact:
+### OCR
+
+With `VALORANT_CALIBRATED_PROFILE_ENABLED` and the `tesseract` binary, and no notes,
+`valorant/ocr.py` reads the round score and the owner's K/D/A off the source frames
+(the `ocr_*` regions), before any crop. Each score the HUD holds is one round, and
+the step to the next score gives the result. `final_score` is the closing score.
+K/D/A is only visible while Tab is held: `kda_before` and `kda_after` are reads that
+no recorder event separates from the start and end of the round. Low-confidence
+reads stay empty and are never filled in; the events can veto a read but never
+supply one. Side and buy are not read. The pass decodes the recording once at 1 fps.
+
+### Notes and inferred rounds
+
+Outplayed logs no round bounds, score, side, buy or knife kills. Without OCR or notes
+the rounds are inferred from event gaps, their numbers are approximate, and score,
+side and buy stay empty. Notes override OCR and make them exact:
 
 ```json
 {"first_side": "attack", "rounds": [
@@ -45,7 +58,10 @@ ace, match point then pistol, earlier first.
 ## Overlays
 
 On a Valorant asset `kda_bar=true` draws the score strip (round score and K/D/A)
-where the League bar would be. An unknown score is cropped live from the HUD.
+where the League bar would be. On an OCR storyboard it shows only read values and
+leaves an unread K/D/A out. An unknown score is cropped live from the HUD. While the
+strip is on, the band holding the game's own scoreboard (down to the bottom of the
+`scoreboard` region) is cropped off the footage.
 `valorant_callouts=true` adds `1vX`, `MATCH POINT`, `ECO`, `ACE` banners and
 `2K`-`4K` pops, at most 6 per Short (the League suggestion cap), using the shared
 `line` card style. No zooms, no freeze frames, no other text. The HUD insets of the

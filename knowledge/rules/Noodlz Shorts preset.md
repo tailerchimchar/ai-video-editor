@@ -11,7 +11,7 @@ Owner rules from the Yunara story arc Short, Dec 16-17. Retro: [[Yunara story ar
 - **No random punch-in zooms** (they give him a headache).
 - **Enough lead-in before fights** (2-3s earlier) so big plays like a flash have context.
 - **Never insert freeze frames** (a 0.45s freeze read as a stutter).
-- No KDA overlay (KDA already shows top right) and no setup text captions (look distracting and AI-made).
+- Shorts use a Doublelift-style top-center KDA bar; when two KDAs show, the original comes out. No setup text captions (look distracting and AI-made).
 - Cut sound bites that land on nothing ("whoops"). Let the visual land before a reaction line ("I'm chunked": show the HP drop first).
 - A clip never ends before the kill/death lands; [[Kills you assist keep their payoff]] applies to Shorts too.
 - Keep all of his kills if he asks for them; ask before cutting any.

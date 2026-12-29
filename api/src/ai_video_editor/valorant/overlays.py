@@ -2,7 +2,8 @@
 multi-kill pops.
 
 The strip takes the League KDA bar's place at the top centre. It shows the round
-score and the owner's K/D/A, which ticks with the recorder's events. When the
+score and the owner's K/D/A. On an OCR storyboard both are only what was read
+off the HUD; otherwise the K/D/A ticks with the recorder's events. When the
 storyboard does not know the score, the game's own score is cropped live beside
 the K/D/A. The only text ever drawn is numbers, `K/D/A`, `1vX`, `MATCH POINT`,
 `ECO`, `ACE` and `2K`..`4K`. Nothing here zooms, freezes or retimes the footage.
@@ -18,7 +19,7 @@ from ..caption_ass import CaptionLook
 from ..caption_line import build_line_ass
 from ..kda_bar import REF_H, REF_W, HudStrip, kda_bar_rect
 from ..story.suggest.rank import MAX_ITEMS
-from .models import Round, Storyboard
+from .models import Kda, Round, Storyboard
 from .rounds import kda_at
 
 MAX_CALLOUTS = MAX_ITEMS  # banners + pops per Short, the League suggestion cap
@@ -127,6 +128,16 @@ def _box(x: int, y: int, w: int, h: int) -> str:
     return f"{{\\an7\\pos({x},{y})\\p1}}m 0 0 l {w} 0 {w} {h} 0 {h}{{\\p0}}"
 
 
+def ocr_kda_at(board: Storyboard, t: float) -> Kda | None:
+    """The latest HUD read at `t`, if it was taken in or still holds for the
+    round being played. None when the HUD gave nothing usable."""
+    r = next((r for r in reversed(board.rounds) if r.start_s <= t), None)
+    if r is None:
+        return None
+    inside = [k for k in board.kda_reads if r.start_s <= k.t_s <= t]
+    return inside[-1].kda if inside else r.kda_before
+
+
 def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impact") -> str:
     """The strip's ASS document; times are relative to the clip."""
     live = needs_live_score(board, start, end)
@@ -137,9 +148,16 @@ def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impac
     events = [AssEvent(0, dur, "Panel", _box(x, y, w, h))]
     rounds = _rounds_in(board, start, end)
     cuts = {start, end}
-    cuts |= {
-        e.t_s for e in board.events if e.type in ("kill", "death", "assist") and start < e.t_s < end
-    }
+    if board.ocr:
+        cuts |= {k.t_s for k in board.kda_reads if start < k.t_s < end}
+        if board.final_score and start < board.final_score.t_s < end:
+            cuts.add(board.final_score.t_s)
+    else:
+        cuts |= {
+            e.t_s
+            for e in board.events
+            if e.type in ("kill", "death", "assist") and start < e.t_s < end
+        }
     if not live:
         cuts |= {r.start_s for r in rounds[1:] if start < r.start_s < end}
     mid = y + h // 2
@@ -148,14 +166,23 @@ def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impac
         events.append(AssEvent(a - start, b - start, "Strip", f"{{\\pos({cx},{mid})}}{body}", 1))
 
     for a, b in pairwise(sorted(cuts)):
-        k = kda_at(board.events, a)
-        kda = f"{k.kills}/{k.deaths}/{k.assists}"
-        label = f"{{{_c(GOLD)}\\fs36}}K/D/A {{\\fs54{_c('#FFFFFF')}}}{kda}"
+        k = ocr_kda_at(board, a) if board.ocr else kda_at(board.events, a)
+        label = ""
+        if k is not None:
+            kda = f"{k.kills}/{k.deaths}/{k.assists}"
+            label = f"{{{_c(GOLD)}\\fs36}}K/D/A {{\\fs54{_c('#FFFFFF')}}}{kda}"
         if live:
-            put(a, b, x + LIVE_W + KDA_W // 2, label)
+            if label:
+                put(a, b, x + LIVE_W + KDA_W // 2, label)
             continue
         r = next((r for r in reversed(rounds) if r.start_s <= a), rounds[0])
-        score = f"{{{_c(ALLY)}}}{r.score.ally}{{{_c('#FFFFFF')}}} - {{{_c(ENEMY)}}}{r.score.enemy}"
+        s = r.score
+        if board.final_score and a >= board.final_score.t_s:
+            s = board.final_score.score
+        score = f"{{{_c(ALLY)}}}{s.ally}{{{_c('#FFFFFF')}}} - {{{_c(ENEMY)}}}{s.enemy}"
+        if not label:
+            put(a, b, x + w // 2, score)
+            continue
         put(a, b, x + 125, score)
         put(a, b, x + w - 150, label)
     return render_ass(REF_W, REF_H, [panel, text], events)
