@@ -17,6 +17,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rounds", type=Path, help="JSON round notes (bounds, score, side, buy)")
     ap.add_argument("--first-side", choices=["attack", "defense"])
     ap.add_argument("--force", action="store_true", help="rebuild the frozen storyboard")
+    ap.add_argument("--pipeline", action="store_true", help="run the full pipeline and render")
+    ap.add_argument("--no-render", action="store_true", help="with --pipeline: stop before render")
+    ap.add_argument("--top", type=int, help="with --pipeline: how many plays")
     args = ap.parse_args(argv)
 
     video = args.source
@@ -24,6 +27,33 @@ def main(argv: list[str] | None = None) -> int:
         from ..story.cli import asset_path
 
         video = asset_path(args.asset)
+    if args.pipeline:
+        from .pipeline import run_pipeline
+
+        if not video:
+            print(f"no recording path for {args.asset}; pass --source")
+            return 1
+        try:
+            res = run_pipeline(
+                args.asset,
+                video,
+                top=args.top,
+                render=not args.no_render,
+                events_file=args.events,
+                notes_file=args.rounds,
+                first_side=args.first_side,
+                force=args.force,
+            )
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(" -> ".join(res.steps))
+        for r in res.picks:
+            print(f"{r.window.start_s:.1f}-{r.window.end_s:.1f} {r.window.source} {play_text(r)}")
+        for path in (res.output, res.critique):
+            if path:
+                print(path)
+        return 0
     try:
         board = understand_game(
             args.asset,

@@ -100,6 +100,10 @@ def _pinned_settings(monkeypatch):
         "valorant_storyboard_enabled",
         "valorant_overlays_enabled",
         "valorant_comms_safe_audio_enabled",
+        "valorant_jev_enabled",
+        "valorant_clip_trims_enabled",
+        "valorant_ranker_note_enabled",
+        "valorant_montage_critic_enabled",
     ):
         monkeypatch.setattr(settings, flag, False)
 

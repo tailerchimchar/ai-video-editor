@@ -90,6 +90,30 @@ Per candidate, preserving `candidate_id`:
 - `reason`: one sentence; call out cross-source pairings."""
 
 
+# Appended for Valorant behind VALORANT_RANKER_NOTE_ENABLED; also frozen.
+_VALORANT_NOTE = """
+
+# Valorant
+
+- Clutch: the player left alone against one or more enemies is the top
+  play; the more enemies faced (1v3 and up), the higher it ranks.
+- Eco: kills and won rounds on a cheap buy against full-buy enemies are
+  worth more than the same kills with equal guns.
+- Post-plant: after the spike is down, holds, retakes and defuses carry
+  the tension; keep the stretch through the defuse or detonation.
+- `overwolf_game_event` rows are ground truth from the game client."""
+
+
+def system_prompt(game: str | None) -> str:
+    """The frozen prompt, plus the Valorant note when its flag is on."""
+    if settings.valorant_ranker_note_enabled:
+        from .valorant import is_valorant
+
+        if is_valorant(game):
+            return _SYSTEM_PROMPT + _VALORANT_NOTE
+    return _SYSTEM_PROMPT
+
+
 class _RankerOutput(BaseModel):
     results: list[RankedCandidate]
 
@@ -124,7 +148,7 @@ def rank_candidates(
         system=[
             {
                 "type": "text",
-                "text": _SYSTEM_PROMPT,
+                "text": system_prompt(game),
                 "cache_control": {"type": "ephemeral"},
             }
         ],

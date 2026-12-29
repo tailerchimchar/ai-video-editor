@@ -9,6 +9,10 @@ off nothing changes.
 | `VALORANT_STORYBOARD_ENABLED` | `valorant-understand`; a cloud pull keeps the label's events in `WORKSPACE/events/` |
 | `VALORANT_OVERLAYS_ENABLED` | Score strip and callouts in `POST /edit/short_overlays` |
 | `VALORANT_COMMS_SAFE_AUDIO_ENABLED` | Game + mic only in `POST /edit/short_overlays` on Valorant |
+| `VALORANT_JEV_ENABLED` | Jev questions per shortlisted round |
+| `VALORANT_CLIP_TRIMS_ENABLED` | VLM trims and the shipped cut examples |
+| `VALORANT_RANKER_NOTE_ENABLED` | Valorant note in the Claude ranker prompt |
+| `VALORANT_MONTAGE_CRITIC_ENABLED` | `watch_montage` critique after the render |
 
 ## Storyboard and ranker
 
@@ -53,3 +57,21 @@ Only the game and mic tracks are mixed, with the League story mix. The system tr
 is never used. Labelled streams win over the profile's track numbers; a layout that
 can't be trusted renders silent. `comms_mutes` silences both tracks over the given
 ranges.
+
+## Full pipeline
+
+`uv run valorant-understand --asset <id> --pipeline [--top N] [--no-render]`
+
+events → rounds → free ranker → Jev → clip-analyzer trims → render → montage critic.
+Each AI step is skipped while its flag is off, and a failure keeps the earlier result.
+
+- **Jev** (`valorant/questions.py`): clutch?, won?, hype 1-5, funny 1-5, teammate
+  talking?, for the top 8 rounds. Scores reorder the shortlist. Only the owner's words
+  are sent. Answers from the rules fallback are ignored.
+- **Trims** (`play_confirm.confirm_valorant_play`): anchored on the Outplayed kill and
+  clutch times, on the same backend and budget as the League confirmer. The seven
+  reference cuts tagged `cut_example` in `valorant_examples.jsonl` are included.
+- **Render**: hard cuts into `WORKSPACE/valorant/<id>.mp4`. Requires the comms-safe
+  audio flag. Where Jev heard a teammate, mixed-track speech the owner mic doesn't
+  cover is muted.
+- **Critic**: writes `<id>.critique.md` beside the render.
