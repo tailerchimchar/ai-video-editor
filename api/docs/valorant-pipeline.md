@@ -33,6 +33,8 @@ K/D/A is only visible while Tab is held: `kda_before` and `kda_after` are reads 
 no recorder event separates from the start and end of the round. Low-confidence
 reads stay empty and are never filled in; the events can veto a read but never
 supply one. Side and buy are not read. The pass decodes the recording once at 1 fps.
+The readings are kept in `WORKSPACE/plays/<id>.ocr.json` and reused on a rebuild
+until the file (size, mtime), the regions or `OCR_VERSION` change.
 
 ### Notes and inferred rounds
 
