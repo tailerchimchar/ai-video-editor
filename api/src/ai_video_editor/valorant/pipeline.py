@@ -205,7 +205,7 @@ def render_montage(
     """One part per pick through `apply_short_overlays`, joined with hard cuts."""
     from .. import edits
     from ..compile import _concat
-    from .render import ValorantShort
+    from .render import ValorantShort, plan_segments
 
     overlays = settings.valorant_overlays_enabled
     plan = ValorantShort(
@@ -215,11 +215,17 @@ def render_montage(
         safe_audio=settings.valorant_comms_safe_audio_enabled,
         mutes=mutes,
     )
+    plans = plan_segments(plan, [(r.window.start_s, r.window.end_s) for r in picks])
     parts = []
     for i, r in enumerate(picks):
         part = str(out.with_name(f"{out.stem}.part{i}.mp4"))
         ok, err = edits.apply_short_overlays(
-            video, part, start=r.window.start_s, end=r.window.end_s, game="valorant", valorant=plan
+            video,
+            part,
+            start=r.window.start_s,
+            end=r.window.end_s,
+            game="valorant",
+            valorant=plans[i],
         )
         if not ok:
             raise StoryboardError(f"render of {r.id} failed: {err}")

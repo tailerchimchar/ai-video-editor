@@ -869,10 +869,17 @@ def _apply_with_hud(
         if valorant.safe_audio:
             fc += ";" + audio_graph(asset_path, valorant, start, end)
             audio_map, audio_codec = ["[aout]"], ["aac", "-b:a", "192k"]
+    sfx_inputs: list[str] = []
+    if valorant is not None and valorant.safe_audio and valorant.sfx:
+        from .valorant.render import sfx_in
+
+        for s in sfx_in(valorant, start, end):
+            sfx_inputs += ["-i", str(s.path)]
     cmd = [
         settings.ffmpeg_path,
         "-y",
         *_src_args(asset_path, start, end),
+        *sfx_inputs,
         "-filter_complex",
         fc,
         "-map",
@@ -1012,6 +1019,8 @@ def apply_short_overlays(
     caption_emphasis: list[str] | None = None,
     caption_position: object = "center",
     valorant=None,
+    title_seconds: float | None = None,
+    title_font: str | None = None,
 ) -> tuple[bool, str | None]:
     """A vertical Short (the 9:16_hud layout) with the Shorts overlays in one pass.
 
@@ -1019,6 +1028,8 @@ def apply_short_overlays(
     `title` (a `title_banner.TitleSpec`): a banner fixed at the top for the whole clip.
     `caption_style` ("pop" / "karaoke") burns the word-timed `segments` in the middle in
     the same pass, at `caption_position` ("center" by default, "band", "top" or 0..1).
+    `title_seconds` limits how long the title stays up and `title_font` (a font file)
+    sets its face; unset, SHORTS_TITLE_SECONDS and SHORTS_TITLE_FONT_PATH apply.
     The caller checks the flags (`short_overlays_wire.check_short_overlays`).
     `valorant` (a `valorant.render.ValorantShort`) swaps in the Valorant score
     strip, callouts and comms-safe audio; the League bar is never drawn with it.
@@ -1039,17 +1050,35 @@ def apply_short_overlays(
         )
     title_vf = ""
     title_out = ""
+    shown = max(0.0, end - start)
     if title is not None:
-        from .short_overlays_wire import title_banner, title_chain
+        from .short_overlays_wire import limit_title, title_banner, title_chain
 
+        limit = title_seconds if title_seconds is not None else settings.shorts_title_seconds
+        if limit is not None:
+            if limit <= 0:
+                raise ValueError("title_seconds must be positive")
+            shown = min(shown, limit)
+        font = title_font or settings.shorts_title_font_path
         ass_vf, slot = title_banner(
             title,
-            duration=max(0.0, end - start),
+            duration=shown,
             out_path=out_path,
             kda_bar=kda_bar or bool(valorant is not None and valorant.strip),
+            **({"title_font": font} if font else {}),
         )
         title_vf = title_chain(ass_vf, slot)
+        if limit is not None:
+            title_vf = limit_title(title_vf, shown)
         title_out = "[out]" if slot is not None else ""
+    if valorant is not None and settings.shorts_callout_polish_enabled:
+        from .short_overlays_wire import ass_spans
+
+        busy = [(start, start + shown)] if title is not None else []
+        if caption_vf:
+            doc = Path(out_path).with_suffix(".ass").read_text(encoding="utf-8")
+            busy += [(start + a, start + b) for a, b in ass_spans(doc)]
+        valorant.busy = busy
     return _apply_with_hud(
         asset_path,
         out_path,

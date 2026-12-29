@@ -76,6 +76,21 @@ is never used. Labelled streams win over the profile's track numbers; a layout t
 can't be trusted renders silent. `comms_mutes` silences both tracks over the given
 ranges.
 
+## Overlay polish
+
+| Setting | Default | Effect |
+|---|---|---|
+| VALORANT_LIVE_KDA_ENABLED | off | Between OCR reads the K/D/A ticks on kill, death and assist events. Each read re-syncs it. Blank until the first read. |
+| SHORTS_CALLOUT_POLISH_ENABLED | off | One cap per Short (3 for a montage, 2 otherwise), ranked 1vX > 4K/3K > MATCH POINT > ACE > 2K > ECO and spread out. A callout that hits the title, a caption or another callout moves up to 1 s later or is dropped and logged. |
+| SHORTS_TITLE_SECONDS | unset (whole clip) | How long the title stays up. The Shorts preset is 4. |
+| SHORTS_TITLE_FONT_PATH | empty (caption font) | Font file for the title only. |
+| VALORANT_SFX_ENABLED | off | plan_short(sfx=[(file, recording_second, gain_db)]) mixes SFX into the comms-safe audio, ducked under the mic. |
+
+For a Short made of several segments, call render.plan_segments(plan, segments, busy=...)
+and pass one result to each apply_short_overlays call, which also takes title_seconds
+and title_font. SFX and the per-call title options are Python-only, so the API never
+accepts file paths for them.
+
 ## Full pipeline
 
 `uv run valorant-understand --asset <id> --pipeline [--top N] [--no-render]`

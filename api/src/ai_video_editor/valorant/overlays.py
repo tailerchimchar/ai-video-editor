@@ -112,6 +112,92 @@ def callouts(board: Storyboard, start: float, end: float) -> list[Callout]:
     return sorted(placed, key=lambda c: c.start)
 
 
+POLISH_CAP_MONTAGE = 3
+POLISH_CAP = 2
+MAX_SHIFT_S = 1.0  # a callout moved further than this is off its beat
+# Higher wins: 1vX > 4K/3K > MATCH POINT > ACE > 2K > ECO.
+_TIER = {"4K": 4, "3K": 4, "MATCH POINT": 3, "ACE": 2, "2K": 1, "ECO": 0}
+
+
+def _priority(c: Callout) -> tuple[int, int]:
+    return (_TIER.get(c.text, 5), c.weight)
+
+
+def _free_start(c: Callout, busy: list[tuple[float, float]], end: float) -> float | None:
+    """The earliest start at most MAX_SHIFT_S late that clears every busy span."""
+    length = c.end - c.start
+    at = c.start
+    while True:
+        hit = [b for a, b in busy if at < b and a < at + length]
+        if not hit:
+            return at
+        at = max(hit)
+        if at - c.start > MAX_SHIFT_S + 1e-6 or at > end - 0.3:
+            return None
+
+
+def plan_callouts(
+    board: Storyboard,
+    segments: list[tuple[float, float]],
+    *,
+    busy: list[tuple[float, float]] | None = None,
+    montage: bool | None = None,
+) -> tuple[list[list[Callout]], list[str]]:
+    """Callouts for one Short made of `segments`: (kept per segment, drop notes).
+
+    `busy` spans (title, captions; recording seconds) are never covered. Within a
+    tier, callouts in segments that have none yet go first, then the one furthest
+    from those already kept."""
+    if montage is None:
+        montage = len(segments) > 1
+    cap = POLISH_CAP_MONTAGE if montage else POLISH_CAP
+    offsets, total = [], 0.0
+    for a, b in segments:
+        offsets.append(total)
+        total += b - a
+    pool = [
+        (i, replace(c, end=min(c.end, b)))
+        for i, (a, b) in enumerate(segments)
+        for r in _rounds_in(board, a, b)
+        for c in _round_callouts(r, a)
+        if a <= c.start < b - 0.3
+    ]
+    kept: list[list[Callout]] = [[] for _ in segments]
+    taken: list[float] = []
+    notes: list[str] = []
+
+    def where(i: int, c: Callout) -> float:
+        return offsets[i] + c.start - segments[i][0]
+
+    def spread(p: tuple[int, Callout]):
+        gap = min((abs(where(*p) - t) for t in taken), default=0.0)
+        return (not kept[p[0]], gap, -where(*p))
+
+    def note(c: Callout, why: str) -> None:
+        notes.append(f"{c.text} at {c.start:.1f}s dropped: {why}")
+
+    while pool:
+        if len(taken) >= cap:
+            for _i, c in sorted(pool, key=lambda p: where(*p)):
+                note(c, f"over the cap of {cap}")
+            break
+        best = max(_priority(c) for _i, c in pool)
+        pick = max((p for p in pool if _priority(p[1]) == best), key=spread)
+        pool.remove(pick)
+        i, c = pick
+        spans = [*(busy or []), *((k.start, k.end) for k in kept[i])]
+        at = _free_start(c, spans, segments[i][1])
+        if at is None:
+            note(c, "overlaps the title, a caption or another callout")
+            continue
+        moved = replace(c, start=at, end=min(at + c.end - c.start, segments[i][1]))
+        kept[i].append(moved)
+        taken.append(where(i, moved))
+    for row in kept:
+        row.sort(key=lambda c: c.start)
+    return kept, notes
+
+
 def callout_cards(items: list[Callout]) -> list[dict]:
     return [
         {
@@ -138,7 +224,9 @@ def ocr_kda_at(board: Storyboard, t: float) -> Kda | None:
     return inside[-1].kda if inside else r.kda_before
 
 
-def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impact") -> str:
+def strip_ass(
+    board: Storyboard, start: float, end: float, *, font: str = "Impact", live_kda: bool = False
+) -> str:
     """The strip's ASS document; times are relative to the clip."""
     live = needs_live_score(board, start, end)
     x, y, w, h = strip_rect(live)
@@ -148,8 +236,14 @@ def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impac
     events = [AssEvent(0, dur, "Panel", _box(x, y, w, h))]
     rounds = _rounds_in(board, start, end)
     cuts = {start, end}
+    timeline = None
+    if board.ocr and live_kda:
+        from .live_kda import live_kda_at, live_timeline
+
+        timeline = live_timeline(board)
     if board.ocr:
-        cuts |= {k.t_s for k in board.kda_reads if start < k.t_s < end}
+        ticks = [k.t_s for k in board.kda_reads] if timeline is None else [t for t, _ in timeline]
+        cuts |= {t for t in ticks if start < t < end}
         if board.final_score and start < board.final_score.t_s < end:
             cuts.add(board.final_score.t_s)
     else:
@@ -166,7 +260,10 @@ def strip_ass(board: Storyboard, start: float, end: float, *, font: str = "Impac
         events.append(AssEvent(a - start, b - start, "Strip", f"{{\\pos({cx},{mid})}}{body}", 1))
 
     for a, b in pairwise(sorted(cuts)):
-        k = ocr_kda_at(board, a) if board.ocr else kda_at(board.events, a)
+        if timeline is not None:
+            k = live_kda_at(timeline, a)
+        else:
+            k = ocr_kda_at(board, a) if board.ocr else kda_at(board.events, a)
         label = ""
         if k is not None:
             kda = f"{k.kills}/{k.deaths}/{k.assists}"

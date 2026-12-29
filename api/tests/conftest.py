@@ -104,8 +104,13 @@ def _pinned_settings(monkeypatch):
         "valorant_clip_trims_enabled",
         "valorant_ranker_note_enabled",
         "valorant_montage_critic_enabled",
+        "valorant_live_kda_enabled",
+        "valorant_sfx_enabled",
+        "shorts_callout_polish_enabled",
     ):
         monkeypatch.setattr(settings, flag, False)
+    monkeypatch.setattr(settings, "shorts_title_seconds", None)
+    monkeypatch.setattr(settings, "shorts_title_font_path", "")
 
 
 # ----- shared Grok Bot fakes -----

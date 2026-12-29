@@ -517,6 +517,13 @@ class Settings(BaseSettings):
     # Where the word-timed captions of short_overlays sit: "center" (vertical centre,
     # ~50% height), "band" (the caption band), "top", or a number 0..1.
     shorts_caption_position: str = "center"
+    # Seconds the title banner stays up (the Shorts preset is 4). None = the whole clip.
+    shorts_title_seconds: float | None = Field(None, gt=0)
+    # Font file for the title banner only. Empty = the caption font.
+    shorts_title_font_path: str = ""
+    # Valorant callouts: one cap per Short (3 montage, 2 otherwise) and no overlap
+    # with the title, captions or each other.
+    shorts_callout_polish_enabled: bool = False
 
     # Valorant pipeline (valorant/, docs/valorant-pipeline.md). Every flag defaults off.
     # Calibrated profile: the measured [calibrated_regions] of profiles/valorant.toml
@@ -530,6 +537,10 @@ class Settings(BaseSettings):
     valorant_overlays_enabled: bool = False
     # short_overlays on Valorant: game + mic tracks only, system track never mixed in.
     valorant_comms_safe_audio_enabled: bool = False
+    # Between OCR reads the strip's K/D/A ticks with the recorder's events.
+    valorant_live_kda_enabled: bool = False
+    # SFX one-shots, ducked under the mic, in the comms-safe Valorant mix.
+    valorant_sfx_enabled: bool = False
     # AI steps of the Valorant pipeline, each off by default.
     valorant_jev_enabled: bool = False  # Jev questions per ranked round
     # Jev's price for the spend ledger (docs/specs/spec-grokbot-team.md); output is free.
