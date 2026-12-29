@@ -110,16 +110,21 @@ def _record_decision(key: str, backend: str, model: str, usage) -> None:
     record_spend(key, f"{SPEND_PREFIX}{backend}", model, usage, price=price)
 
 
-def _jev_fingerprint() -> str:
+def _jev_fingerprint(segments: list[dict] | None = None) -> str:
     from .. import decisions
 
     backend = decisions.select_backend()
     model = {"jev": settings.typesafe_model, "haiku": settings.ranker_model}.get(backend, "")
+    # The whole transcript, not the slice inside a window: a saved trim moves the
+    # window, and that alone must not cost another ask.
+    heard = [[s.get(k) for k in ("start_seconds", "end_seconds", "text", "speaker")]
+             for s in segments or []]  # fmt: skip
     return fingerprint(
         backend,
         model,
         {k: q.model_dump(mode="json") for k, q in QUESTIONS.items()},
         [settings.valorant_jev_enabled, settings.decisions_backend],
+        *([heard] if heard else []),
     )
 
 
@@ -133,7 +138,7 @@ def _judge_all(cache: AiCache, rounds: list[Round], segments: list[dict], ask) -
     from .. import decisions
     from ..decisions.usage import capture_usage
 
-    fp = _jev_fingerprint()
+    fp = _jev_fingerprint(segments)
     todo = []
     for r in rounds:
         hit = cache.verdicts.get(round_key(r, fp))

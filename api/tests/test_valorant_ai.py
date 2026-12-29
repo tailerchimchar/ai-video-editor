@@ -430,6 +430,29 @@ def test_cache_misses_when_the_setup_changes(label, monkeypatch):
     assert run() == (0, 1) and run() == (0, 0)
 
 
+def test_jev_cache_misses_when_the_transcript_changes(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
+    calls = []
+
+    def confirm(video, marks, summary, *, backend):
+        return play_confirm.PlayConfirmation(approach_s=6, engage_s=10), marks[0] - 12
+
+    def run(segments, force=False):
+        calls.clear()
+        pipeline.run_pipeline("a1", "v.mp4", events_file=label, render=False, backend=object(),
+                              ask=lambda i: calls.append(i) or _ask(i), confirm=confirm,
+                              segments=segments, force=force)  # fmt: skip
+        return len(calls)
+
+    assert run(SEGMENTS) == 1
+    assert run([dict(s) for s in SEGMENTS]) == 0  # saved trims don't invalidate it
+    assert run(SEGMENTS, force=True) == 0
+    redone = [{**SEGMENTS[0], "text": "there we go"}, *SEGMENTS[1:]]
+    assert run(redone) == 1 and run(redone) == 0
+    assert "there we go" not in ai_cache.cache_path("a1").read_text()
+
+
 def test_no_fight_trim_is_retried(label, monkeypatch):
     monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
     calls = []
