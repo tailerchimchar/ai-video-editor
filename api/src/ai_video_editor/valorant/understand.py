@@ -14,7 +14,7 @@ from ..config import settings
 from ..overwolf_log import events_for_video
 from .models import RoundNote, Side, Storyboard
 from .plays import rank_plays
-from .rounds import build_rounds, parse_events
+from .rounds import build_ocr_rounds, build_rounds, checked_kda, parse_events
 
 _log = logging.getLogger(__name__)
 FLAG = "VALORANT_STORYBOARD_ENABLED"
@@ -166,7 +166,28 @@ def understand_game(
     if first_side not in (None, "attack", "defense"):
         raise StoryboardError(f"unknown side {first_side!r}")
     duration = float(duration_s or doc.get("duration_s") or events[-1].t_s + 10)
-    rounds = build_rounds(events, duration, notes=_notes(raw_notes), first_side=first_side)
+    notes = _notes(raw_notes)
+    hud = None
+    if not notes and video_path:  # explicit notes stay an override
+        from .ocr import read_hud
+
+        hud = read_hud(video_path)
+    extra: dict = {}
+    if hud is not None and hud.scores:
+        rounds = build_ocr_rounds(
+            events,
+            duration,
+            hud.scores,
+            final=hud.final,
+            end_s=hud.end_s,
+            kda=hud.kda,
+            first_side=first_side,
+        )
+        extra = {"ocr": True, "final_score": hud.final, "kda_reads": checked_kda(hud.kda, events)}
+    else:
+        if hud is not None:
+            _log.warning("no round score read off %s; inferring rounds from events", asset_id)
+        rounds = build_rounds(events, duration, notes=notes, first_side=first_side)
     rank_plays(rounds)
     board = Storyboard(
         asset_id=asset_id,
@@ -174,6 +195,7 @@ def understand_game(
         won=any(e.type == "victory" for e in events),
         events=events,
         rounds=rounds,
+        **extra,
     )
     save_storyboard(board)
     return board

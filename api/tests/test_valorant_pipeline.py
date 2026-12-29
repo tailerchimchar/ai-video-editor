@@ -244,7 +244,8 @@ def test_render_graph(ws, cmds):
     assert "tpad" not in fc and "loop" not in fc
 
 
-def test_live_score_when_unknown(ws, cmds):
+def test_live_score_when_unknown(ws, cmds, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_calibrated_profile_enabled", True)
     _board(ws, notes=False)
     plan = plan_short("a1", strip=True, callouts=False, safe_audio=False)
     edits.apply_short_overlays("v.mp4", str(ws / "o.mp4"), start=195, end=210, valorant=plan)

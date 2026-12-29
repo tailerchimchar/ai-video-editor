@@ -42,6 +42,20 @@ class Kda(_Model):
     assists: int = 0
 
 
+class ScoreRead(_Model):
+    """A score read off the HUD, from second `t_s` on."""
+
+    t_s: float
+    score: Score
+
+
+class KdaRead(_Model):
+    """The owner's K/D/A read off the Tab scoreboard at second `t_s`."""
+
+    t_s: float
+    kda: Kda
+
+
 class Kill(_Model):
     t_s: float
     headshot: bool = False
@@ -92,7 +106,8 @@ class Round(_Model):
     death_s: float | None = None
     bursts: list[Burst] = Field(default_factory=list)
     outcome: Outcome = Field(default_factory=Outcome)
-    kda_before: Kda = Field(default_factory=Kda)
+    kda_before: Kda | None = Field(default_factory=Kda)  # None: OCR did not read it
+    kda_after: Kda | None = None  # OCR only: the last read of the round
     window: Window | None = None
     rank: int | None = None
 
@@ -127,6 +142,9 @@ class Storyboard(_Model):
     won: bool = False  # the log saw a victory; False is not proof of a loss
     events: list[Event] = Field(default_factory=list)
     rounds: list[Round] = Field(default_factory=list)
+    ocr: bool = False  # score and K/D/A come from the HUD only
+    final_score: ScoreRead | None = None
+    kda_reads: list[KdaRead] = Field(default_factory=list)
 
     def round_at(self, t: float) -> Round | None:
         return next((r for r in self.rounds if r.start_s <= t <= r.end_s), None)

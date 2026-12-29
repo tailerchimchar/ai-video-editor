@@ -62,7 +62,9 @@ def comms_safe_filter(
         return f"anullsrc=r=48000:cl=stereo,atrim=0:{dur}[{out}]"
     game, mic = tracks
     rel = relative_mutes(mutes, start, end)
-    graph = audio_filter(mic, mic_mutes=rel)
-    graph = graph.replace("[0:a:0]", f"[0:a:{game}]", 1)
+    # The game input follows the mic chain; replacing the first "[0:a:0]" would
+    # hit the mic when the mic is track 0.
+    mic_chain, game_chain = audio_filter(mic, mic_mutes=rel).split("[m];[0:a:0]", 1)
+    graph = f"{mic_chain}[m];[0:a:{game}]{game_chain}"
     graph = graph.replace("[g];", f"{_mute_filters(rel)}[g];", 1)
     return graph[: -len("[a]")] + f",aresample=48000[{out}]"
