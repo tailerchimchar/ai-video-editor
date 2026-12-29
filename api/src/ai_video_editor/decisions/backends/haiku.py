@@ -30,6 +30,7 @@ from ..models import (
     DecisionError,
     TypedQuestion,
 )
+from ..usage import report_usage
 
 _MALFORMED_RETRIES = 1
 _TOKENS_PER_ITEM = 48
@@ -89,7 +90,7 @@ def _call(client, question: TypedQuestion, states: list[dict], output_model: typ
         reserve_call("decisions", settings.decisions_max_calls, "DECISIONS_MAX_CALLS")
     except SpendCapError as exc:
         raise DecisionError(str(exc)) from exc
-    return client.messages.parse(
+    response = client.messages.parse(
         model=settings.ranker_model,
         max_tokens=256 + _TOKENS_PER_ITEM * len(states),
         system=[
@@ -102,6 +103,8 @@ def _call(client, question: TypedQuestion, states: list[dict], output_model: typ
         messages=[{"role": "user", "content": _user_turn(question, states)}],
         output_format=output_model,
     )
+    report_usage("haiku", settings.ranker_model, getattr(response, "usage", None))
+    return response
 
 
 @observe(name="typed-decision-batch", as_type="generation")

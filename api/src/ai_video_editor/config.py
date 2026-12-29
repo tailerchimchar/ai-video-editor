@@ -530,6 +530,15 @@ class Settings(BaseSettings):
     valorant_overlays_enabled: bool = False
     # short_overlays on Valorant: game + mic tracks only, system track never mixed in.
     valorant_comms_safe_audio_enabled: bool = False
+    # AI steps of the Valorant pipeline, each off by default.
+    valorant_jev_enabled: bool = False  # Jev questions per ranked round
+    # Jev's price for the spend ledger (docs/specs/spec-grokbot-team.md); output is free.
+    typesafe_usd_per_mtok_in: float = 0.042
+    # VLM trims anchored on Outplayed kill/clutch times; also shows the shipped
+    # cut examples in valorant_examples.jsonl.
+    valorant_clip_trims_enabled: bool = False
+    valorant_ranker_note_enabled: bool = False  # Valorant note in the Claude ranker prompt
+    valorant_montage_critic_enabled: bool = False  # watch_montage after the render
 
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.

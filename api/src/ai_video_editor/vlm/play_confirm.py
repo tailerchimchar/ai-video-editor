@@ -561,3 +561,113 @@ def sweep_game(
                     _log.warning("play sweep chunk failed: %s", exc)
         start = end
     return findings
+
+
+# --- Valorant -----------------------------------------------------------------
+
+VALORANT_LEAD_S = 12.0
+VALORANT_TAIL_S = 10.0
+VALORANT_FPS = 1.0  # duels are short; the League 0.5 fps would miss them
+VALORANT_USER = (
+    "Label all {n} frames. Expected: {summary}. The game client "
+    "logged the owner's kills or objectives at seconds {rel}."
+)
+
+
+def _valorant_system(fps: float, n_frames: int) -> str:
+    from .corrections import load_cut_examples
+
+    step = 1.0 / fps if fps > 0 else 0.0
+    examples = "\n".join(f"- {c.rule} ({c.example})" for c in load_cut_examples("valorant"))
+    return (
+        "You are watching Valorant gameplay from the recording owner's point of view.\n"
+        "HUD notes: the top bar shows alive allies on the left and enemies on the right; a red "
+        "spike icon replaces the timer after the plant. The owner's kills show as an emblem "
+        "above the ability bar. Round results "
+        "(WON, LOST, CLUTCH, ACE) appear under the timer. Ignore the Tab scoreboard. The "
+        "kill feed and the scoreboard's name column are blacked out on purpose.\n"
+        f"You are given {n_frames} frames in time order, one every {step:g} seconds; each "
+        "frame has its second burned in at the top-left.\n\n"
+        "Label EVERY frame by its burned-in second with exactly one state:\n"
+        "- 'none': buy phase, rotating, or walking with no contact expected.\n"
+        "- 'approach': the owner is setting up the fight: holding an angle, using utility, "
+        "peeking, or moving in for a retake.\n"
+        "- 'fighting': an enemy is engaged, shots are traded, or the spike is being planted or "
+        "defused under pressure.\n"
+        "- 'aftermath': the fight or the round is over.\n"
+        "kill_banner is true only when the owner's kill emblem is visible. allies_visible / "
+        "enemies_visible count players still alive on each side in the top bar. flank is "
+        "null. description is one plain sentence without player names.\n"
+        + (f"\nHow this owner likes cuts trimmed:\n{examples}\n" if examples else "")
+        + '\nReturn ONLY JSON: {"frames": [{"second": 0, "state": "none", "kill_banner": '
+        'false, "allies_visible": 1, "enemies_visible": 1}, ...], "flank": null, '
+        '"description": "one sentence"}'
+    )
+
+
+def confirm_valorant_play(
+    video_path: str,
+    anchors_s: list[float],
+    summary: str,
+    *,
+    backend: VLMBackend,
+    fps: float = VALORANT_FPS,
+) -> tuple[PlayConfirmation | None, float]:
+    """`confirm_play` for Valorant: the window is anchored on the Outplayed kill
+    and clutch times `anchors_s` instead of the Riot timeline. Same contract:
+    (confirmation or None, window start); only `SpendCapError` escapes."""
+    from ..valorant.mask import blank, source_rects
+
+    first, last = min(anchors_s), max(anchors_s)
+    start = max(0.0, first - VALORANT_LEAD_S)
+    end = last + VALORANT_TAIL_S
+    duration = get_duration_seconds(video_path)
+    if duration > 0:
+        end = min(end, duration)
+        start = min(start, max(0.0, end - 1.0))
+    rel = ", ".join(f"{a - start:.0f}" for a in sorted(anchors_s))
+    with tempfile.TemporaryDirectory(prefix="play_confirm_") as tmp:
+        frames = sample_window(video_path, Path(tmp), start_s=start, end_s=end, fps=fps)
+        if not frames:
+            return None, start
+        try:
+            blank(frames, source_rects())  # inside the try: a failed mask sends nothing
+            labels = run_with_retry(
+                backend,
+                frames=frames,
+                system_prompt=_valorant_system(fps, len(frames)),
+                user_prompt=VALORANT_USER.format(n=len(frames), summary=summary, rel=rel),
+                response_model=FrameLabels,
+                max_tokens=CONFIRM_MAX_TOKENS,
+            )
+        except SpendCapError:
+            raise
+        except Exception as exc:  # unavailable or unparsable: fall back, never fatal
+            _log.warning("valorant play confirm failed: %s", exc)
+            return None, start
+    conf = derive_confirmation(
+        labels, first_kill_rel_s=first - start, last_kill_rel_s=last - start, window_s=end - start
+    )
+    return conf, start
+
+
+def valorant_setup() -> list:
+    """What shapes a Valorant trim answer, for the cache fingerprint."""
+    from ..valorant.mask import source_rects
+    from .corrections import load_cut_examples
+
+    backend = (settings.play_confirm_backend or settings.vlm_backend).lower()
+    models = {
+        "anthropic": settings.play_confirm_model,
+        "gemini": settings.gemini_model,
+    }
+    return [
+        backend,
+        models.get(backend, [settings.vlm_model_primary, settings.vlm_model_fallback]),
+        _valorant_system(VALORANT_FPS, 0),
+        VALORANT_USER,
+        [[c.rule, c.example] for c in load_cut_examples("valorant")],
+        [VALORANT_LEAD_S, VALORANT_TAIL_S, VALORANT_FPS, CONFIRM_MAX_TOKENS],
+        [settings.valorant_clip_trims_enabled, settings.valorant_calibrated_profile_enabled],
+        [settings.play_confirm_lead_s, source_rects()],
+    ]

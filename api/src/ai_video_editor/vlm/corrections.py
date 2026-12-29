@@ -80,15 +80,13 @@ def _examples_path(game: str) -> Path:
     return seed if seed.is_file() else live
 
 
-def load_recent_corrections(game: str, limit: int = 10) -> list[Correction]:
-    """Read the most recent `limit` corrections for `game`. Newest first
-    by FILE ORDER — last-appended line wins, regardless of the `added_at`
-    timestamp. Robust to same-microsecond appends and clock skew.
+# Reference cuts shipped in the seed file. They are not owner corrections: they
+# show only with VALORANT_CLIP_TRIMS_ENABLED and always come from the seed, since
+# an older workspace file would not have them.
+CUT_EXAMPLE_TAG = "cut_example"
 
-    Silently drops malformed lines so one bad append doesn't kneecap
-    the whole prompt.
-    """
-    path = _examples_path(game)
+
+def _read_rows(path: Path) -> list[Correction]:
     if not path.is_file():
         return []
     out: list[Correction] = []
@@ -97,10 +95,31 @@ def load_recent_corrections(game: str, limit: int = 10) -> list[Correction]:
         if not line:
             continue
         try:
-            data = json.loads(line)
-            out.append(Correction(**data))
+            out.append(Correction(**json.loads(line)))
         except (json.JSONDecodeError, TypeError):
             continue
+    return out
+
+
+def load_cut_examples(game: str) -> list[Correction]:
+    """The shipped reference cuts for `game`; empty while the flag is off."""
+    if not settings.valorant_clip_trims_enabled:
+        return []
+    rows = _read_rows(hint_files.HINTS_DIR / _examples_name(game))
+    return [c for c in rows if CUT_EXAMPLE_TAG in c.tags]
+
+
+def load_recent_corrections(game: str, limit: int = 10) -> list[Correction]:
+    """Read the most recent `limit` corrections for `game`. Newest first
+    by FILE ORDER — last-appended line wins, regardless of the `added_at`
+    timestamp. Robust to same-microsecond appends and clock skew.
+
+    Silently drops malformed lines so one bad append doesn't kneecap
+    the whole prompt.
+    """
+    out = [c for c in _read_rows(_examples_path(game)) if CUT_EXAMPLE_TAG not in c.tags]
+    # Examples go first in file order so real corrections outrank them.
+    out = load_cut_examples(game) + out
     # Reverse so newest (last appended) is first, then cap.
     return list(reversed(out))[:limit]
 

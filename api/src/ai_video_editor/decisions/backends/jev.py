@@ -18,6 +18,7 @@ fake and the real one is a thin `httpx` POST.
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from typing import Any, Protocol
 
 import httpx
@@ -32,6 +33,7 @@ from ..models import (
     ScoreQuestion,
     TypedQuestion,
 )
+from ..usage import report_usage
 
 _log = logging.getLogger(__name__)
 
@@ -74,6 +76,14 @@ class HttpTransport:
             payload.get("model"),
             len(questions),
             usage.get("input_tokens"),
+        )
+        report_usage(
+            "jev",
+            self.model,
+            SimpleNamespace(
+                input_tokens=usage.get("input_tokens") or 0,
+                output_tokens=usage.get("output_tokens") or 0,
+            ),
         )
         return payload["answers"]
 

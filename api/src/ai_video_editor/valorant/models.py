@@ -90,6 +90,16 @@ class Window(_Model):
     source: Literal["events", "vlm"] = "events"
 
 
+class Verdict(_Model):
+    """Jev's answers about a round; None where it had no opinion."""
+
+    is_clutch: bool | None = None
+    won: bool | None = None
+    hype: int | None = Field(None, ge=1, le=5)
+    funny: int | None = Field(None, ge=1, le=5)
+    teammate_talking: bool | None = None
+
+
 class Round(_Model):
     id: str
     number: int  # 1-based; a lower bound when `number_exact` is False
@@ -110,6 +120,7 @@ class Round(_Model):
     kda_after: Kda | None = None  # OCR only: the last read of the round
     window: Window | None = None
     rank: int | None = None
+    verdict: Verdict | None = None
 
     @property
     def multikill(self) -> int:
