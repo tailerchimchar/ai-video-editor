@@ -1,18 +1,27 @@
 """Valorant AI wiring. Every model call here is a fake."""
 
+import base64
+import io
 import json
+import shutil
+import sqlite3
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from tests.test_valorant_pipeline import ITEMS
 
 from ai_video_editor import anthropic_surface, ranker
 from ai_video_editor.config import Settings, settings
 from ai_video_editor.decisions import Answer, ScoreQuestion
 from ai_video_editor.decisions.backends import jev
-from ai_video_editor.valorant import cli, pipeline, questions, understand
+from ai_video_editor.decisions.usage import report_usage
+from ai_video_editor.profiles import load_profile
+from ai_video_editor.valorant import ai_cache, cli, mask, pipeline, questions, understand
 from ai_video_editor.valorant.models import Window
-from ai_video_editor.vlm import corrections, play_confirm
+from ai_video_editor.vlm import corrections, play_confirm, watch_montage
 from ai_video_editor.vlm.watch_montage import WatchResult
 
 FLAGS = (
@@ -35,6 +44,7 @@ def label(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
     monkeypatch.setattr(settings, "valorant_comms_safe_audio_enabled", True)
     monkeypatch.setattr(anthropic_surface, "check_budget", lambda *a, **k: None)
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "t.db"))
     path = tmp_path / "label.json"
     path.write_text(json.dumps({"duration_s": 320, "events": {"items": ITEMS}}))
     return path
@@ -148,6 +158,7 @@ def test_confirm_valorant_play(label, monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
     monkeypatch.setattr(play_confirm, "get_duration_seconds", lambda v: 400.0)
     spans = []
+    Image.new("RGB", (320, 180), "white").save(tmp_path / "f.jpg")
     monkeypatch.setattr(
         play_confirm, "sample_window", lambda v, d, **k: spans.append(k) or [tmp_path / "f.jpg"]
     )
@@ -213,3 +224,156 @@ def test_cli_pipeline(label, capsys):
     argv = ["--asset", "a1", "--source", "v.mp4", "--events", str(label)]
     assert cli.main([*argv, "--pipeline", "--no-render", "--top", "1"]) == 0
     assert "events -> rounds -> rank" in capsys.readouterr().out
+
+
+# ---------- cache and ledger ----------
+
+
+def test_rerun_reuses_paid_answers(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
+
+    def confirm(video, marks, summary, *, backend):
+        return play_confirm.PlayConfirmation(approach_s=6, engage_s=10), marks[0] - 12
+
+    kw = dict(events_file=label, render=False, backend=object(), segments=[])
+    first = pipeline.run_pipeline("a1", "v.mp4", ask=_ask, confirm=confirm, **kw)
+    assert ai_cache.cache_path("a1").parent == understand.storyboard_path("a1").parent
+    calls = []
+    again = pipeline.run_pipeline(
+        "a1", "v.mp4", ask=lambda i: calls.append(i), confirm=lambda *a, **k: calls.append(a),
+        force=True, **kw,
+    )  # fmt: skip
+    assert calls == []
+    assert [r.window for r in again.picks] == [r.window for r in first.picks]
+    assert [r.verdict for r in again.picks] == [r.verdict for r in first.picks]
+
+
+def test_fallbacks_are_not_cached(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
+    pipeline.run_pipeline(
+        "a1", "v.mp4", events_file=label, render=False, backend=object(), segments=[],
+        ask=lambda items: [Answer(value=True, probability=1.0, backend="rules")] * len(items),
+        confirm=lambda v, m, s, **k: (None, 0.0),
+    )  # fmt: skip
+    assert not ai_cache.cache_path("a1").exists()
+
+
+def test_jev_calls_reach_the_ledger(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    body = {"usage": {"input_tokens": 1_000_000, "output_tokens": 50}, "answers": {}}
+    reply = SimpleNamespace(status_code=200, json=lambda: body)
+    transport = jev.HttpTransport("k", client=SimpleNamespace(post=lambda *a, **k: reply))
+
+    def ask(items):
+        transport.ask({}, {})
+        return _ask(items)
+
+    pipeline.run_pipeline("a1", "v.mp4", events_file=label, render=False, ask=ask, segments=[])
+    report_usage("jev", "m", SimpleNamespace(input_tokens=5))  # outside the pipeline: ignored
+    with sqlite3.connect(settings.database_path) as db:
+        rows = db.execute("SELECT asset_id, feature, cost_usd FROM spend_ledger").fetchall()
+    assert rows == [("plays:a1", "play_jev", pytest.approx(0.042))]
+
+
+# ---------- masking ----------
+
+
+def _px(img, x, y):
+    return max(img.convert("RGB").getpixel((int(x * img.width), int(y * img.height))))
+
+
+def _centre(name):
+    r = load_profile("valorant").calibrated_regions[name]
+    return r.x + r.w / 2, r.y + r.h / 2
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_trim_frames_are_masked(label, monkeypatch, calibrated):
+    monkeypatch.setattr(settings, "valorant_calibrated_profile_enabled", calibrated)
+    monkeypatch.setattr(play_confirm, "get_duration_seconds", lambda v: 400.0)
+
+    def sample(v, d, **k):
+        Image.new("RGB", (640, 360), "white").save(d / "f.jpg")
+        return [d / "f.jpg"]
+
+    monkeypatch.setattr(play_confirm, "sample_window", sample)
+    sent = []
+
+    class Fake:
+        name = "fake"
+
+        def call(self, **kw):
+            sent.extend(Image.open(f).convert("RGB") for f in kw["frames"])
+            return json.dumps({"frames": []})
+
+    play_confirm.confirm_valorant_play("v.mp4", [100.0], "1 kill", backend=Fake())
+    assert sent
+    for img in sent:
+        assert _px(img, *_centre("killfeed")) < 20 and _px(img, *_centre("tab_names")) < 20
+        assert _px(img, 0.6, 0.8) > 230
+
+    sent.clear()
+    monkeypatch.setattr(mask, "NAME_REGIONS", ("missing",))
+    assert play_confirm.confirm_valorant_play("v.mp4", [100.0], "x", backend=Fake())[0] is None
+    assert sent == []
+
+
+@pytest.mark.skipif(shutil.which(settings.ffmpeg_path) is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("overlays", [False, True])
+def test_critic_frames_are_masked(label, monkeypatch, tmp_path, overlays):
+    monkeypatch.setattr(settings, "valorant_montage_critic_enabled", True)
+    monkeypatch.setattr(settings, "valorant_overlays_enabled", overlays)
+    monkeypatch.setattr(settings, "valorant_calibrated_profile_enabled", True)
+    monkeypatch.setattr(settings, "anthropic_api_key", "k")
+    monkeypatch.setattr(settings, "shorts_zoom_out", 1.44)
+    video = tmp_path / "m.mp4"
+    subprocess.run(
+        [settings.ffmpeg_path, "-v", "error", "-f", "lavfi", "-i", "color=white:s=360x640:d=2",
+         "-pix_fmt", "yuv420p", str(video)],
+        check=True,
+    )  # fmt: skip
+    sent, ledger = [], []
+
+    def parse(**kw):
+        for part in kw["messages"][0]["content"]:
+            if part["type"] == "image":
+                raw = base64.b64decode(part["source"]["data"])
+                sent.append(Image.open(io.BytesIO(raw)).convert("RGB"))
+        return SimpleNamespace(parsed_output=None, usage=None)
+
+    client = SimpleNamespace(messages=SimpleNamespace(parse=parse))
+    monkeypatch.setattr(watch_montage.anthropic, "Anthropic", lambda **k: client)
+    monkeypatch.setattr(watch_montage, "record_spend", lambda *a: ledger.append(a[:2]))
+    pipeline.critique("a1", video)
+    assert ledger == [("plays:a1", "play_watch")] and sent
+
+    cell = sent[0].crop((0, 0, sent[0].width // 2, sent[0].height // 2))
+    top = load_profile("valorant").calibrated_regions["scoreboard"]
+    cut = top.y + top.h if overlays else 0.0
+    crop_w = 9 / 16 * 1.44 * 9 / 16
+    fg_h = 720 * (1 - cut) / (9 / 16 * 1.44)
+
+    def on_short(name):
+        x, y = _centre(name)
+        x = min(0.99, (x - (1 - crop_w) / 2) / crop_w)
+        return x, ((1280 - fg_h) / 2 + (y - cut) / (1 - cut) * fg_h) / 1280
+
+    assert _px(cell, *on_short("tab_names")) < 20
+    assert _px(cell, 0.8, 0.7) > 230
+    if not overlays:
+        assert _px(cell, 0.7, 170 / 1280) < 20  # the kill feed inset
+
+
+def test_parts_are_kept(label, monkeypatch, tmp_path):
+    from ai_video_editor import compile as comp
+    from ai_video_editor import edits
+
+    board = understand.understand_game("a1", events_file=label)
+    monkeypatch.setattr(
+        edits, "apply_short_overlays", lambda v, p, **k: (Path(p).write_bytes(b"x"), None)
+    )
+    monkeypatch.setattr(comp, "_concat", lambda parts, out: (True, None))
+    pipeline.render_montage(board, board.rounds, "v.mp4", tmp_path / "m.mp4", [])
+    assert len(list(tmp_path.glob("m.part*.mp4"))) == 3

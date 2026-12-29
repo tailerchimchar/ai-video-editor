@@ -579,8 +579,9 @@ def _valorant_system(fps: float, n_frames: int) -> str:
         "You are watching Valorant gameplay from the recording owner's point of view.\n"
         "HUD notes: the top bar shows alive allies on the left and enemies on the right; a red "
         "spike icon replaces the timer after the plant. The owner's kills show as an emblem "
-        "above the ability bar and a highlighted row in the top-right kill feed. Round results "
-        "(WON, LOST, CLUTCH, ACE) appear under the timer. Ignore the Tab scoreboard.\n"
+        "above the ability bar. Round results "
+        "(WON, LOST, CLUTCH, ACE) appear under the timer. Ignore the Tab scoreboard. The "
+        "kill feed and the scoreboard's name column are blacked out on purpose.\n"
         f"You are given {n_frames} frames in time order, one every {step:g} seconds; each "
         "frame has its second burned in at the top-left.\n\n"
         "Label EVERY frame by its burned-in second with exactly one state:\n"
@@ -611,6 +612,8 @@ def confirm_valorant_play(
     """`confirm_play` for Valorant: the window is anchored on the Outplayed kill
     and clutch times `anchors_s` instead of the Riot timeline. Same contract:
     (confirmation or None, window start); only `SpendCapError` escapes."""
+    from ..valorant.mask import blank, source_rects
+
     first, last = min(anchors_s), max(anchors_s)
     start = max(0.0, first - VALORANT_LEAD_S)
     end = last + VALORANT_TAIL_S
@@ -624,6 +627,7 @@ def confirm_valorant_play(
         if not frames:
             return None, start
         try:
+            blank(frames, source_rects())  # inside the try: a failed mask sends nothing
             labels = run_with_retry(
                 backend,
                 frames=frames,

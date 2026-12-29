@@ -12,10 +12,12 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from ..config import settings
-from .models import Round, Storyboard, Window
+from .ai_cache import AiCache, load_cache, round_key, save_cache
+from .models import Round, Storyboard, Verdict, Window
 from .plays import play_text, rank_plays
 from .questions import judge_rounds, other_voice_ranges, rerank
 from .understand import StoryboardError, save_storyboard, understand_game
@@ -88,12 +90,66 @@ def _budget_key(asset_id: str) -> tuple[str, float]:
     return key, spent_usd(key, feature_prefix=SPEND_PREFIX)
 
 
-def _trim_all(board: Storyboard, picks: list[Round], video: str, backend, confirm) -> None:
+def _check_budget(asset_id: str) -> str:
+    """The trims' ledger key and allowance, for the other paid steps."""
+    from ..anthropic_surface import check_budget
+    from ..league.understand import BUDGET_CAP_NAME
+
+    key, spent = _budget_key(asset_id)
+    check_budget(
+        key, cap_usd=spent + settings.game_understanding_budget_usd, cap_name=BUDGET_CAP_NAME
+    )
+    return key
+
+
+def _record_decision(key: str, backend: str, model: str, usage) -> None:
+    from ..anthropic_surface import record_spend
+    from ..league.understand import SPEND_PREFIX
+
+    price = (settings.typesafe_usd_per_mtok_in, 0.0) if backend == "jev" else None
+    record_spend(key, f"{SPEND_PREFIX}{backend}", model, usage, price=price)
+
+
+def _judge_all(cache: AiCache, rounds: list[Round], segments: list[dict], ask) -> None:
+    from .. import decisions
+    from ..decisions.usage import capture_usage
+
+    todo = []
+    for r in rounds:
+        hit = cache.verdicts.get(round_key(r))
+        if hit is None:
+            todo.append(r)
+        else:
+            r.verdict = hit
+    if not todo:
+        return
+    key = _check_budget(cache.asset_id)
+    with capture_usage(partial(_record_decision, key)):
+        judge_rounds(todo, segments, ask or decisions.ask_many)
+    # An empty verdict is the free fallback: ask again next time.
+    fresh = {round_key(r): r.verdict for r in todo if r.verdict not in (None, Verdict())}
+    if fresh:
+        cache.verdicts.update(fresh)
+        save_cache(cache)
+
+
+def _trim_all(
+    board: Storyboard, picks: list[Round], video: str, backend, confirm, cache: AiCache
+) -> None:
     from ..anthropic_surface import SpendCapError
     from .rounds import VICTORY_TRAIL_S
 
     victory = next((e.t_s for e in board.events if e.type == "victory"), None)
     cap = board.duration_s if victory is None else min(board.duration_s, victory + VICTORY_TRAIL_S)
+    todo = []
+    for r in picks:
+        hit = cache.trims.get(round_key(r))
+        if hit is None:
+            todo.append(r)
+        else:
+            r.window = hit
+    if not todo:
+        return
     try:
         if confirm is None:
             from ..vlm.play_confirm import confirm_valorant_play as confirm
@@ -104,10 +160,13 @@ def _trim_all(board: Storyboard, picks: list[Round], video: str, backend, confir
             backend = default_backend(
                 board.asset_id, cap_usd=spent + settings.game_understanding_budget_usd
             )
-        for r in picks:
+        for r in todo:
             marks = anchors(r)
             conf, start = confirm(video, marks, play_text(r), backend=backend)
             r.window = trim_window(r.window, marks, conf, start, cap=cap)
+            if conf is not None:  # None is a failure, so it is retried
+                cache.trims[round_key(r)] = r.window
+                save_cache(cache)
     except SpendCapError as exc:
         _log.warning("valorant trims stopped: %s", exc)
     except Exception as exc:
@@ -142,8 +201,6 @@ def render_montage(
     ok, err = _concat(parts, str(out))
     if not ok:
         raise StoryboardError(f"join failed: {err}")
-    for p in parts:
-        Path(p).unlink(missing_ok=True)
 
 
 def critique(asset_id: str, video: Path, watch: Callable | None = None) -> Path | None:
@@ -151,16 +208,23 @@ def critique(asset_id: str, video: Path, watch: Callable | None = None) -> Path 
     if not settings.valorant_montage_critic_enabled:
         return None
     try:
-        from ..anthropic_surface import check_budget
+        from ..league.understand import SPEND_PREFIX
         from ..vlm.watch_montage import save_critique, watch_montage
+        from .mask import blank_short
+        from .render import ValorantShort, scoreboard_cut
 
-        key = f"valorant:{asset_id}"
-        check_budget(
-            key,
-            cap_usd=settings.game_understanding_budget_usd,
-            cap_name="GAME_UNDERSTANDING_BUDGET_USD",
+        key = _check_budget(asset_id)
+        overlays = settings.valorant_overlays_enabled
+        cut = 0.0
+        if overlays:
+            probe = ValorantShort(Storyboard(asset_id=asset_id, duration_s=0), strip=True)
+            cut = scoreboard_cut(probe)
+        result = (watch or watch_montage)(
+            video,
+            spend_key=key,
+            spend_feature=f"{SPEND_PREFIX}watch",
+            mask=partial(blank_short, overlays=overlays, cut_top=cut),
         )
-        result = (watch or watch_montage)(video, spend_key=key)
         path = video.with_suffix(".critique.md")
         save_critique(result, path)
         return path
@@ -194,11 +258,12 @@ def run_pipeline(
     if segments is None:
         segments = load_segments(asset_id) if settings.valorant_jev_enabled else []
 
+    cache = AiCache(asset_id=asset_id)
+    if settings.valorant_jev_enabled or settings.valorant_clip_trims_enabled:
+        cache = load_cache(asset_id)
     if settings.valorant_jev_enabled and ranked:
-        from .. import decisions
-
         try:
-            judge_rounds(ranked, segments, ask or decisions.ask_many)
+            _judge_all(cache, ranked, segments, ask)
             ranked = rerank(ranked)
             res.steps.append("jev")
         except Exception as exc:
@@ -206,7 +271,7 @@ def run_pipeline(
 
     picks = ranked[: top or settings.shorts_max_clips_per_short]
     if settings.valorant_clip_trims_enabled and picks:
-        _trim_all(board, picks, video, backend, confirm)
+        _trim_all(board, picks, video, backend, confirm, cache)
         res.steps.append("trims")
     if len(res.steps) > 3:
         save_storyboard(board)

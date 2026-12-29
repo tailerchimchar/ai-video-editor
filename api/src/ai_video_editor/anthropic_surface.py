@@ -131,6 +131,7 @@ def record_spend(
     usage,
     *,
     db_path: Path | None = None,
+    price: tuple[float, float] | None = None,
 ) -> float | None:
     """Write one ledger row and return its cost.
 
@@ -145,7 +146,7 @@ def record_spend(
     tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
     tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
     prices = settings.model_prices_usd_per_mtok
-    price = prices.get(model)
+    price = prices.get(model) or price
     if price is None:
         _log.warning(
             "spend ledger: no price for model %r; costing at the most expensive listed price",

@@ -91,3 +91,12 @@ Each AI step is skipped while its flag is off, and a failure keeps the earlier r
   audio flag. Where Jev heard a teammate, mixed-track speech the owner mic doesn't
   cover is muted.
 - **Critic**: writes `<id>.critique.md` beside the render.
+- **Masking** (`valorant/mask.py`): the kill feed and the Tab scoreboard's name column
+  (`tab_names`) are blacked out in every frame before it goes to the trim model or the
+  critic. The measured regions are used even with the calibrated profile off. If
+  masking fails, nothing is sent.
+- **Cache and spend**: Jev verdicts and trims are frozen per round in
+  `WORKSPACE/plays/<id>.valorant-ai.json` and reused on reruns, `--force` included;
+  delete the file to ask again. Failures and rules fallbacks are not cached. Jev,
+  trims and the critic all bill the `plays:<id>` ledger key (`play_jev`,
+  `play_confirm`, `play_watch`). The per-part renders are kept beside the output.

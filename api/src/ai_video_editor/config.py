@@ -532,6 +532,8 @@ class Settings(BaseSettings):
     valorant_comms_safe_audio_enabled: bool = False
     # AI steps of the Valorant pipeline, each off by default.
     valorant_jev_enabled: bool = False  # Jev questions per ranked round
+    # Jev's price for the spend ledger (docs/specs/spec-grokbot-team.md); output is free.
+    typesafe_usd_per_mtok_in: float = 0.042
     # VLM trims anchored on Outplayed kill/clutch times; also shows the shipped
     # cut examples in valorant_examples.jsonl.
     valorant_clip_trims_enabled: bool = False

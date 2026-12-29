@@ -174,6 +174,7 @@ def extract_panels(
     grid: tuple[int, int] = (2, 2),
     tile_width: int = 480,
     quality: int = 82,
+    mask=None,
 ) -> list[Panel]:
     """Sample `video_path` at `fps` and tile every `grid[0]*grid[1]`
     frames into one JPEG in `out_dir`.
@@ -231,6 +232,12 @@ def extract_panels(
     if not frames:
         _log.warning("watch_montage: ffmpeg produced 0 frames")
         return []
+    if mask is not None:
+        try:
+            mask(frames)
+        except Exception as exc:  # fail closed: no unmasked frame is tiled
+            _log.warning("watch_montage: masking failed: %s", exc)
+            return []
 
     # Step 2: Pillow tiles every `cells` frames into one mosaic.
     panels: list[Panel] = []
@@ -424,6 +431,8 @@ def watch_montage(
     api_key: str | None = None,
     model: str | None = None,
     spend_key: str | None = None,
+    spend_feature: str = "watch",
+    mask=None,
 ) -> WatchResult:
     """Panel-pack `video_path` and return the VLM's structured critique.
 
@@ -436,6 +445,7 @@ def watch_montage(
     `fps` sets the sampling rate (long-form story review uses 0.25).
     `spend_key` names the ledger row the call is recorded under (None =
     not recorded); callers check the budget for that key first.
+    `mask(frames)` edits the sampled frames in place before they are tiled.
 
     Never raises -- degrades to `WatchResult(critique=None, error=...)`.
     """
@@ -460,7 +470,8 @@ def watch_montage(
 
     tmp = Path(tempfile.mkdtemp(prefix="watch_montage_"))
     try:
-        panels = extract_panels(path, tmp, fps=fps, grid=grid)
+        extra = {"mask": mask} if mask is not None else {}
+        panels = extract_panels(path, tmp, fps=fps, grid=grid, **extra)
         if not panels:
             return WatchResult(
                 critique=None,
@@ -531,7 +542,7 @@ def watch_montage(
                 error=f"anthropic api error: {exc!s}",
             )
 
-        record_spend(spend_key, "watch", model_id, getattr(resp, "usage", None))
+        record_spend(spend_key, spend_feature, model_id, getattr(resp, "usage", None))
         critique = resp.parsed_output
         if critique is None:
             return WatchResult(

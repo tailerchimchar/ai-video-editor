@@ -268,6 +268,13 @@ w = 0.017188
 h = 0.020833
 description = "OCR box: assists column of the first Tab row."
 
+[calibrated_regions.tab_names]
+x = 0.325
+y = 0.277778
+w = 0.117188
+h = 0.433333
+description = "Name column of the held-tab scoreboard; blanked before frames go to a model."
+
 # ----- Audio layout -----
 # Used only with VALORANT_COMMS_SAFE_AUDIO_ENABLED=true. Tracks are 1-based audio
 # tracks; a stream labelled System / Game / Mic wins over its position. The system
