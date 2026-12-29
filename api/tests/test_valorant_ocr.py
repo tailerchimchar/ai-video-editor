@@ -212,3 +212,58 @@ def test_mic_on_track_zero_keeps_its_role():
     mic, game, _mix = graph.split(";")
     assert mic.startswith("[0:a:0]") and mic.endswith("[m]")
     assert game.startswith("[0:a:2]") and game.endswith("[g]")
+
+
+def test_callouts_only_request_is_not_cropped(tmp_path, monkeypatch):
+    from ai_video_editor.routers.edits import ShortOverlaysRequest, _valorant_short
+
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    monkeypatch.setattr(settings, "valorant_overlays_enabled", True)
+    understand.save_storyboard(_board([]))
+    cmds = []
+    monkeypatch.setattr(edits, "_run_ffmpeg", lambda cmd: cmds.append(cmd) or (True, None))
+
+    def graph(**kw):
+        req = ShortOverlaysRequest(asset_id="a1", start_seconds=140, end_seconds=160, **kw)
+        plan = _valorant_short(req, "Valorant")["valorant"]
+        edits.apply_short_overlays("v.mp4", str(tmp_path / "o.mp4"), start=140, end=160,
+                                   game="Valorant", kda_bar=req.kda_bar, valorant=plan)  # fmt: skip
+        return cmds[-1][cmds[-1].index("-filter_complex") + 1]
+
+    only = graph(valorant_callouts=True)
+    assert edits.plain_hud_9x16()[:60] in only and ".score.ass" not in only
+    both = graph(valorant_callouts=True, kda_bar=True)
+    assert edits.plain_hud_9x16()[:60] not in both and ".score.ass" in both
+
+
+def test_ocr_cache(tmp_path, monkeypatch, calibrated):
+    monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
+    video, label = tmp_path / "v.mp4", tmp_path / "l.json"
+    video.write_bytes(b"one")
+    items = [{"type": e.type, "t_s": e.t_s} for e in EVENTS]
+    label.write_text(json.dumps({"duration_s": 210, "events": {"items": items}}))
+    hud = ocr.HudRead(scores=SCORES, final=FINAL, end_s=200.0, kda=[_kr(20, 0)])
+    calls = []
+    monkeypatch.setattr(ocr, "read_hud", lambda p: calls.append(p) or hud)
+
+    def rebuild():
+        return understand.understand_game("a1", str(video), events_file=label, force=True)
+
+    first = rebuild()
+    assert rebuild() == first and len(calls) == 1
+    cache = tmp_path / "plays" / "a1.ocr.json"
+    assert ocr.cached_hud(str(video), cache) == hud and len(calls) == 1
+    video.write_bytes(b"changed")
+    rebuild()
+    assert len(calls) == 2
+    monkeypatch.setattr(ocr, "OCR_VERSION", ocr.OCR_VERSION + 1)
+    rebuild()
+    assert len(calls) == 3
+    moved = {**ocr.boxes(), "ocr_score_ally": (1, 2, 3, 4)}
+    monkeypatch.setattr(ocr, "boxes", lambda: moved)
+    rebuild()
+    assert len(calls) == 4
+    cache.write_text("{broken")
+    rebuild()
+    assert len(calls) == 5

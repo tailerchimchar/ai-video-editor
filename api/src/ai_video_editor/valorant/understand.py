@@ -169,9 +169,9 @@ def understand_game(
     notes = _notes(raw_notes)
     hud = None
     if not notes and video_path:  # explicit notes stay an override
-        from .ocr import read_hud
+        from .ocr import cached_hud
 
-        hud = read_hud(video_path)
+        hud = cached_hud(video_path, path.with_suffix(".ocr.json"))
     extra: dict = {}
     if hud is not None and hud.scores:
         rounds = build_ocr_rounds(

@@ -60,10 +60,15 @@ def _regions():
     return load_profile("valorant").regions
 
 
+def draws_strip(short: ValorantShort) -> bool:
+    """Whether `add_overlays` draws the strip. The crop below follows the same answer."""
+    return short.board is not None and short.strip
+
+
 def scoreboard_cut(short: ValorantShort) -> float:
     """Fraction of the source height to drop from the top so the game's own
-    scoreboard is not shown under the strip. 0 without the strip."""
-    if short.board is None or not short.strip:
+    scoreboard is not shown under the strip. 0 when no strip is drawn."""
+    if not draws_strip(short):
         return 0.0
     r = _regions().get("scoreboard")
     return round(r.y + r.h, 4) if r else 0.0
@@ -79,7 +84,7 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
     folder, font = fonts_dir_and_family()
     strip_vf = calls_vf = ""
     live = None
-    if short.strip:
+    if draws_strip(short):
         doc = overlays.strip_ass(short.board, start, end, font=font)
         strip_vf = _sidecar(out_path, ".score.ass", doc, folder)
         if overlays.needs_live_score(short.board, start, end):

@@ -13,6 +13,8 @@ out, never filled in. Only the digit boxes reach tesseract and no frame is kept.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -33,6 +35,7 @@ from .models import Kda, KdaRead, Score, ScoreRead
 
 _log = logging.getLogger(__name__)
 
+OCR_VERSION = 1  # bump when a change here alters what is read
 REF_W, REF_H = 1280, 720  # the calibration frame; every source is scaled to it
 MIN_CONF = 60.0
 WINDOW_S = 4  # score samples are medians over this many one-second frames
@@ -494,3 +497,46 @@ def read_hud(video_path: str | None) -> HudRead | None:
     except (OSError, ValueError) as exc:
         _log.warning("valorant ocr failed: %s", exc)
         return None
+
+
+def _cache_key(video_path: str, bx: dict[str, Box]) -> str:
+    st = Path(video_path).stat()
+    ident = [st.st_size, st.st_mtime_ns, sorted(bx.items()), OCR_VERSION]
+    return hashlib.sha256(json.dumps(ident).encode()).hexdigest()
+
+
+def cached_hud(video_path: str | None, cache: Path) -> HudRead | None:
+    """`read_hud`, reused from `cache` while the file, the regions and
+    `OCR_VERSION` are unchanged. A pass that read no score is not kept."""
+    if not video_path or not Path(video_path).is_file():
+        return read_hud(video_path)
+    bx = boxes()
+    if not bx:
+        return read_hud(video_path)
+    key = _cache_key(video_path, bx)
+    try:
+        doc = json.loads(cache.read_text(encoding="utf-8"))
+        if doc["key"] == key:
+            return HudRead(
+                scores=[ScoreRead(**s) for s in doc["scores"]],
+                final=ScoreRead(**doc["final"]) if doc["final"] else None,
+                end_s=doc["end_s"],
+                kda=[KdaRead(**k) for k in doc["kda"]],
+            )
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    hud = read_hud(video_path)
+    if hud is not None and hud.scores:
+        doc = {
+            "key": key,
+            "scores": [s.model_dump() for s in hud.scores],
+            "final": hud.final.model_dump() if hud.final else None,
+            "end_s": hud.end_s,
+            "kda": [k.model_dump() for k in hud.kda],
+        }
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps(doc), encoding="utf-8")
+        except OSError as exc:
+            _log.warning("valorant ocr cache not written: %s", exc)
+    return hud
