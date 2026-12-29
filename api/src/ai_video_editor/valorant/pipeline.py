@@ -16,10 +16,10 @@ from functools import partial
 from pathlib import Path
 
 from ..config import settings
-from .ai_cache import AiCache, load_cache, round_key, save_cache
+from .ai_cache import AiCache, fingerprint, load_cache, round_key, save_cache
 from .models import Round, Storyboard, Verdict, Window
 from .plays import play_text, rank_plays
-from .questions import judge_rounds, other_voice_ranges, rerank
+from .questions import QUESTIONS, judge_rounds, other_voice_ranges, rerank
 from .understand import StoryboardError, save_storyboard, understand_game
 
 _log = logging.getLogger(__name__)
@@ -110,13 +110,33 @@ def _record_decision(key: str, backend: str, model: str, usage) -> None:
     record_spend(key, f"{SPEND_PREFIX}{backend}", model, usage, price=price)
 
 
+def _jev_fingerprint() -> str:
+    from .. import decisions
+
+    backend = decisions.select_backend()
+    model = {"jev": settings.typesafe_model, "haiku": settings.ranker_model}.get(backend, "")
+    return fingerprint(
+        backend,
+        model,
+        {k: q.model_dump(mode="json") for k, q in QUESTIONS.items()},
+        [settings.valorant_jev_enabled, settings.decisions_backend],
+    )
+
+
+def _trim_fingerprint() -> str:
+    from ..vlm.play_confirm import valorant_setup
+
+    return fingerprint(valorant_setup(), MIN_LEAD_S, MIN_TAIL_S)
+
+
 def _judge_all(cache: AiCache, rounds: list[Round], segments: list[dict], ask) -> None:
     from .. import decisions
     from ..decisions.usage import capture_usage
 
+    fp = _jev_fingerprint()
     todo = []
     for r in rounds:
-        hit = cache.verdicts.get(round_key(r))
+        hit = cache.verdicts.get(round_key(r, fp))
         if hit is None:
             todo.append(r)
         else:
@@ -127,7 +147,7 @@ def _judge_all(cache: AiCache, rounds: list[Round], segments: list[dict], ask) -
     with capture_usage(partial(_record_decision, key)):
         judge_rounds(todo, segments, ask or decisions.ask_many)
     # An empty verdict is the free fallback: ask again next time.
-    fresh = {round_key(r): r.verdict for r in todo if r.verdict not in (None, Verdict())}
+    fresh = {round_key(r, fp): r.verdict for r in todo if r.verdict not in (None, Verdict())}
     if fresh:
         cache.verdicts.update(fresh)
         save_cache(cache)
@@ -141,9 +161,14 @@ def _trim_all(
 
     victory = next((e.t_s for e in board.events if e.type == "victory"), None)
     cap = board.duration_s if victory is None else min(board.duration_s, victory + VICTORY_TRAIL_S)
+    try:
+        fp = _trim_fingerprint()
+    except Exception as exc:
+        _log.warning("valorant trims skipped: %s", exc)
+        return
     todo = []
     for r in picks:
-        hit = cache.trims.get(round_key(r))
+        hit = cache.trims.get(round_key(r, fp))
         if hit is None:
             todo.append(r)
         else:
@@ -164,8 +189,9 @@ def _trim_all(
             marks = anchors(r)
             conf, start = confirm(video, marks, play_text(r), backend=backend)
             r.window = trim_window(r.window, marks, conf, start, cap=cap)
-            if conf is not None:  # None is a failure, so it is retried
-                cache.trims[round_key(r)] = r.window
+            # Only a real trim is final. Failures and "no fight" are asked again.
+            if r.window.source == "vlm":
+                cache.trims[round_key(r, fp)] = r.window
                 save_cache(cache)
     except SpendCapError as exc:
         _log.warning("valorant trims stopped: %s", exc)

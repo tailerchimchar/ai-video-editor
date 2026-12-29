@@ -99,6 +99,8 @@ Each AI step is skipped while its flag is off, and a failure keeps the earlier r
   masking fails, nothing is sent.
 - **Cache and spend**: Jev verdicts and trims are frozen per round in
   `WORKSPACE/plays/<id>.valorant-ai.json` and reused on reruns, `--force` included;
-  delete the file to ask again. Failures and rules fallbacks are not cached. Jev,
+  delete the file to ask again. Each key carries a fingerprint of the model, prompt,
+  examples and flags, so changing any of them asks again. Failures, "no fight" trims
+  and rules fallbacks are not cached. Jev,
   trims and the critic all bill the `plays:<id>` ledger key (`play_jev`,
   `play_confirm`, `play_watch`). The per-part renders are kept beside the output.

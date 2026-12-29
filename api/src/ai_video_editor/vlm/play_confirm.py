@@ -568,6 +568,10 @@ def sweep_game(
 VALORANT_LEAD_S = 12.0
 VALORANT_TAIL_S = 10.0
 VALORANT_FPS = 1.0  # duels are short; the League 0.5 fps would miss them
+VALORANT_USER = (
+    "Label all {n} frames. Expected: {summary}. The game client "
+    "logged the owner's kills or objectives at seconds {rel}."
+)
 
 
 def _valorant_system(fps: float, n_frames: int) -> str:
@@ -632,10 +636,7 @@ def confirm_valorant_play(
                 backend,
                 frames=frames,
                 system_prompt=_valorant_system(fps, len(frames)),
-                user_prompt=(
-                    f"Label all {len(frames)} frames. Expected: {summary}. The game client "
-                    f"logged the owner's kills or objectives at seconds {rel}."
-                ),
+                user_prompt=VALORANT_USER.format(n=len(frames), summary=summary, rel=rel),
                 response_model=FrameLabels,
                 max_tokens=CONFIRM_MAX_TOKENS,
             )
@@ -648,3 +649,25 @@ def confirm_valorant_play(
         labels, first_kill_rel_s=first - start, last_kill_rel_s=last - start, window_s=end - start
     )
     return conf, start
+
+
+def valorant_setup() -> list:
+    """What shapes a Valorant trim answer, for the cache fingerprint."""
+    from ..valorant.mask import source_rects
+    from .corrections import load_cut_examples
+
+    backend = (settings.play_confirm_backend or settings.vlm_backend).lower()
+    models = {
+        "anthropic": settings.play_confirm_model,
+        "gemini": settings.gemini_model,
+    }
+    return [
+        backend,
+        models.get(backend, [settings.vlm_model_primary, settings.vlm_model_fallback]),
+        _valorant_system(VALORANT_FPS, 0),
+        VALORANT_USER,
+        [[c.rule, c.example] for c in load_cut_examples("valorant")],
+        [VALORANT_LEAD_S, VALORANT_TAIL_S, VALORANT_FPS, CONFIRM_MAX_TOKENS],
+        [settings.valorant_clip_trims_enabled, settings.valorant_calibrated_profile_enabled],
+        [settings.play_confirm_lead_s, source_rects()],
+    ]

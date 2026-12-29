@@ -5,6 +5,8 @@ Only numbers and flags are stored."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -27,10 +29,17 @@ def cache_path(asset_id: str) -> Path:
     return storyboard_path(asset_id).with_suffix(".valorant-ai.json")
 
 
-def round_key(r: Round) -> str:
+def fingerprint(*parts) -> str:
+    """A short digest of everything that shapes an answer: model, prompt,
+    examples and flags."""
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def round_key(r: Round, fp: str = "") -> str:
     """The round's id and bounds, so a rebuilt storyboard that numbers its
-    rounds differently can't pick up another round's answer."""
-    return f"{r.id}@{r.start_s:.2f}-{r.end_s:.2f}"
+    rounds differently can't pick up another round's answer, plus the
+    fingerprint of the setup that produced it."""
+    return f"{r.id}@{r.start_s:.2f}-{r.end_s:.2f}#{fp}"
 
 
 def load_cache(asset_id: str) -> AiCache:

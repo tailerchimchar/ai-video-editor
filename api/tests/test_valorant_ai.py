@@ -362,8 +362,11 @@ def test_critic_frames_are_masked(label, monkeypatch, tmp_path, overlays):
 
     assert _px(cell, *on_short("tab_names")) < 20
     assert _px(cell, 0.8, 0.7) > 230
-    if not overlays:
-        assert _px(cell, 0.7, 170 / 1280) < 20  # the kill feed inset
+    # The kill feed inset exists only in the layout without overlays.
+    inset = _px(cell, 0.7, 170 / 1280)
+    assert inset > 230 if overlays else inset < 20
+    # The sliver of the source kill feed inside the centre crop.
+    assert _px(cell, *on_short("killfeed")) < 20
 
 
 def test_parts_are_kept(label, monkeypatch, tmp_path):
@@ -377,3 +380,65 @@ def test_parts_are_kept(label, monkeypatch, tmp_path):
     monkeypatch.setattr(comp, "_concat", lambda parts, out: (True, None))
     pipeline.render_montage(board, board.rounds, "v.mp4", tmp_path / "m.mp4", [])
     assert len(list(tmp_path.glob("m.part*.mp4"))) == 3
+
+
+def _counted(label):
+    calls = {"ask": 0, "confirm": 0}
+
+    def ask(items):
+        calls["ask"] += 1
+        return _ask(items)
+
+    def confirm(video, marks, summary, *, backend):
+        calls["confirm"] += 1
+        return play_confirm.PlayConfirmation(approach_s=6, engage_s=10), marks[0] - 12
+
+    def run():
+        calls.update(ask=0, confirm=0)
+        pipeline.run_pipeline("a1", "v.mp4", events_file=label, render=False, ask=ask,
+                              backend=object(), confirm=confirm, segments=[],
+                              top=1, force=True)  # fmt: skip
+        return calls["ask"], calls["confirm"]
+
+    return run
+
+
+def test_cache_misses_when_the_setup_changes(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
+    monkeypatch.setattr(settings, "decisions_backend", "jev")
+    monkeypatch.setattr(settings, "typesafe_api_key", "k")
+    monkeypatch.setattr(settings, "play_confirm_backend", "anthropic")
+    run = _counted(label)
+    assert run() == (1, 1) and run() == (0, 0)
+
+    monkeypatch.setattr(settings, "typesafe_model", "jev-next")
+    assert run() == (1, 0)
+    q = questions.QUESTIONS["won"].model_copy(update={"prompt": "changed"})
+    monkeypatch.setitem(questions.QUESTIONS, "won", q)
+    assert run() == (1, 0)
+    monkeypatch.setattr(settings, "decisions_backend", "auto")
+    assert run() == (1, 0)
+
+    monkeypatch.setattr(settings, "play_confirm_model", "other-model")
+    assert run() == (0, 1)
+    monkeypatch.setattr(play_confirm, "VALORANT_USER", "changed {n}")
+    assert run() == (0, 1)
+    monkeypatch.setattr(corrections, "load_cut_examples", lambda g: [])
+    assert run() == (0, 1)
+    monkeypatch.setattr(settings, "valorant_calibrated_profile_enabled", True)
+    assert run() == (0, 1) and run() == (0, 0)
+
+
+def test_no_fight_trim_is_retried(label, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_clip_trims_enabled", True)
+    calls = []
+
+    def confirm(video, marks, summary, *, backend):
+        calls.append(marks)
+        return play_confirm.PlayConfirmation(), marks[0] - 12
+
+    for _ in range(2):
+        pipeline.run_pipeline("a1", "v.mp4", events_file=label, render=False,
+                              backend=object(), confirm=confirm, top=1)  # fmt: skip
+    assert len(calls) == 2 and not ai_cache.cache_path("a1").exists()
