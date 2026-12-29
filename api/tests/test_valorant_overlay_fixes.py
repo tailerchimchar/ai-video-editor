@@ -9,9 +9,18 @@ import pytest
 from ai_video_editor import edits, short_overlays_wire
 from ai_video_editor.config import Settings, settings
 from ai_video_editor.title_banner import TitleSpec
-from ai_video_editor.valorant import audio, overlays, understand
+from ai_video_editor.valorant import audio, overlays, pipeline, understand
 from ai_video_editor.valorant.live_kda import live_kda_at, live_timeline
-from ai_video_editor.valorant.models import Event, Kda, KdaRead, Kill, Outcome, Round, Storyboard
+from ai_video_editor.valorant.models import (
+    Event,
+    Kda,
+    KdaRead,
+    Kill,
+    Outcome,
+    Round,
+    Storyboard,
+    Window,
+)
 from ai_video_editor.valorant.render import ValorantShort, plan_segments, plan_short
 
 
@@ -60,6 +69,30 @@ def test_lagging_event_is_neither_early_nor_doubled():
     # A read taken before the kill does not swallow it.
     before = _board([("kill", 21)], [(10, _k(0)), (20, _k(0))])
     assert live_timeline(before) == [(10, _k(0)), (21, _k(1))]
+
+
+def test_missed_kill_does_not_swallow_a_new_one():
+    b = _board([("kill", 5), ("kill", 11.5)], [(10, _k(2))])
+    assert live_timeline(b) == [(10, _k(2)), (11.5, _k(3))]
+
+
+def test_later_read_decides_absorption_by_count():
+    ev = [("kill", 5), ("kill", 10.5)]
+    # The later read counts one more kill: the one at 10.5 is new.
+    new = _board(ev, [(10, _k(2)), (30, _k(3))])
+    assert live_timeline(new) == [(10, _k(2)), (10.5, _k(3))]
+    # The later read is unchanged: the read at 10 already held the lagging kill.
+    held = _board([("kill", 5), ("kill", 11.5)], [(10, _k(2)), (30, _k(2))])
+    assert live_timeline(held) == [(11.5, _k(2))]
+    # Each field is judged on its own.
+    mixed = _board([("assist", 20.3), ("kill", 20.5)],
+                   [(10, _k(0)), (20, _k(1, 0, 1)), (40, _k(1, 0, 2))])  # fmt: skip
+    assert live_timeline(mixed) == [(10, _k(0)), (20.3, _k(0, 0, 1)), (20.5, _k(1, 0, 2))]
+
+
+def test_reads_are_floored_and_never_go_back():
+    b = _board([("kill", 20)], [(10, _k(3, -2, -1)), (30, _k(2, 5)), (40, _k(5, 1))])
+    assert live_timeline(b) == [(10, _k(3)), (20, _k(4)), (40, _k(5, 1))]
 
 
 def test_strip_has_no_early_jump_and_no_gap():
@@ -175,6 +208,40 @@ def test_plan_segments(monkeypatch):
     assert sum(len(p.planned) for p in plan_segments(plan, segs)) == 3
 
 
+def test_montage_plans_around_title_and_captions(cmds, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "valorant_overlays_enabled", True)
+    monkeypatch.setattr(settings, "shorts_callout_polish_enabled", True)
+    monkeypatch.setattr(settings, "shorts_title_seconds", 4.0)
+    monkeypatch.setattr("ai_video_editor.compile._concat", lambda parts, out: (True, None))
+    rounds = [_r(1, 100, (10, 20), match_point=True), _r(2, 200, (10, 20))]
+    for r in rounds:
+        r.window = Window(start_s=r.start_s, payoff_s=r.start_s + 20, end_s=r.start_s + 60)
+    seen = []
+    real = edits.apply_short_overlays
+    monkeypatch.setattr(edits, "apply_short_overlays",
+                        lambda *a, **k: seen.append(k) or real(*a, **k))  # fmt: skip
+    words = [{"word": "hello", "start": 219.5, "end": 222.0}]
+    caps = [{"start_seconds": 219.5, "end_seconds": 222.0, "text": "hello", "words": words}]
+    title = TitleSpec("Hi")
+    pipeline.render_montage(_board(rounds=rounds), rounds, "v.mp4", tmp_path / "m.mp4", [],
+                            title=title, captions=caps)  # fmt: skip
+    first, second = seen
+    assert first["title"] is title and "segments" not in first
+    assert second["segments"] == caps and "title" not in second
+    assert [c.start for c in first["valorant"].planned] == [120]
+    assert second["valorant"].planned == []
+    assert len(first["valorant"].dropped) == 2
+
+
+def test_missing_sfx_is_skipped(tmp_path, caplog):
+    wav = tmp_path / "s.wav"
+    wav.write_bytes(b"x")
+    with caplog.at_level(logging.WARNING):
+        kept = audio.check_sfx([(str(tmp_path / "nope.wav"), 1, 0), (str(wav), 2, -3)])
+    assert kept == [audio.Sfx(str(wav), 2, -3)]
+    assert "nope.wav" in caplog.text
+
+
 def test_sfx_wiring(cmds, tmp_path, monkeypatch):
     wav = tmp_path / "s.wav"
     wav.write_bytes(b"x")
@@ -183,8 +250,7 @@ def test_sfx_wiring(cmds, tmp_path, monkeypatch):
         plan_short("a1", **kw)
     monkeypatch.setattr(settings, "valorant_sfx_enabled", True)
     monkeypatch.setattr(understand, "load_storyboard", lambda a: None)
-    with pytest.raises(ValueError, match="not found"):
-        plan_short("a1", **{**kw, "sfx": [("nope.wav", 1, 0)]})
+    assert plan_short("a1", **{**kw, "sfx": [("nope.wav", 1, 0)]}).sfx == []
     plan = plan_short("a1", **kw)
     monkeypatch.setattr("ai_video_editor.candidates.mic_track.probe_audio_streams",
                         lambda p: [])  # fmt: skip

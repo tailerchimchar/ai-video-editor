@@ -1,8 +1,9 @@
 """The strip's K/D/A over time: OCR reads as the base, recorder events in between.
 
-Nothing is shown before the first confident read. Each read replaces the running
-count. The recorder logs an event slightly after the HUD shows it, so a read that
-already includes such an event takes effect at the event, never before it.
+Nothing is shown before the first confident read. Each read raises the running
+count to what it saw; a read lower than the running count is ignored. The recorder
+logs an event slightly after the HUD shows it, so a read that already includes
+such an event takes effect at the event, never before it.
 """
 
 from __future__ import annotations
@@ -12,18 +13,51 @@ from bisect import bisect_right
 from .models import Kda, Storyboard
 from .rounds import EVENT_LAG_S
 
+# How late an event may be and still count as already read when no later read
+# settles it. Measured lag on real recordings is at most this.
+UNCONFIRMED_LAG_S = 1.0
+
 _FIELD = {"kill": 0, "death": 1, "assist": 2}
 Timeline = list[tuple[float, Kda]]
+Read = tuple[float, list[int]]
 
 
 def _kda(v: list[int]) -> Kda:
     return Kda(kills=v[0], deaths=v[1], assists=v[2])
 
 
+def _lower(seen: list[int], than: list[int]) -> bool:
+    return any(s < c for s, c in zip(seen, than, strict=True))
+
+
+def _confirmed(times: list[float], reads: list[Read], i: int, f: int) -> int | None:
+    """How many of the events after read `i` that read already counts, judged by
+    the counts of a later read. None when no later read settles it.
+
+    `times` are the sorted times of one field's events."""
+    t, seen = reads[i]
+    here = bisect_right(times, t)
+    for later_t, later in reads[i + 1 :]:
+        if _lower(later, seen):
+            continue
+        there = bisect_right(times, later_t)
+        new = later[f] - seen[f]
+        unsure = there < len(times) and times[there] <= later_t + EVENT_LAG_S
+        if unsure and new > 0:
+            continue  # that read may itself include an event logged after it
+        return max(0, (there - here) - new)
+    return None
+
+
 def live_timeline(board: Storyboard) -> Timeline:
     """(second, K/D/A from then on), in time order."""
     events = [(e.t_s, _FIELD[e.type]) for e in board.events if e.type in _FIELD]
     events.sort(key=lambda e: e[0])
+    by_field = [[t for t, g in events if g == f] for f in range(3)]
+    reads: list[Read] = [
+        (r.t_s, [max(0, v) for v in (r.kda.kills, r.kda.deaths, r.kda.assists)])
+        for r in sorted(board.kda_reads, key=lambda r: r.t_s)
+    ]
     out: Timeline = []
     count: list[int] | None = None
     used = 0  # events[:used] are already in the count
@@ -47,27 +81,50 @@ def live_timeline(board: Storyboard) -> Timeline:
             used += 1
             show(at)
 
-    for read in sorted(board.kda_reads, key=lambda r: r.t_s):
-        seen = [read.kda.kills, read.kda.deaths, read.kda.assists]
+    for i, (t_read, seen) in enumerate(reads):
         if count is None:
             count = [0, 0, 0]
-            while used < len(events) and events[used][0] <= read.t_s:
+            while used < len(events) and events[used][0] <= t_read:
                 count[events[used][1]] += 1
                 used += 1
         else:
-            tick_until(read.t_s)
-        at = read.t_s
-        # Absorb lagging events the read already counts.
-        while used < len(events) and events[used][0] <= read.t_s + EVENT_LAG_S:
-            t, f = events[used]
-            if count[f] >= seen[f]:
-                break
+            tick_until(t_read)
+            if _lower(seen, count):
+                continue
+        # How many lagging events of each field this read already counts.
+        quota = [0, 0, 0]
+        reach = [t_read + EVENT_LAG_S] * 3
+        for f in range(3):
+            excess = seen[f] - count[f]
+            times = by_field[f]
+            j = bisect_right(times, t_read)
+            if excess <= 0 or j == len(times) or times[j] > reach[f]:
+                continue
+            known = _confirmed(times, reads, i, f)
+            if known is None:
+                quota[f], reach[f] = excess, t_read + UNCONFIRMED_LAG_S
+            else:
+                quota[f] = min(excess, known)
+        taken: set[int] = set()
+        j = used
+        while j < len(events) and events[j][0] <= t_read + EVENT_LAG_S:
+            t, f = events[j]
+            if quota[f] and t <= reach[f]:
+                quota[f] -= 1
+                taken.add(j)
+            j += 1
+        at = t_read
+        extra = [0, 0, 0]  # new events logged before the last absorbed one
+        last = max(taken, default=used - 1)
+        while used <= last:
+            at, f = events[used]
             count[f] += 1
+            if used not in taken:
+                extra[f] += 1
             used += 1
-            at = t
             if out:
-                show(t)
-        count = seen
+                show(at)
+        count = [s + x for s, x in zip(seen, extra, strict=True)]
         show(at)
     if count is not None:
         tick_until(float("inf"))

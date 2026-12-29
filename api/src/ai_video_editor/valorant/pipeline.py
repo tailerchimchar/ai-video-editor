@@ -199,10 +199,52 @@ def _trim_all(
         _log.warning("valorant trims skipped: %s", exc)
 
 
+def _part_overlays(i: int, start: float, end: float, title, captions, style: str) -> dict:
+    """The title (first part only) and the captions that fall inside one part."""
+    extra: dict = {}
+    if title is not None and i == 0:
+        extra["title"] = title
+    mine = [c for c in captions or [] if start <= c["start_seconds"] < end]
+    if mine:
+        extra.update(segments=mine, caption_style=style)
+    return extra
+
+
+def _busy_spans(extra: dict, start: float, end: float, part: str) -> list[tuple[float, float]]:
+    """Recording seconds one part's title and captions cover."""
+    from ..short_overlays_wire import ass_spans, shorts_caption_vf
+
+    busy = []
+    if "title" in extra:
+        shown = max(0.0, end - start)
+        if settings.shorts_title_seconds is not None:
+            shown = min(shown, settings.shorts_title_seconds)
+        busy.append((start, start + shown))
+    if "segments" in extra:
+        shorts_caption_vf(
+            extra["segments"], preset=extra["caption_style"], clip_start=start, out_path=part
+        )
+        doc = Path(part).with_suffix(".ass").read_text(encoding="utf-8")
+        busy += [(start + a, start + b) for a, b in ass_spans(doc)]
+    return busy
+
+
 def render_montage(
-    board: Storyboard, picks: list[Round], video: str, out: Path, mutes: list[tuple[float, float]]
+    board: Storyboard,
+    picks: list[Round],
+    video: str,
+    out: Path,
+    mutes: list[tuple[float, float]],
+    *,
+    title=None,
+    captions: list[dict] | None = None,
+    caption_style: str = "pop",
 ) -> None:
-    """One part per pick through `apply_short_overlays`, joined with hard cuts."""
+    """One part per pick through `apply_short_overlays`, joined with hard cuts.
+
+    `title` (a `TitleSpec`) goes on the first part; `captions` are transcript
+    segments in recording seconds. With SHORTS_CALLOUT_POLISH_ENABLED the callouts
+    are planned around both."""
     from .. import edits
     from ..compile import _concat
     from .render import ValorantShort, plan_segments
@@ -215,10 +257,19 @@ def render_montage(
         safe_audio=settings.valorant_comms_safe_audio_enabled,
         mutes=mutes,
     )
-    plans = plan_segments(plan, [(r.window.start_s, r.window.end_s) for r in picks])
+    windows = [(r.window.start_s, r.window.end_s) for r in picks]
+    names = [str(out.with_name(f"{out.stem}.part{i}.mp4")) for i in range(len(picks))]
+    extras = [
+        _part_overlays(i, a, b, title, captions, caption_style) for i, (a, b) in enumerate(windows)
+    ]
+    busy: list[tuple[float, float]] = []
+    if settings.shorts_callout_polish_enabled and overlays:
+        for extra, (a, b), part in zip(extras, windows, names, strict=True):
+            busy += _busy_spans(extra, a, b, part)
+    plans = plan_segments(plan, windows, busy=busy)
     parts = []
     for i, r in enumerate(picks):
-        part = str(out.with_name(f"{out.stem}.part{i}.mp4"))
+        part = names[i]
         ok, err = edits.apply_short_overlays(
             video,
             part,
@@ -226,6 +277,7 @@ def render_montage(
             end=r.window.end_s,
             game="valorant",
             valorant=plans[i],
+            **extras[i],
         )
         if not ok:
             raise StoryboardError(f"render of {r.id} failed: {err}")

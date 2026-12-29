@@ -11,6 +11,7 @@ rather than falling back to the first track.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,8 @@ from pathlib import Path
 from ..candidates.mic_track import AudioStream
 from ..profiles import AudioLayout
 from ..story.render import _mute_filters, audio_filter, relative_mutes
+
+_log = logging.getLogger(__name__)
 
 Ranges = Sequence[tuple[float, float]]
 
@@ -32,14 +35,16 @@ class Sfx:
 
 
 def check_sfx(sfx) -> list[Sfx]:
-    """Validated `Sfx` items from `Sfx` or (path, at_s, gain_db) tuples."""
+    """Validated `Sfx` items from `Sfx` or (path, at_s, gain_db) tuples.
+    An item whose file is missing is skipped with a warning."""
     out = []
     for item in sfx or ():
         s = item if isinstance(item, Sfx) else Sfx(*item)
-        if not Path(s.path).is_file():
-            raise ValueError(f"sfx file not found: {s.path}")
         if not -60 <= s.gain_db <= 12:
             raise ValueError(f"sfx gain {s.gain_db} dB is outside -60..12")
+        if not Path(s.path).is_file():
+            _log.warning("sfx file not found, skipping: %s", s.path)
+            continue
         out.append(s)
     return out
 
