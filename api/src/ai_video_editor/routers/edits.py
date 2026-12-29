@@ -186,6 +186,11 @@ class ShortOverlaysRequest(BaseModel):
     # Where those captions sit: "center" (vertical centre), "band", "top", or 0..1.
     # None = SHORTS_CAPTION_POSITION (default "center").
     caption_position: str | float | None = None
+    # Valorant only. Situation banners and multi-kill pops (VALORANT_OVERLAYS_ENABLED).
+    valorant_callouts: bool = False
+    # Recording-second [start, end] ranges where a teammate is heard; silenced
+    # (VALORANT_COMMS_SAFE_AUDIO_ENABLED).
+    comms_mutes: list[tuple[float, float]] | None = Field(None, max_length=50)
 
 
 class FocusRequest(_BaseEditRequest):
@@ -353,6 +358,30 @@ async def caption(req: CaptionRequest):
     return RankResponse(job_id=job_id)
 
 
+def _valorant_short(req: ShortOverlaysRequest, game: str | None) -> dict:
+    """`{"valorant": plan}` when a Valorant flag applies to this request, else {}."""
+    overlays = settings.valorant_overlays_enabled
+    safe = settings.valorant_comms_safe_audio_enabled
+    is_val = bool(game and "valorant" in game.lower())
+    if req.comms_mutes and not (safe and is_val):
+        raise ValueError(
+            "comms_mutes requires a Valorant asset and VALORANT_COMMS_SAFE_AUDIO_ENABLED=true"
+        )
+    strip = overlays and req.kda_bar
+    if not is_val or not (strip or req.valorant_callouts or safe):
+        return {}
+    from ..valorant.render import plan_short
+
+    plan = plan_short(
+        req.asset_id,
+        strip=strip,
+        callouts=req.valorant_callouts,
+        safe_audio=safe,
+        mutes=req.comms_mutes,
+    )
+    return {"valorant": plan}
+
+
 @router.post("/short_overlays", response_model=RankResponse)
 async def short_overlays(req: ShortOverlaysRequest):
     """KDA bar + title banner (+ optional word captions) on the 9:16_hud layout."""
@@ -387,7 +416,10 @@ async def short_overlays(req: ShortOverlaysRequest):
             game=game,
             kda_enabled=settings.shorts_kda_bar_enabled,
             title_enabled=settings.shorts_title_banner_enabled,
+            valorant_enabled=settings.valorant_overlays_enabled,
+            callouts=req.valorant_callouts,
         )
+        extra = _valorant_short(req, game)
         style = check_ass_style(req.caption_style, HUD_ASPECT, enabled=settings.caption_ass_enabled)
         if style == "line":
             raise ValueError("caption_style here is for speech: 'pop' or 'karaoke'")
@@ -401,6 +433,9 @@ async def short_overlays(req: ShortOverlaysRequest):
         else []
     )
     params = req.model_dump() | {"segment_count": len(segments)}
+    if not extra:
+        params.pop("valorant_callouts")
+        params.pop("comms_mutes")
 
     def work():
         return apply_short_overlays(
@@ -415,6 +450,7 @@ async def short_overlays(req: ShortOverlaysRequest):
             caption_style=style,
             caption_emphasis=req.caption_emphasis,
             caption_position=caption_position,
+            **extra,
         )
 
     _track(_run_edit_job(job_id, edit_id, asset, "short_overlays", params, out_path, work))

@@ -74,6 +74,153 @@ w = 0.07
 h = 0.04
 description = "Round credits/cash — pair with cash_pickup sfx for buy-phase bits."
 
+# ----- Calibrated regions -----
+# Measured on a real 1280x720 recording (Lotus, 2026-12-22); see
+# api/docs/valorant-calibration.md. With VALORANT_CALIBRATED_PROFILE_ENABLED=true
+# these replace the guessed [regions.*] above. Flag off: the guesses stay in use.
+
+[calibrated_regions.minimap]
+x = 0.0125
+y = 0.033333
+w = 0.21875
+h = 0.405556
+description = "Top-left minimap (measured on Lotus; other maps fill the same corner)."
+
+[calibrated_regions.scoreboard]
+x = 0.20625
+y = 0.011111
+w = 0.5875
+h = 0.116667
+description = "Whole top bar: both teams' alive portraits, round score and timer."
+
+[calibrated_regions.round_score]
+x = 0.39375
+y = 0.019444
+w = 0.2125
+h = 0.055556
+description = "Just the two round scores and the timer between them."
+
+[calibrated_regions.tab_overlay]
+x = 0.278125
+y = 0.277778
+w = 0.428125
+h = 0.433333
+description = "Held-tab scoreboard: K/D/A, loadout, credits, round history."
+
+[calibrated_regions.killfeed]
+x = 0.71875
+y = 0.080556
+w = 0.275
+h = 0.194444
+description = "Top-right kill feed, room for five rows."
+
+[calibrated_regions.crosshair]
+x = 0.45
+y = 0.45
+w = 0.1
+h = 0.1
+description = "Dead-centre aim zone."
+
+[calibrated_regions.player_hud]
+x = 0.275
+y = 0.866667
+w = 0.45
+h = 0.133333
+description = "Bottom-centre HUD: shield, HP, abilities, ultimate, ammo."
+
+[calibrated_regions.agent_card]
+x = 0.275
+y = 0.866667
+w = 0.45
+h = 0.133333
+description = "Same box as player_hud; kept so callers of the old name still resolve."
+
+[calibrated_regions.health]
+x = 0.275
+y = 0.922222
+w = 0.08125
+h = 0.061111
+description = "Shield and HP numbers."
+
+[calibrated_regions.abilities]
+x = 0.3875
+y = 0.905556
+w = 0.225
+h = 0.094444
+description = "The three abilities and the ultimate."
+
+[calibrated_regions.ult_orbs]
+x = 0.565625
+y = 0.95
+w = 0.046875
+h = 0.022222
+description = "Ultimate charge pips under the ultimate icon."
+
+[calibrated_regions.ammo]
+x = 0.65625
+y = 0.922222
+w = 0.06875
+h = 0.061111
+description = "Magazine and reserve ammo."
+
+[calibrated_regions.money_display]
+x = 0.934375
+y = 0.95
+w = 0.046875
+h = 0.033333
+description = "Credits, bottom-right corner."
+
+[calibrated_regions.spike_indicator]
+x = 0.475
+y = 0.011111
+w = 0.05
+h = 0.077778
+description = "Red spike icon that replaces the timer once the spike is planted."
+
+[calibrated_regions.spike_status]
+x = 0.421875
+y = 0.116667
+w = 0.15625
+h = 0.055556
+description = "Status line under the timer (spike initiating, spike planted)."
+
+[calibrated_regions.spike_held]
+x = 0.878125
+y = 0.544444
+w = 0.1
+h = 0.066667
+description = "Right-side SPIKE tag while the owner carries the spike."
+
+[calibrated_regions.round_banner]
+x = 0.35625
+y = 0.116667
+w = 0.2875
+h = 0.155556
+description = "Round-result banner under the timer (WON, LOST, CLUTCH, ACE, FLAWLESS)."
+
+[calibrated_regions.match_banner]
+x = 0.2875
+y = 0.411111
+w = 0.425
+h = 0.194444
+description = "Centre-screen VICTORY / DEFEAT with the final score."
+
+[calibrated_regions.kill_banner]
+x = 0.45
+y = 0.711111
+w = 0.1
+h = 0.166667
+description = "The owner's kill emblem above the ability bar."
+
+# ----- Audio layout -----
+# Used only with VALORANT_COMMS_SAFE_AUDIO_ENABLED=true. Tracks are 1-based audio
+# tracks; a stream labelled System / Game / Mic wins over its position. The system
+# track (desktop audio, party comms) is never mixed in.
+[audio]
+system_track = 1
+game_track = 2
+mic_track = 3
+
 # ----- Sounds -----
 
 [sounds.cash_pickup]

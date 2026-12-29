@@ -27,8 +27,21 @@ def check_short_overlays(
     game: str | None,
     kda_enabled: bool,
     title_enabled: bool,
+    valorant_enabled: bool = False,
+    callouts: bool = False,
 ) -> None:
-    """Raise ValueError (the router turns it into a 400) for a request we cannot honour."""
+    """Raise ValueError (the router turns it into a 400) for a request we cannot honour.
+
+    With `valorant_enabled` (VALORANT_OVERLAYS_ENABLED) `kda_bar` on Valorant means
+    the Valorant score strip, and `callouts` adds its banners and multi-kill pops."""
+    if callouts or (valorant_enabled and kda_bar and game and "valorant" in game.lower()):
+        if not valorant_enabled:
+            raise ValueError("valorant_callouts requires VALORANT_OVERLAYS_ENABLED=true")
+        if not (game and "valorant" in game.lower()):
+            raise ValueError("valorant_callouts is only available for Valorant")
+        if title is None:
+            return
+        kda_bar = False
     if not kda_bar and title is None:
         raise ValueError("nothing to draw: ask for kda_bar and/or a title")
     if kda_bar and not kda_enabled:

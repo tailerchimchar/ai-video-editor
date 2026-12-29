@@ -95,6 +95,13 @@ def _pinned_settings(monkeypatch):
     monkeypatch.setattr(settings, "story_early_confirm", True)
     monkeypatch.setattr(settings, "story_broll", True)
     monkeypatch.setattr(settings, "montage_jump_cut_gap_s", 3.0)
+    for flag in (
+        "valorant_calibrated_profile_enabled",
+        "valorant_storyboard_enabled",
+        "valorant_overlays_enabled",
+        "valorant_comms_safe_audio_enabled",
+    ):
+        monkeypatch.setattr(settings, flag, False)
 
 
 # ----- shared Grok Bot fakes -----

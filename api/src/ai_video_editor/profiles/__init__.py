@@ -122,9 +122,20 @@ class CameraDefaults(BaseModel):
     width_frac: float = Field(..., ge=0.08, le=0.5)
 
 
+class AudioLayout(BaseModel):
+    """Which audio track of a recording holds what (1-based track numbers)."""
+
+    system_track: int = Field(..., ge=1)
+    game_track: int = Field(..., ge=1)
+    mic_track: int = Field(..., ge=1)
+
+
 class Profile(BaseModel):
     meta: ProfileMeta
     regions: dict[str, Region] = Field(default_factory=dict)
+    # Regions measured on real footage; they replace `regions` behind a flag.
+    calibrated_regions: dict[str, Region] = Field(default_factory=dict)
+    audio: AudioLayout | None = None
     sounds: dict[str, Sound] = Field(default_factory=dict)
     transcription: Transcription = Field(default_factory=Transcription)
     camera: CameraDefaults | None = None
@@ -154,6 +165,23 @@ def _empty_profile() -> Profile:
     return Profile(meta=ProfileMeta(game="default"))
 
 
+_CALIBRATED: dict[str, Profile] = {}
+
+
+def _effective(profile: Profile) -> Profile:
+    """The profile with its calibrated regions in place when the flag is on."""
+    if not profile.calibrated_regions:
+        return profile
+    from ..config import settings  # local import — circular at module load
+
+    if not settings.valorant_calibrated_profile_enabled:
+        return profile
+    key = profile.meta.game
+    if key not in _CALIBRATED:
+        _CALIBRATED[key] = profile.model_copy(update={"regions": profile.calibrated_regions})
+    return _CALIBRATED[key]
+
+
 def load_profile(game: str | None) -> Profile:
     """Resolve an `asset.game` value to a Profile.
 
@@ -173,13 +201,13 @@ def load_profile(game: str | None) -> Profile:
         # 1) direct match (case-insensitive)
         profile = reg.get(game.lower())
         if profile is not None:
-            return profile
+            return _effective(profile)
         # 2) strip Outplayed-style "<name>_<date>" suffix and retry
         if "_" in game:
             head = game.split("_", 1)[0]
             profile = reg.get(head.lower())
             if profile is not None:
-                return profile
+                return _effective(profile)
     return _registry().get(DEFAULT_PROFILE_KEY, _empty_profile())
 
 

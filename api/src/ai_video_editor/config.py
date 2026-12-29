@@ -518,6 +518,19 @@ class Settings(BaseSettings):
     # ~50% height), "band" (the caption band), "top", or a number 0..1.
     shorts_caption_position: str = "center"
 
+    # Valorant pipeline (valorant/, docs/valorant-pipeline.md). Every flag defaults off.
+    # Calibrated profile: the measured [calibrated_regions] of profiles/valorant.toml
+    # replace the guessed [regions].
+    valorant_calibrated_profile_enabled: bool = False
+    # Round storyboard + free ranker (valorant-understand), frozen to plays/<asset>.json.
+    # A cloud pull also keeps the label's events under WORKSPACE/events/.
+    valorant_storyboard_enabled: bool = False
+    # short_overlays on Valorant: score strip (round score + K/D/A) instead of the
+    # League KDA bar, situation banners and multi-kill pops.
+    valorant_overlays_enabled: bool = False
+    # short_overlays on Valorant: game + mic tracks only, system track never mixed in.
+    valorant_comms_safe_audio_enabled: bool = False
+
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.
     intensity_kill_weight: float = 0.15

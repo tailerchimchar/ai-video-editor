@@ -152,6 +152,8 @@ def build_hud_aspect_filter_complex(
     kda_bar: bool = False,
     title_vf: str = "",
     title_out: str = "",
+    hud_graph: str = "",
+    overlay_hook=None,
 ) -> str:
     """Chain zoom/focus → `cropped_hud_9x16` → optional caption drawtext.
 
@@ -172,8 +174,11 @@ def build_hud_aspect_filter_complex(
     ``kda_bar`` swaps the small top-right scoreline for the big top-centre KDA bar,
     cropped live from the untouched source; ``title_vf`` (an ``ass=`` filter) burns
     the title banner last, on the composed frame.
+
+    Valorant Shorts (valorant/render.py): ``hud_graph`` replaces the layout and
+    ``overlay_hook(graph)`` adds its overlays before the captions.
     """
-    hud = cropped_hud_9x16(game=game, scoreline=not kda_bar)
+    hud = hud_graph or cropped_hud_9x16(game=game, scoreline=not kda_bar)
     if effect_vf and effect_vf != "null":
         # Apply the effect once, then feed that stream into the HUD graph
         # (which otherwise starts at [0:v]).
@@ -186,6 +191,8 @@ def build_hud_aspect_filter_complex(
         # The bar crops the raw source (not the zoomed/focused one): it is the HUD.
         graph = "[0:v]split=2[hudsrc][kdasrc];" + graph.replace("[0:v]", "[hudsrc]", 1)
         graph = graph[: -len("[out]")] + "[kdabase];" + kda_bar_graph("kdasrc", "kdabase", "out")
+    if overlay_hook is not None:
+        graph = overlay_hook(graph)
     if caption_vf and caption_vf != "null":
         if not graph.endswith("[out]"):
             raise ValueError("HUD graph must end with [out] before caption")
@@ -295,6 +302,21 @@ def _cropped_hud_lol(zoom_out: float | None, *, scoreline: bool = True) -> str:
         "scale=240:240:flags=lanczos,setsar=1[mms];"
         f"[main_composed][sls]overlay=W-w-{_HUD_SCORELINE_MARGIN_X}:{scoreline_y}[step1];"
         "[step1][mms]overlay=W-w-16:H-h-40[out]"
+    )
+
+
+def plain_hud_9x16() -> str:
+    """The blurred-fill vertical layout with no HUD insets: the Valorant score
+    strip takes the top of the frame, where the insets would sit."""
+    crop_w = f"ih*9/16*{float(settings.shorts_zoom_out):.4f}"
+    return (
+        "[0:v]split=2[main][blur_src];"
+        f"[main]crop={crop_w}:ih:(iw-{crop_w})/2:0,"
+        "scale=720:-2:flags=lanczos,setsar=1[fg];"
+        "[blur_src]scale=720:1280:force_original_aspect_ratio=increase:"
+        "flags=lanczos,crop=720:1280,boxblur=luma_radius=25:luma_power=2,"
+        "setsar=1[bg];"
+        "[bg][fg]overlay=(W-w)/2:(H-h)/2[out]"
     )
 
 
@@ -813,8 +835,17 @@ def _apply_with_hud(
     kda_bar: bool = False,
     title_vf: str = "",
     title_out: str = "",
+    valorant=None,
 ) -> tuple[bool, str | None]:
     """Run zoom/focus → `cropped_hud_9x16` → optional caption via `-filter_complex`."""
+    extra: dict = {}
+    if valorant is not None and (valorant.strip or valorant.callouts):
+        from .valorant.render import add_overlays
+
+        extra = {
+            "hud_graph": plain_hud_9x16(),
+            "overlay_hook": lambda g: add_overlays(g, valorant, start, end, out_path),
+        }
     fc = build_hud_aspect_filter_complex(
         effect_vf,
         game=game,
@@ -822,7 +853,16 @@ def _apply_with_hud(
         kda_bar=kda_bar,
         title_vf=title_vf,
         title_out=title_out,
+        **extra,
     )
+    audio_map, audio_codec = ["0:a?"], ["copy"]
+    if valorant is not None:
+        from .valorant.render import audio_graph, scale_out
+
+        fc = scale_out(fc, valorant)
+        if valorant.safe_audio:
+            fc += ";" + audio_graph(asset_path, valorant, start, end)
+            audio_map, audio_codec = ["[aout]"], ["aac", "-b:a", "192k"]
     cmd = [
         settings.ffmpeg_path,
         "-y",
@@ -832,12 +872,12 @@ def _apply_with_hud(
         "-map",
         "[out]",
         "-map",
-        "0:a?",
+        *audio_map,
         "-c:v",
         settings.ffmpeg_video_codec,
         *settings.ffmpeg_video_codec_opts.split(),
         "-c:a",
-        "copy",
+        *audio_codec,
         out_path,
     ]
     return _run_ffmpeg(cmd)
@@ -965,6 +1005,7 @@ def apply_short_overlays(
     caption_style: str | None = None,
     caption_emphasis: list[str] | None = None,
     caption_position: object = "center",
+    valorant=None,
 ) -> tuple[bool, str | None]:
     """A vertical Short (the 9:16_hud layout) with the Shorts overlays in one pass.
 
@@ -973,7 +1014,11 @@ def apply_short_overlays(
     `caption_style` ("pop" / "karaoke") burns the word-timed `segments` in the middle in
     the same pass, at `caption_position` ("center" by default, "band", "top" or 0..1).
     The caller checks the flags (`short_overlays_wire.check_short_overlays`).
+    `valorant` (a `valorant.render.ValorantShort`) swaps in the Valorant score
+    strip, callouts and comms-safe audio; the League bar is never drawn with it.
     """
+    if valorant is not None and (valorant.strip or valorant.callouts):
+        kda_bar = False
     caption_vf = ""
     if caption_style and segments:
         from .short_overlays_wire import shorts_caption_vf
@@ -992,7 +1037,10 @@ def apply_short_overlays(
         from .short_overlays_wire import title_banner, title_chain
 
         ass_vf, slot = title_banner(
-            title, duration=max(0.0, end - start), out_path=out_path, kda_bar=kda_bar
+            title,
+            duration=max(0.0, end - start),
+            out_path=out_path,
+            kda_bar=kda_bar or bool(valorant is not None and valorant.strip),
         )
         title_vf = title_chain(ass_vf, slot)
         title_out = "[out]" if slot is not None else ""
@@ -1007,6 +1055,7 @@ def apply_short_overlays(
         kda_bar=kda_bar,
         title_vf=title_vf,
         title_out=title_out,
+        **({"valorant": valorant} if valorant is not None else {}),
     )
 
 
