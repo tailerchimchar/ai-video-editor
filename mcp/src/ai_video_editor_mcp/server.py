@@ -344,12 +344,21 @@ def short_overlays_clip(
     caption_style: str | None = None,
     caption_emphasis: list[str] | None = None,
     caption_position: str | float | None = None,
+    valorant_callouts: bool = False,
+    comms_mutes: list[list[float]] | None = None,
 ) -> dict:
     """Render a vertical Short (the '9:16_hud' layout) with the Shorts overlays.
 
     `kda_bar`: League's own score strip (team kills vs enemy kills, K/D/A, CS, game
     clock), cropped live from the footage and shown big at the top centre (replaces
-    the small top-right scoreline). Needs SHORTS_KDA_BAR_ENABLED. League only.
+    the small top-right scoreline). Needs SHORTS_KDA_BAR_ENABLED. On a Valorant asset
+    with VALORANT_OVERLAYS_ENABLED it is the Valorant score strip instead (round score
+    plus K/D/A, from the storyboard that valorant-understand builds).
+    `valorant_callouts`: situation banners (1vX, MATCH POINT, ECO, ACE) and multi-kill
+    pops (2K-4K), at most 6 per Short. Same flag, Valorant only.
+    `comms_mutes`: [[start, end], ...] in recording seconds where a teammate is heard;
+    silenced. With VALORANT_COMMS_SAFE_AUDIO_ENABLED every Valorant render here uses
+    only the game and mic tracks.
     `title`: a banner fixed at the top for the whole clip, big bold outlined text;
     `emphasize` lists words drawn in `emphasis_color` (default gold '#FFD84A'), or maps
     each word to its own colour, e.g. {'yunara': '#D81B60', 'ME': 'gold'}. Colours are
@@ -373,6 +382,8 @@ def short_overlays_clip(
         "caption_style": caption_style,
         "caption_emphasis": caption_emphasis,
         "caption_position": caption_position,
+        "valorant_callouts": valorant_callouts,
+        "comms_mutes": comms_mutes,
     }
     payload |= {k: v for k, v in optional.items() if v}
     return _edit("short_overlays", payload)

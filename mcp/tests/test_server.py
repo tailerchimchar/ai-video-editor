@@ -642,3 +642,14 @@ def test_short_overlays_clip_forwards_only_what_was_given():
     assert second["title"] == "alpha ME" and second["emphasize"] == ["ME"]
     assert second["emphasis_color"] == "#00E5FF" and second["caption_style"] == "pop"
     assert second["kda_bar"] is False
+
+
+def test_short_overlays_clip_forwards_the_valorant_options():
+    seen: list[dict] = []
+    with patch.object(server, "_edit", lambda kind, payload: seen.append(payload) or {}):
+        server.short_overlays_clip("a1", 0.0, 5.0, kda_bar=True)
+        server.short_overlays_clip(
+            "a1", 0.0, 5.0, valorant_callouts=True, comms_mutes=[[1.0, 2.0]]
+        )
+    assert "valorant_callouts" not in seen[0] and "comms_mutes" not in seen[0]
+    assert seen[1]["valorant_callouts"] is True and seen[1]["comms_mutes"] == [[1.0, 2.0]]

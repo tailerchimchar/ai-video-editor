@@ -104,6 +104,8 @@ class ShortOverlaysParams(_Params):
     emphasize: list[str] | dict[str, str] | None = None
     emphasis_color: str | None = None
     caption_position: str | float | None = None
+    valorant_callouts: bool = False
+    comms_mutes: list[tuple[float, float]] | None = None
 
 
 class EffectSpec(BaseModel):
@@ -223,7 +225,10 @@ REGISTRY: dict[EffectKind, EffectSpec] = _specs(
             "clip, `emphasize` words in `emphasis_color` (default gold) or word -> colour; "
             "a trailing emoji is drawn in full colour. Word captions sit at "
             "`caption_position` (default center). Flags "
-            "SHORTS_KDA_BAR_ENABLED / SHORTS_TITLE_BANNER_ENABLED, both default off."
+            "SHORTS_KDA_BAR_ENABLED / SHORTS_TITLE_BANNER_ENABLED, both default off. "
+            "Valorant: `kda_bar` becomes the score strip and `valorant_callouts` adds "
+            "banners and multi-kill pops (VALORANT_OVERLAYS_ENABLED); `comms_mutes` "
+            "silences teammate voice (VALORANT_COMMS_SAFE_AUDIO_ENABLED)."
         ),
     ),
 )

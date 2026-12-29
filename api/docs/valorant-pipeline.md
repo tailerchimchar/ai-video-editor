@@ -1,0 +1,73 @@
+# Valorant pipeline
+
+Code in `src/ai_video_editor/valorant/`. Every flag defaults off; with the flags
+off nothing changes.
+
+| Flag | Turns on |
+|---|---|
+| `VALORANT_CALIBRATED_PROFILE_ENABLED` | The measured regions of `profiles/valorant.toml` (see `valorant-calibration.md`) |
+| `VALORANT_STORYBOARD_ENABLED` | `valorant-understand`; a cloud pull keeps the label's events in `WORKSPACE/events/` |
+| `VALORANT_OVERLAYS_ENABLED` | Score strip and callouts in `POST /edit/short_overlays` |
+| `VALORANT_COMMS_SAFE_AUDIO_ENABLED` | Game + mic only in `POST /edit/short_overlays` on Valorant |
+
+## Storyboard and ranker
+
+`uv run valorant-understand --asset <id> [--events <meta.json>] [--rounds notes.json] [--first-side attack]`
+
+Events come from `--events`, `<video>.meta.json`, a `meta.json` beside the video
+that names it, `WORKSPACE/events/<id>.json`, or the local Outplayed log. The result
+is frozen to `WORKSPACE/plays/<id>.json` under `rounds` and is internal only. Only
+numbers and fixed vocabularies are stored, never a name or tag.
+
+### OCR
+
+With `VALORANT_CALIBRATED_PROFILE_ENABLED` and the `tesseract` binary, and no notes,
+`valorant/ocr.py` reads the round score and the owner's K/D/A off the source frames
+(the `ocr_*` regions), before any crop. Each score the HUD holds is one round, and
+the step to the next score gives the result. `final_score` is the closing score.
+K/D/A is only visible while Tab is held: `kda_before` and `kda_after` are reads that
+no recorder event separates from the start and end of the round. Low-confidence
+reads stay empty and are never filled in; the events can veto a read but never
+supply one. Side and buy are not read. The pass decodes the recording once at 1 fps.
+The readings are kept in `WORKSPACE/plays/<id>.ocr.json` and reused on a rebuild
+until the file (size, mtime), the regions or `OCR_VERSION` change.
+
+### Notes and inferred rounds
+
+Outplayed logs no round bounds, score, side, buy or knife kills. Without OCR or notes
+the rounds are inferred from event gaps, their numbers are approximate, and score,
+side and buy stay empty. Notes override OCR and make them exact:
+
+```json
+{"first_side": "attack", "rounds": [
+  {"number": 28, "start_s": 2985, "end_s": 3062, "score": {"ally": 14, "enemy": 13},
+   "buy": "full", "result": "won", "clutch_size": null, "knife_kills_s": [3055.6]}
+]}
+```
+
+With notes, score carries forward, side follows `first_side`, and rounds 1 and 13
+are pistol rounds. A clutch's `data` counter (1-5) is read as the X in 1vX unless a
+note says otherwise. Spike events fire for the whole team, so a defuse or detonation
+counts only while the owner is alive.
+
+Ranking, strictly in order: clutch size, multi-kill count, defuse or spike, knife or
+ace, match point then pistol, earlier first.
+
+## Overlays
+
+On a Valorant asset `kda_bar=true` draws the score strip (round score and K/D/A)
+where the League bar would be. On an OCR storyboard it shows only read values and
+leaves an unread K/D/A out. An unknown score is cropped live from the HUD. While the
+strip is on, the band holding the game's own scoreboard (down to the bottom of the
+`scoreboard` region) is cropped off the footage.
+`valorant_callouts=true` adds `1vX`, `MATCH POINT`, `ECO`, `ACE` banners and
+`2K`-`4K` pops, at most 6 per Short (the League suggestion cap), using the shared
+`line` card style. No zooms, no freeze frames, no other text. The HUD insets of the
+Valorant layout are left out so the strip has the top to itself.
+
+## Audio
+
+Only the game and mic tracks are mixed, with the League story mix. The system track
+is never used. Labelled streams win over the profile's track numbers; a layout that
+can't be trusted renders silent. `comms_mutes` silences both tracks over the given
+ranges.

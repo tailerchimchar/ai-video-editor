@@ -257,6 +257,10 @@ async def _run_pull_job(job_id: str, key: str, dest: Path) -> None:
         result = await asyncio.to_thread(_download_sync, key, dest)
         asset_id = await _register_pulled(db, dest, result["downloaded"])
         await db.commit()
+        if settings.valorant_storyboard_enabled:
+            from ..valorant.understand import keep_label_events
+
+            await asyncio.to_thread(keep_label_events, asset_id, key)
         await finish_job(db, job_id, output_path=asset_id, job_type="cloud_pull")
     except Exception as exc:
         with contextlib.suppress(Exception):

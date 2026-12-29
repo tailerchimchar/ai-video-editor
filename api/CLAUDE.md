@@ -149,7 +149,8 @@ time** (~1 GB free with the owner's apps open), each with a memory audit under
 2. `POST /assets/{id}/transcribe` (full audio) and `/transcribe-mic`.
 3. `POST /assets/{id}/candidates` (also caches the Riot match/timeline) →
    `/rank` → `/highlights` (cuts clips into `highlights/<game>/<session>`).
-4. `league-understand --asset <id>` → `WORKSPACE/plays/<id>.json`.
+4. `league-understand --asset <id>` → `WORKSPACE/plays/<id>.json`. Valorant:
+   `valorant-understand --asset <id>` (flag-gated, `docs/valorant-pipeline.md`).
 5. Panel round `WORKSPACE/panel/<YYYY-MM-DD_HHMM_champ_K-D-A>/`: brief →
    gaming/viewer/editing experts in parallel → mentor chairs →
    `clips.json` + `panel-decision.md`.
