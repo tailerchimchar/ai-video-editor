@@ -1,5 +1,7 @@
 """The optional weighted Valorant ranker. Synthetic rounds and fake Jev only."""
 
+import logging
+
 import pytest
 from pydantic import ValidationError
 
@@ -167,3 +169,117 @@ def test_pipeline_combines_fake_jev_only_when_enabled(on, monkeypatch, enabled):
     assert orders == ["r1", "r2"]
     top = pipeline.run_pipeline("a1", "v.mp4", render=False, top=1)
     assert [r.id for r in top.picks] == (["r2"] if enabled else ["r1"])
+
+
+def _settings(tmp_path, enabled):
+    return Settings(
+        outplayed_media_dir=tmp_path,
+        workspace_dir=tmp_path,
+        _env_file=None,
+        valorant_weighted_ranker_enabled=enabled,
+    )
+
+
+@pytest.mark.parametrize("value", [-1, 100.1, True, False])
+def test_weights_are_capped_and_reject_bools(value):
+    with pytest.raises(ValidationError):
+        ValorantRankWeights(knife=value)
+    assert ValorantRankWeights(knife=100).knife == 100
+    assert ValorantRankWeights(knife=0).knife == 0
+
+
+@pytest.mark.parametrize("raw", ["{bad", '{"knife": true}', '{"knife": 101}', "[1, 2]"])
+def test_malformed_weights_only_fail_when_enabled(monkeypatch, tmp_path, caplog, raw):
+    monkeypatch.setenv("VALORANT_RANK_WEIGHTS", raw)
+    with caplog.at_level(logging.WARNING):
+        off = _settings(tmp_path, False)
+    assert off.valorant_rank_weights == ValorantRankWeights()
+    assert "invalid VALORANT_RANK_WEIGHTS" in caplog.text
+    with pytest.raises(ValidationError):
+        _settings(tmp_path, True)
+
+
+def test_comeback_ends_two_rounds_after_recovery(on):
+    scores = [(1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4)]
+    rounds = [_r(i, score=score) for i, score in enumerate(scores, 1)]
+    got = score_rounds(rounds)
+    w = settings.valorant_rank_weights
+    bonus = [round(got[id(r)]["relevance"] - w.won, 3) for r in rounds]
+    assert bonus == [0.48, 0.32, 0.16, 0.4, 0.4, 0.0, 0.0]
+
+
+def test_missing_jev_verdict_gets_shortlist_mean(on, monkeypatch):
+    triple = _r(1, kills=3)
+    double = _r(2, kills=2)
+    outside = _r(3, kills=1)
+    board = Storyboard(asset_id="a1", duration_s=1000, rounds=[double, triple, outside])
+
+    def fake_judge(cache, rounds, segments, ask):
+        for r in rounds:
+            if r is double:
+                r.verdict = Verdict(hype=3, funny=3)
+
+    monkeypatch.setattr(settings, "valorant_jev_enabled", True)
+    monkeypatch.setattr(pipeline, "understand_game", lambda *a, **k: board)
+    monkeypatch.setattr(pipeline, "load_segments", lambda a: [])
+    monkeypatch.setattr(pipeline, "load_cache", lambda a: pipeline.AiCache(asset_id=a))
+    monkeypatch.setattr(pipeline, "save_storyboard", lambda b: None)
+    monkeypatch.setattr(pipeline, "_judge_all", fake_judge)
+    res = pipeline.run_pipeline("a1", "v.mp4", render=False, top=1)
+    assert [r.id for r in res.picks] == ["r1"]
+    sc = score_rounds(board.rounds, shortlist=[triple, double])
+    w = settings.valorant_rank_weights
+    assert sc[id(triple)]["jev_hype"] == pytest.approx(w.jev_hype * 3 / 5)
+    assert sc[id(triple)]["jev_funny"] == pytest.approx(w.jev_funny * 3 / 5)
+    assert sc[id(outside)]["jev_hype"] == 0
+
+
+def test_flag_off_golden_across_several_rounds(monkeypatch):
+    from ai_video_editor.valorant import weighted
+
+    def fail(*a, **k):
+        raise AssertionError("weighted ranker used while its flag is off")
+
+    monkeypatch.setattr(settings, "valorant_weighted_ranker_enabled", False)
+    monkeypatch.setattr(weighted, "weighted_order", fail)
+    rounds = [
+        _r(6, kills=2, match_point=True),
+        _r(5, kills=0, outcome=Outcome(defuse=True)),
+        _r(4, kills=4),
+        _r(3, kills=1, outcome=Outcome(clutch=True, clutch_size=1)),
+        _r(2, kills=1, outcome=Outcome(knife=True)),
+        _r(1, kills=2),
+        _r(7, kills=3, outcome=Outcome(clutch=True, clutch_size=2)),
+        _r(8, kills=5, outcome=Outcome(ace=True)),
+        _r(9, kills=2),
+    ]
+    quiet = Round(id="q", number=10, start_s=1000, end_s=1090)
+    ranked = rank_plays([*rounds, quiet])
+    assert [(r.id, r.rank) for r in ranked] == [
+        ("r7", 1),
+        ("r3", 2),
+        ("r8", 3),
+        ("r4", 4),
+        ("r6", 5),
+        ("r1", 6),
+        ("r9", 7),
+        ("r5", 8),
+        ("r2", 9),
+    ]
+    assert quiet.rank is None
+
+
+def test_impressiveness_counts_kills_once_and_stays_in_scale(on):
+    import math
+
+    triple = _r(1, kills=3)
+    five = _r(2, kills=5)
+    ace = _r(3, kills=5, outcome=Outcome(ace=True))
+    assert _c(triple)["impressiveness"] == pytest.approx(
+        5 * (1 - math.exp(-1.8 / 3.5)), abs=1e-4
+    )
+    assert _c(five)["impressiveness"] == _c(ace)["impressiveness"]  # no double count
+    huge = _r(
+        4, kills=5, outcome=Outcome(ace=True, clutch=True, clutch_size=5, knife=True, defuse=True)
+    )
+    assert 0 <= _c(huge)["impressiveness"] <= 5

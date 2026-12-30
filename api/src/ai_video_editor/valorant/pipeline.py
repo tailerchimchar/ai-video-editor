@@ -292,7 +292,8 @@ def run_pipeline(
             _judge_all(cache, ranked, segments, ask)
             if settings.valorant_weighted_ranker_enabled:
                 shortlisted = {id(r) for r in ranked}
-                ranked = [r for r in rank_plays(board.rounds) if id(r) in shortlisted]
+                ordered = rank_plays(board.rounds, jev_shortlist=list(ranked))
+                ranked = [r for r in ordered if id(r) in shortlisted]
             else:
                 ranked = rerank(ranked)
             res.steps.append("jev")

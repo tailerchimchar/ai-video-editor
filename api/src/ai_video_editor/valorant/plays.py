@@ -9,7 +9,7 @@ def _importance(r: Round) -> int:
     return 2 if r.match_point else 1 if r.buy == "pistol" else 0
 
 
-def rank_plays(rounds: list[Round]) -> list[Round]:
+def rank_plays(rounds: list[Round], *, jev_shortlist: list[Round] | None = None) -> list[Round]:
     """Best first, strictly in this order: clutch size (a clutch of unknown size
     counts as 1v1), multi-kill count, defuse or spike, knife or ace, round
     importance (match point, then pistol), then earlier first. Only rounds with
@@ -33,7 +33,11 @@ def rank_plays(rounds: list[Round]) -> list[Round]:
     if settings.valorant_weighted_ranker_enabled:
         from .weighted import weighted_order
 
-        ordered = weighted_order(rounds)
+        ordered = (
+            weighted_order(rounds)
+            if jev_shortlist is None
+            else weighted_order(rounds, jev_shortlist)
+        )
     else:
         ordered = sorted((r for r in rounds if r.window is not None), key=key)
     for rank, r in enumerate(ordered, start=1):

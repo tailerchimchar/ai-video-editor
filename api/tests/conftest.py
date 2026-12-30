@@ -108,6 +108,11 @@ def _pinned_settings(monkeypatch):
     ):
         monkeypatch.setattr(settings, flag, False)
 
+    from ai_video_editor.config import ValorantRankWeights
+
+    monkeypatch.setattr(settings, "valorant_rank_weights", ValorantRankWeights())
+    monkeypatch.delenv("VALORANT_RANK_WEIGHTS", raising=False)
+
 
 # ----- shared Grok Bot fakes -----
 

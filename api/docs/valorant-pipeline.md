@@ -59,11 +59,24 @@ Ranking, strictly in order: clutch size, multi-kill count, defuse or spike, knif
 ace, match point then pistol, earlier first.
 
 With `VALORANT_WEIGHTED_RANKER_ENABLED=true` (off by default), `valorant/weighted.py`
-adds impressiveness (clutch, kills, shared clip intensity, ace, knife, defuse, spike)
-and relevance (match point, pistol, comeback, close late game, won round), subtracts a
-penalty for missing or conflicting OCR and event data, and adds Jev hype and funny when
-present (0 when absent). Weights are in `VALORANT_RANK_WEIGHTS`, a JSON object, for
-example `VALORANT_RANK_WEIGHTS='{"knife": 2.0}'`. Earlier rounds win ties.
+adds impressiveness and relevance, subtracts a penalty for missing or conflicting OCR
+and event data, and adds Jev hype and funny. Weights are in `VALORANT_RANK_WEIGHTS`, a
+JSON object of numbers from 0 to 100, for example `VALORANT_RANK_WEIGHTS='{"knife": 2.0}'`.
+Invalid weights stop startup when the flag is on; when it is off they produce a warning
+and the defaults are used. Earlier rounds win ties.
+
+Intended scales, with default weights:
+
+| Term | Scale | Meaning |
+|---|---|---|
+| impressiveness | 0 to 5 | Kills count once: 0, 0.2 for one, 1.2 / 1.8 / 2.4 for two / three / four, 3.0 for an ace. Clutch (1.2, plus 0.6 per extra opponent), knife (1.5) and the stronger objective (defuse 1.0 or spike 0.4) are added. The raw sum is mapped by `5 * (1 - exp(-raw / 3.5))`, so it approaches 5. The shared intensity score is not added again; `intensity` is accepted but ignored. |
+| relevance | 0 to 5 | Match point 1, pistol 0.8, comeback up to 0.8, close late game 0.4, won round 0.2; capped at 5. A comeback counts while behind and for at most two rounds after recovering a deficit of three or more. |
+| confidence | -1.5 to 0 | 1.5 times uncertainty, where uncertainty is 0 (well read) to 1 (missing or conflicting data). |
+| jev_hype | 0 to 1.5 | Jev hype from 1 to 5, divided by 5, times 1.5. |
+| jev_funny | 0 to 1 | Jev funny from 1 to 5, divided by 5. |
+
+When only some shortlisted rounds have a Jev answer, the missing ones get the mean of
+the answered shortlisted rounds. When none was judged, both Jev terms are 0.
 
 ## Overlays
 

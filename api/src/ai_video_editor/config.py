@@ -1,8 +1,8 @@
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, NoDecode
 
 
 class ValorantRankWeights(BaseModel):
@@ -10,23 +10,31 @@ class ValorantRankWeights(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    clutch: float = Field(1.2, ge=0)
-    clutch_size: float = Field(0.6, ge=0)
-    single_kill: float = Field(0.2, ge=0)
-    multikill: float = Field(1.0, ge=0)
-    intensity: float = Field(1.0, ge=0)
-    ace: float = Field(1.5, ge=0)
-    knife: float = Field(1.5, ge=0)
-    defuse: float = Field(1.0, ge=0)
-    spike: float = Field(0.4, ge=0)
-    match_point: float = Field(1.0, ge=0)
-    pistol: float = Field(0.8, ge=0)
-    comeback: float = Field(0.8, ge=0)
-    close_game: float = Field(0.4, ge=0)
-    won: float = Field(0.2, ge=0)
-    uncertainty: float = Field(1.5, ge=0)
-    jev_hype: float = Field(1.5, ge=0)
-    jev_funny: float = Field(1.0, ge=0)
+    clutch: float = Field(1.2, ge=0, le=100)
+    clutch_size: float = Field(0.6, ge=0, le=100)
+    single_kill: float = Field(0.2, ge=0, le=100)
+    multikill: float = Field(1.0, ge=0, le=100)
+    # Deprecated and ignored: shared intensity recounts the same kills.
+    intensity: float = Field(1.0, ge=0, le=100)
+    ace: float = Field(1.5, ge=0, le=100)
+    knife: float = Field(1.5, ge=0, le=100)
+    defuse: float = Field(1.0, ge=0, le=100)
+    spike: float = Field(0.4, ge=0, le=100)
+    match_point: float = Field(1.0, ge=0, le=100)
+    pistol: float = Field(0.8, ge=0, le=100)
+    comeback: float = Field(0.8, ge=0, le=100)
+    close_game: float = Field(0.4, ge=0, le=100)
+    won: float = Field(0.2, ge=0, le=100)
+    uncertainty: float = Field(1.5, ge=0, le=100)
+    jev_hype: float = Field(1.5, ge=0, le=100)
+    jev_funny: float = Field(1.0, ge=0, le=100)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_bools(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("rank weights must be numbers, not booleans")
+        return v
 
 
 class Settings(BaseSettings):
@@ -565,7 +573,9 @@ class Settings(BaseSettings):
     valorant_montage_critic_enabled: bool = False  # watch_montage after the render
     # Weighted sum instead of the strict lexicographic Valorant order.
     valorant_weighted_ranker_enabled: bool = False
-    valorant_rank_weights: ValorantRankWeights = Field(default_factory=ValorantRankWeights)
+    valorant_rank_weights: Annotated[ValorantRankWeights, NoDecode] = Field(
+        default_factory=ValorantRankWeights
+    )
 
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.
@@ -622,6 +632,37 @@ class Settings(BaseSettings):
         if v is None or (isinstance(v, str) and not v.strip()):
             return None
         return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rank_weights_only_when_enabled(cls, data):
+        if not isinstance(data, dict) or "valorant_rank_weights" not in data:
+            return data
+        import json
+
+        from pydantic import ValidationError
+
+        raw = data["valorant_rank_weights"]
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            weights = ValorantRankWeights.model_validate(parsed)
+        except (ValueError, ValidationError) as exc:
+            flag = data.get("valorant_weighted_ranker_enabled", False)
+            enabled = (
+                flag
+                if isinstance(flag, bool)
+                else str(flag).strip().lower() in {"1", "true", "t", "yes", "y", "on"}
+            )
+            if enabled:
+                raise ValueError(f"invalid VALORANT_RANK_WEIGHTS: {exc}") from exc
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "invalid VALORANT_RANK_WEIGHTS ignored while the weighted ranker is off; "
+                "using defaults"
+            )
+            weights = ValorantRankWeights()
+        return {**data, "valorant_rank_weights": weights}
 
     model_config = {
         "env_file": ".env",
