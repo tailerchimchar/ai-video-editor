@@ -80,7 +80,7 @@ ranges.
 
 | Setting | Default | Effect |
 |---|---|---|
-| VALORANT_LIVE_KDA_ENABLED | off | Between OCR reads the K/D/A ticks on kill, death and assist events. Each read re-syncs it; reads are floored at 0 and a read below the running count is ignored. Blank until the first read. |
+| VALORANT_LIVE_KDA_ENABLED | off | Between OCR reads the K/D/A ticks on kill, death and assist events. Each read re-syncs it and can correct an overcount down; reads are floored at 0 and a read below an earlier confident read is ignored. Blank until the first read. |
 | SHORTS_CALLOUT_POLISH_ENABLED | off | One cap per Short (3 for a montage, 2 otherwise), ranked 1vX > 4K/3K > MATCH POINT > ACE > 2K > ECO and spread out. A callout that hits the title, a caption or another callout moves up to 1 s later or is dropped and logged. |
 | SHORTS_TITLE_SECONDS | unset (whole clip) | How long the title stays up. The Shorts preset is 4. |
 | SHORTS_TITLE_FONT_PATH | empty (caption font) | Font file for the title only. |
@@ -93,7 +93,7 @@ keeps callouts clear of its title and captions.
 
 An event logged up to 2 s after a read is treated as already counted only when the
 counts say so: the read must be above the running count, and the next clear read
-decides how many such events it held. With no later read to check against, only
+after the event was logged decides how many such events it held. With no later read to check against, only
 events within 1 s are absorbed.
 
 SFX and the per-call title options (title_seconds, title_font) are deliberately not

@@ -1,7 +1,8 @@
 """The strip's K/D/A over time: OCR reads as the base, recorder events in between.
 
-Nothing is shown before the first confident read. Each read raises the running
-count to what it saw; a read lower than the running count is ignored. The recorder
+Nothing is shown before the first confident read. Reads are the source of truth:
+each read resets the running count, correcting an overcount down or catching up on
+missed events. A read lower than an earlier confident read is ignored. The recorder
 logs an event slightly after the HUD shows it, so a read that already includes
 such an event takes effect at the event, never before it.
 """
@@ -40,6 +41,8 @@ def _confirmed(times: list[float], reads: list[Read], i: int, f: int) -> int | N
     for later_t, later in reads[i + 1 :]:
         if _lower(later, seen):
             continue
+        if here < len(times) and later_t < times[here]:
+            continue  # taken before the event was logged: can't tell whether it counts
         there = bisect_right(times, later_t)
         new = later[f] - seen[f]
         unsure = there < len(times) and times[there] <= later_t + EVENT_LAG_S
@@ -60,6 +63,7 @@ def live_timeline(board: Storyboard) -> Timeline:
     ]
     out: Timeline = []
     count: list[int] | None = None
+    highest = [0, 0, 0]  # highest confident read so far
     used = 0  # events[:used] are already in the count
     now = 0.0
 
@@ -89,8 +93,9 @@ def live_timeline(board: Storyboard) -> Timeline:
                 used += 1
         else:
             tick_until(t_read)
-            if _lower(seen, count):
+            if _lower(seen, highest):
                 continue
+        highest = list(seen)
         # How many lagging events of each field this read already counts.
         quota = [0, 0, 0]
         reach = [t_read + EVENT_LAG_S] * 3

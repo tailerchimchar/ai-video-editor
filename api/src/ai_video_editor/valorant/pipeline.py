@@ -209,7 +209,25 @@ def _part_overlays(i: int, start: float, end: float, title, captions, style: str
     extra: dict = {}
     if title is not None and i == 0:
         extra["title"] = title
-    mine = [c for c in captions or [] if start <= c["start_seconds"] < end]
+    mine = []
+    for c in captions or []:
+        a = c["start_seconds"]
+        if start <= a < end:
+            mine.append(c)
+        elif a < start < c["end_seconds"]:
+            # A caption that began before this part is clipped to the part.
+            from ..edits import _segment_words_with_fallback
+
+            b = min(c["end_seconds"], end)
+            words = [
+                {**w, "start": max(w["start"], start), "end": min(w["end"], b)}
+                for w in _segment_words_with_fallback(c)
+                if w["end"] > start and w["start"] < b
+            ]
+            if words:
+                text = " ".join(w["word"].strip() for w in words)
+                mine.append({**c, "start_seconds": start, "end_seconds": b, "text": text,
+                             "words": words})  # fmt: skip
     if mine:
         extra.update(segments=mine, caption_style=style)
     return extra

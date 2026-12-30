@@ -95,6 +95,35 @@ def test_reads_are_floored_and_never_go_back():
     assert live_timeline(b) == [(10, _k(3)), (20, _k(4)), (40, _k(5, 1))]
 
 
+@pytest.mark.parametrize("second", [11, 10])
+def test_repeated_read_before_a_delayed_event(second):
+    reads = [(0, _k(0)), (10, _k(1)), (second, _k(1)), (20, _k(1))]
+    tl = live_timeline(_board([("kill", 11.8)], reads))
+    assert tl == [(0, _k(0)), (11.8, _k(1))]
+
+
+def test_read_corrects_an_overcount_down_to_earlier_reads():
+    b = _board([("kill", 5), ("kill", 6), ("kill", 7)], [(0, _k(2)), (10, _k(4))])
+    assert live_timeline(b) == [(0, _k(2)), (5, _k(3)), (6, _k(4)), (7, _k(5)), (10, _k(4))]
+    mixed = _board([("kill", 5), ("death", 6)], [(0, _k(2, 1)), (10, _k(1, 2)), (20, _k(2, 2))])
+    assert live_timeline(mixed) == [(0, _k(2, 1)), (5, _k(3, 1)), (6, _k(3, 2)), (20, _k(2, 2))]
+
+
+def test_montage_caption_running_into_a_part_is_clipped():
+    words = [{"word": "before", "start": 98.0, "end": 99.5},
+             {"word": "across", "start": 99.5, "end": 100.5},
+             {"word": "after", "start": 100.6, "end": 101.0}]  # fmt: skip
+    cap = {"start_seconds": 98.0, "end_seconds": 101.0, "text": "before across after",
+           "words": words}  # fmt: skip
+    done = {"start_seconds": 97.0, "end_seconds": 100.0, "text": "done"}
+    got = pipeline._part_overlays(0, 100, 160, None, [done, cap], "pop")
+    assert got["segments"] == [{
+        "start_seconds": 100, "end_seconds": 101.0, "text": "across after",
+        "words": [{"word": "across", "start": 100, "end": 100.5}, words[2]],
+    }]  # fmt: skip
+    assert cap["start_seconds"] == 98.0 and words[1]["start"] == 99.5
+
+
 def test_strip_has_no_early_jump_and_no_gap():
     rounds = [Round(id="r1", number=1, start_s=0, end_s=100, kda_before=_k(2)),
               Round(id="r2", number=2, start_s=100, end_s=200, kda_before=_k(4)),
