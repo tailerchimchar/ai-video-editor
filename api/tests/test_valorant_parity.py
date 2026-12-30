@@ -268,7 +268,7 @@ def test_full_parity_pipeline(store, monkeypatch, caplog):
     monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
     monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
     synthetic = [_seg(521, 522, "I am trolling"), _seg(530, 531, "my bad")]
-    monkeypatch.setattr(ingest, "local_transcribe", lambda v, storage=None: synthetic)
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v: synthetic)
     monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
     rendered = []
 
@@ -373,3 +373,71 @@ def test_funny_ends_after_round_result_before_buy_phase(monkeypatch):
     c = parity.funny_cut(board, into_buy, None, video="v")
     assert c is not None and c.end <= 176.9
     assert c.round.id == "r01"
+
+
+def test_funny_reaction_early_in_round_stays_in_that_round(monkeypatch):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 101, [], result="won"),
+            _round(2, 101, 201, [], result="won"),
+            _round(3, 201, 300, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (b, b + 7.0))
+    c = parity.funny_cut(
+        board,
+        [_seg(112, 113, "I am trolling"), _seg(116, 117, "my bad")],
+        None,
+        video="v",
+    )
+    assert c is not None and c.round.id == "r02"
+    assert c.start <= 112 and c.end >= 117
+
+
+@pytest.mark.parametrize("cap", [206.0, None])
+def test_funny_reaction_after_last_round_end_attaches_to_last_round(cap):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=220,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+        ],
+    )
+    c = parity.funny_cut(board, [_seg(201, 202, "I am trolling")], cap)
+    assert c is not None and c.round.id == "r02"
+    assert c.start <= 201 and c.end >= 202
+
+
+def test_funny_nonfinal_round_is_clamped_to_victory_cap(monkeypatch):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (101.0, 107.0))
+    c = parity.funny_cut(board, [_seg(90, 91, "I am trolling")], 101.5, video="v")
+    assert c is not None and c.round.id == "r01"
+    assert c.start <= 90 and c.end == pytest.approx(101.5)
+
+
+def test_no_render_skips_funny_ocr(store, monkeypatch):
+    _, video = store
+    monkeypatch.setattr(settings, "valorant_parity_enabled", True)
+    monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
+    save_storyboard(_board())
+    monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
+    monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v: [_seg(521, 522, "I am trolling")])
+    monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
+
+    def never(*a, **k):
+        raise AssertionError("no-render read round banner frames")
+
+    monkeypatch.setattr(parity, "_round_end_visual", never)
+    pipeline.run_pipeline("a1", str(video), render=False)

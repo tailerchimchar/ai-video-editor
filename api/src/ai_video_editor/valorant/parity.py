@@ -581,22 +581,28 @@ def funny_cut(
         (q, c) for q, c in _cues(segments) if c.funny and cut.start <= q["start_seconds"] < cut.end
     ]
 
-    # Reactions during the following seconds still refer to the round that ended.
     attribution: dict[int, float] = {j: 0.0 for j in range(len(rs))}
+    assigned: dict[int, list[tuple[dict, Cue]]] = {j: [] for j in range(len(rs))}
     for q, c in cues:
         t = float(q["start_seconds"])
-        matches = [j for j in range(len(rs)) if starts[j] <= t < ends[j]]
-        if not matches:
-            continue
-        j = matches[0]
-        if j > 0 and t - ends[j - 1] <= 20.0:
-            j -= 1
+        if t >= ends[-1]:
+            j = len(rs) - 1
+        else:
+            matches = [k for k in range(len(rs)) if starts[k] <= t < ends[k]]
+            if not matches:
+                continue
+            j = matches[0]
         attribution[j] += c.weight
+        assigned[j].append((q, c))
+
+    attributed = [j for j in range(len(rs)) if assigned[j]]
+    if not attributed:
+        return None
 
     def weight(i: int) -> float:
         return attribution[i]
 
-    i = max(range(len(rs)), key=lambda j: (weight(j), -j))
+    i = max(attributed, key=lambda j: (weight(j), -j))
     r = rs[i]
     is_final = i == len(rs) - 1 and cap is not None
     if is_final:
@@ -609,15 +615,35 @@ def funny_cut(
             banner, buy = _round_end_visual(video, ends[i])
             hard = buy - 0.3 if buy is not None else ends[i] + 2.0
         hard = min(hard, board.duration_s)
+        if cap is not None:
+            hard = min(hard, cap)
         end = _extend_for_owner((ends[i] if banner is None else banner) + 1.5, segments)
         end = min(end, hard)
 
     # An early reaction far from the round end keeps its own ending.
-    recent = [q for q, _ in cues if q["end_seconds"] >= ends[i] - 25.0]
+    recent = [q for q, _ in assigned[i] if q["end_seconds"] >= ends[i] - 25.0]
     if not recent and cut.end < ends[i]:
         end = min(end, _extend_for_owner(cut.end, segments), ends[i])
 
     start = max(0.0, starts[i], end - 35.0)
+
+    # Keep all of this round's reactions, or the strongest if they don't fit
+    # together in one 35 s window.
+    reactions = assigned[i]
+    a = min(float(q["start_seconds"]) for q, _ in reactions)
+    b = min(hard, max(float(q["end_seconds"]) for q, _ in reactions))
+    if b - a > 35.0:
+        anchor = max(reactions, key=lambda x: x[1].weight)[0]
+        a = float(anchor["start_seconds"])
+        b = min(hard, float(anchor["end_seconds"]))
+    end = min(hard, max(end, b))
+    if a < start:
+        start = max(0.0, a)
+    if end - start > 35.0:
+        if a >= end - 35.0:
+            start = end - 35.0
+        else:
+            end = start + 35.0
     marks = [t for q in rs for t in _marks(q) if start <= t <= end]
     first = min(marks) if marks else start
     last = max(marks) if marks else end
@@ -971,7 +997,9 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
 
     plan: dict[str, list[Cut]] = {"montage": montage_cuts(board, ranked, cap, top)}
     story = story_cut(board, ranked, cap)
-    funny = funny_cut(board, owner, cap, video=video, original_ends=original_ends)
+    funny = funny_cut(
+        board, owner, cap, video=video if render else None, original_ends=original_ends
+    )
     plan["story"] = [story] if story else []
     plan["funny"] = [funny] if funny else []
     for kind, cuts in plan.items():
@@ -991,8 +1019,8 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
         ],
         "renders": {},
     }  # fmt: skip
-    with _render_flags():
-        tmp = Path(tempfile.mkdtemp(prefix=f"{asset_id}-parity-", dir=folder)) if render else folder
+    with _render_flags(), tempfile.TemporaryDirectory(prefix="parity_") as td:
+        tmp = Path(td)
         sounds = prepare_sfx(tmp) if render else {}
         font = title_font() if render else None
         for kind, cuts in plan.items():
