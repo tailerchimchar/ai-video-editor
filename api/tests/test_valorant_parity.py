@@ -124,6 +124,7 @@ def test_model_falls_back_to_cache(monkeypatch):
 
 
 def _round(i, start, end, kills, **kw):
+    kw.setdefault("number_exact", True)
     return Round(
         id=f"r{i:02d}", number=i, start_s=start, end_s=end, kills=[Kill(t_s=t) for t in kills], **kw
     )
@@ -504,3 +505,91 @@ def test_no_render_skips_funny_ocr(store, monkeypatch):
 
     monkeypatch.setattr(parity, "_round_end_visual", never)
     pipeline.run_pipeline("a1", str(video), render=False)
+
+
+def test_funny_long_reaction_falls_back_to_another_round():
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+        ],
+    )
+    segments = [_seg(40, 80, "haha"), _seg(170, 171, "my bad")]
+    c = parity.funny_cut(board, segments, None)
+    assert c is not None and c.round.id == "r02"
+    assert c.start <= 170 and c.end > 171
+
+
+def test_funny_falls_back_when_scored_round_cannot_fit_before_buy(monkeypatch):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(
+        parity, "_round_end_visual", lambda v, b: (b, 99.5 if b == 100 else b + 7.0)
+    )
+    segments = [_seg(99, 100, "haha"), _seg(170, 171, "my bad")]
+    c = parity.funny_cut(board, segments, None, video="v")
+    assert c is not None and c.round.id == "r02"
+
+
+def test_only_long_funny_segments_keeps_montage_and_story(store, monkeypatch, caplog):
+    target, video = store
+    monkeypatch.setattr(settings, "valorant_parity_enabled", True)
+    monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
+    save_storyboard(_board())
+    monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
+    monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
+    segments = [_seg(140, 180, "haha"), _seg(440, 480, "I am trolling")]
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v: segments)
+    monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
+
+    pipeline.run_pipeline("a1", str(video), render=False)
+    report = json.loads((target.workspace / "valorant" / "a1-parity.json").read_text())
+    assert set(report["renders"]) == {"montage", "story"}
+    assert "no material for the funny render; skipping" in caplog.text
+
+
+def test_funny_keeps_live_reaction_at_start_of_inferred_round():
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=150,
+        rounds=[_round(1, 46, 79, [50.0], number_exact=False, result="won")],
+    )
+    c = parity.funny_cut(board, [_seg(54, 55, "haha")], None)
+    assert c is not None and c.round.id == "r01"
+    assert c.start <= 54 and c.end > 55
+
+
+@pytest.mark.parametrize(
+    "buy,cap,limit", [(107.0, None, 104.0), (103.0, None, 102.7), (107.0, 102.5, 102.5)]
+)
+def test_funny_four_second_tail_respects_buy_and_victory(monkeypatch, buy, cap, limit):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (b, buy))
+    tail = _seg(101.0, 101.8, "haha")
+    late = _seg(103.0, 103.8, "haha")
+    c = parity.funny_cut(board, [late], cap, video="v")
+    if limit >= 103.8:
+        assert c is not None and c.round.id == "r01"
+        assert c.end >= 103.9 - 1e-6 or c.end == pytest.approx(limit)
+    elif c is not None:
+        assert c.end <= limit
+    c = parity.funny_cut(board, [tail], cap, video="v")
+    assert c is not None and c.end <= limit
+    c = parity.funny_cut(board, [late], None)
+    assert c is not None and c.round.id == "r01"
+    assert c.start <= 103.0 and c.end > 103.8

@@ -562,7 +562,7 @@ def _funny_moment(board: Storyboard, segments: list[dict], cap: float | None) ->
 
 
 FUNNY_BUY_S = 30.0
-FUNNY_TAIL_S = 2.0
+FUNNY_TAIL_S = 4.0
 
 
 def funny_cut(
@@ -579,7 +579,7 @@ def funny_cut(
     if not rs:
         return None
     ends = [original_ends.get(r.id, r.end_s) if original_ends else r.end_s for r in rs]
-    starts = [rs[0].start_s, *ends[:-1]]
+    starts = [r.start_s if k == 0 or not r.number_exact else ends[k - 1] for k, r in enumerate(rs)]
     limit = min(board.duration_s, cap) if cap is not None else board.duration_s
 
     # Score live play and a short tail only; buy-phase chatter counts for no round.
@@ -587,6 +587,8 @@ def funny_cut(
     for q, c in _cues(segments):
         t = float(q["start_seconds"])
         if not c.funny or t >= limit:
+            continue
+        if float(q["end_seconds"]) - t > 35.0:
             continue
         if t >= ends[-1]:
             j = len(rs) - 1
@@ -599,7 +601,7 @@ def funny_cut(
             j = matches[0]
             if j > 0 and t <= ends[j - 1] + FUNNY_TAIL_S:
                 j -= 1
-            elif t < starts[j] + FUNNY_BUY_S:
+            elif rs[j].number_exact and t < starts[j] + FUNNY_BUY_S:
                 continue
         live.append((q, c, j))
 
@@ -625,6 +627,17 @@ def funny_cut(
 
     i = max(attributed, key=lambda j: (weight(j), -j))
     r = rs[i]
+
+    def fallback() -> Cut | None:
+        discarded = {id(q) for q, _, j in live if j == i}
+        return funny_cut(
+            board,
+            [seg for seg in segments if id(seg) not in discarded],
+            cap,
+            video=video,
+            original_ends=original_ends,
+        )
+
     is_final = i == len(rs) - 1 and cap is not None
     if is_final:
         hard = cap
@@ -634,7 +647,7 @@ def funny_cut(
         banner = None
         if video is not None:
             banner, buy = _round_end_visual(video, ends[i])
-            hard = buy - 0.3 if buy is not None else ends[i] + 2.0
+            hard = buy - 0.3 if buy is not None else ends[i] + FUNNY_TAIL_S
         hard = min(hard, board.duration_s)
         if cap is not None:
             hard = min(hard, cap)
@@ -650,9 +663,13 @@ def funny_cut(
 
     # Keep the strongest contiguous group of reactions that fits in the clip.
     reactions = sorted(assigned[i], key=lambda x: float(x[0]["start_seconds"]))
-    reactions = [(q, c) for q, c in reactions if float(q["end_seconds"]) <= hard]
+    reactions = [
+        (q, c)
+        for q, c in reactions
+        if float(q["end_seconds"]) <= hard and float(q["end_seconds"]) > float(q["start_seconds"])
+    ]
     if not reactions:
-        return None
+        return fallback()
     best_group: list[tuple[dict, Cue]] = []
     best_score = -1.0
     for n, (q, _) in enumerate(reactions):
@@ -661,14 +678,18 @@ def funny_cut(
         score = sum(c.weight for _, c in group)
         if score > best_score + 1e-6:
             best_group, best_score = group, score
+    if not best_group:
+        return fallback()
     a = min(float(q["start_seconds"]) for q, _ in best_group)
     b = max(float(q["end_seconds"]) for q, _ in best_group)
-    end = min(hard, max(end, b))
+    # Leave a little room so rounding and frame alignment keep the last line.
+    padded = min(hard, b + 0.1)
+    end = min(hard, max(end, padded))
     if a < start:
         start = max(0.0, a)
     if end - start > 35.0:
         # Keep the reactions; they take priority over extending to the round end.
-        end = max(b, start + 35.0)
+        end = min(hard, max(padded, start + 35.0))
     marks = [t for q in rs for t in _marks(q) if start <= t <= end]
     first = min(marks) if marks else start
     last = max(marks) if marks else end
@@ -1022,9 +1043,13 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
 
     plan: dict[str, list[Cut]] = {"montage": montage_cuts(board, ranked, cap, top)}
     story = story_cut(board, ranked, cap)
-    funny = funny_cut(
-        board, owner, cap, video=video if render else None, original_ends=original_ends
-    )
+    try:
+        funny = funny_cut(
+            board, owner, cap, video=video if render else None, original_ends=original_ends
+        )
+    except Exception:
+        _log.warning("could not select the funny Short; skipping it", exc_info=True)
+        funny = None
     plan["story"] = [story] if story else []
     plan["funny"] = [funny] if funny else []
     for kind, cuts in plan.items():
