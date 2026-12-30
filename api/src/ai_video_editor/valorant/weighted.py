@@ -35,7 +35,7 @@ def uncertainty(r: Round) -> float:
     return min(1.0, u)
 
 
-SCALE = 5.0  # impressiveness and relevance are both intended to run from 0 to 5
+SCALE = 5.0
 COMEBACK_DEFICIT = 3
 COMEBACK_AFTER = 2  # rounds that still get a comeback bonus after recovering
 
@@ -64,8 +64,9 @@ def score_rounds(
     - impressiveness, 0-5: the mechanics of the play. Kills count once (0 for
       none, 0.2 for one, 1.2 to 2.4 for two to four, 3.0 for an ace); clutch,
       knife and objectives add to that. The sum saturates smoothly toward 5.
-    - relevance, 0-5: match context. With defaults the sum is at most 3.2
-      (match point 1, pistol 0.8, comeback 0.8, close late game 0.4, won 0.2);
+    - relevance: a small boost for match context. With defaults the sum is at
+      most 0.32 (match point 0.1, pistol 0.08, comeback 0.08, close late game
+      0.04, won 0.02);
       capped at 5.
     - confidence, -1.5 to 0: uncertainty from 0 to 1 times its weight.
     - jev_hype, 0-1.5 and jev_funny, 0-1: Jev's 1-5 answers scaled by 5. A

@@ -69,8 +69,8 @@ Intended scales, with default weights:
 
 | Term | Scale | Meaning |
 |---|---|---|
-| impressiveness | 0 to 5 | Kills count once: 0, 0.2 for one, 1.2 / 1.8 / 2.4 for two / three / four, 3.0 for an ace. Clutch (1.2, plus 0.6 per extra opponent), knife (1.5) and the stronger objective (defuse 1.0 or spike 0.4) are added. The raw sum is mapped by `5 * (1 - exp(-raw / 3.5))`, so it approaches 5. The shared intensity score is not added again; `intensity` is accepted but ignored. |
-| relevance | 0 to 5 | Match point 1, pistol 0.8, comeback up to 0.8, close late game 0.4, won round 0.2; capped at 5. A comeback counts while behind and for at most two rounds after recovering a deficit of three or more. |
+| impressiveness | 0 to 5 | Kills count once: 0, 0.2 for one, 1.2 / 1.8 / 2.4 for two / three / four, 3.0 for an ace. Clutch (1.2, plus 0.6 per extra opponent), knife (1.5) and the stronger objective (defuse 1.0 or spike 0.4) are added. The raw sum is mapped by `5 * (1 - exp(-raw / 3.5))`, so it approaches 5. The shared intensity score is not added again; The removed `intensity` setting is ignored with a warning. |
+| relevance | 0 to 5 | Match point 0.1, pistol 0.08, comeback up to 0.08, close late game 0.04, won round 0.02; capped at 5. A comeback counts while behind and for at most two rounds after recovering a deficit of three or more. |
 | confidence | -1.5 to 0 | 1.5 times uncertainty, where uncertainty is 0 (well read) to 1 (missing or conflicting data). |
 | jev_hype | 0 to 1.5 | Jev hype from 1 to 5, divided by 5, times 1.5. |
 | jev_funny | 0 to 1 | Jev funny from 1 to 5, divided by 5. |

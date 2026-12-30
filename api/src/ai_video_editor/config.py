@@ -14,20 +14,30 @@ class ValorantRankWeights(BaseModel):
     clutch_size: float = Field(0.6, ge=0, le=100)
     single_kill: float = Field(0.2, ge=0, le=100)
     multikill: float = Field(1.0, ge=0, le=100)
-    # Deprecated and ignored: shared intensity recounts the same kills.
-    intensity: float = Field(1.0, ge=0, le=100)
     ace: float = Field(1.5, ge=0, le=100)
     knife: float = Field(1.5, ge=0, le=100)
     defuse: float = Field(1.0, ge=0, le=100)
     spike: float = Field(0.4, ge=0, le=100)
-    match_point: float = Field(1.0, ge=0, le=100)
-    pistol: float = Field(0.8, ge=0, le=100)
-    comeback: float = Field(0.8, ge=0, le=100)
-    close_game: float = Field(0.4, ge=0, le=100)
-    won: float = Field(0.2, ge=0, le=100)
+    match_point: float = Field(0.1, ge=0, le=100)
+    pistol: float = Field(0.08, ge=0, le=100)
+    comeback: float = Field(0.08, ge=0, le=100)
+    close_game: float = Field(0.04, ge=0, le=100)
+    won: float = Field(0.02, ge=0, le=100)
     uncertainty: float = Field(1.5, ge=0, le=100)
     jev_hype: float = Field(1.5, ge=0, le=100)
     jev_funny: float = Field(1.0, ge=0, le=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_intensity(cls, data):
+        if isinstance(data, dict) and "intensity" in data:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "VALORANT_RANK_WEIGHTS intensity is no longer used and is ignored"
+            )
+            data = {k: v for k, v in data.items() if k != "intensity"}
+        return data
 
     @field_validator("*", mode="before")
     @classmethod

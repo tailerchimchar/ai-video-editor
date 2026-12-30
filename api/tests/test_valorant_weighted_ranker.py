@@ -204,8 +204,8 @@ def test_comeback_ends_two_rounds_after_recovery(on):
     rounds = [_r(i, score=score) for i, score in enumerate(scores, 1)]
     got = score_rounds(rounds)
     w = settings.valorant_rank_weights
-    bonus = [round(got[id(r)]["relevance"] - w.won, 3) for r in rounds]
-    assert bonus == [0.48, 0.32, 0.16, 0.4, 0.4, 0.0, 0.0]
+    bonus = [got[id(r)]["relevance"] - w.won for r in rounds]
+    assert bonus == pytest.approx([0.048, 0.032, 0.016, 0.04, 0.04, 0.0, 0.0], abs=1e-4)
 
 
 def test_missing_jev_verdict_gets_shortlist_mean(on, monkeypatch):
@@ -275,11 +275,31 @@ def test_impressiveness_counts_kills_once_and_stays_in_scale(on):
     triple = _r(1, kills=3)
     five = _r(2, kills=5)
     ace = _r(3, kills=5, outcome=Outcome(ace=True))
-    assert _c(triple)["impressiveness"] == pytest.approx(
-        5 * (1 - math.exp(-1.8 / 3.5)), abs=1e-4
-    )
+    assert _c(triple)["impressiveness"] == pytest.approx(5 * (1 - math.exp(-1.8 / 3.5)), abs=1e-4)
     assert _c(five)["impressiveness"] == _c(ace)["impressiveness"]  # no double count
     huge = _r(
         4, kills=5, outcome=Outcome(ace=True, clutch=True, clutch_size=5, knife=True, defuse=True)
     )
     assert 0 <= _c(huge)["impressiveness"] <= 5
+
+
+def test_impressiveness_dominates_context_but_jev_funny_lifts(on):
+    funny = _r(1, kills=2, outcome=Outcome(defuse=True), score=(5, 7), buy="pistol")
+    clutch = _r(2, kills=3, outcome=Outcome(clutch=True, clutch_size=1))
+    triple = _r(3, kills=3, outcome=Outcome(defuse=True))
+    double = _r(4, kills=2, score=(12, 11), match_point=True)
+    ace = _r(5, kills=5, outcome=Outcome(ace=True))
+    assert [r.id for r in rank_plays([funny, clutch, triple])] == ["r2", "r3", "r1"]
+    assert _total(ace) > _total(double) + 1.0
+
+    funny.verdict = Verdict(funny=5)
+    clutch.verdict = triple.verdict = Verdict(funny=1)
+    assert rank_plays([funny, clutch, triple])[0] is funny
+
+
+def test_removed_intensity_weight_warns_and_is_ignored(caplog):
+    assert "intensity" not in ValorantRankWeights.model_fields
+    with caplog.at_level(logging.WARNING):
+        w = ValorantRankWeights.model_validate({"intensity": 5})
+    assert w == ValorantRankWeights()
+    assert "intensity is no longer used" in caplog.text
