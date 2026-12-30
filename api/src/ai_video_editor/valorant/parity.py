@@ -40,7 +40,7 @@ MONTAGE_MIN_S = 60.0
 MONTAGE_MAX_S = 90.0
 MONTAGE_TARGET_S = 84.0
 MAX_KACHING = 3
-SFX_GAP_S = 2.0
+SFX_GAP_S = 3.0
 KNIFE_CONF = 80.0
 
 
@@ -163,8 +163,8 @@ def _banner_share(im: Image.Image) -> float:
 
 
 def victory_cap(board: Storyboard, video: str) -> float | None:
-    """The latest end allowed: one sample before the first VICTORY / DEFEAT
-    frame. None when the match has no end event."""
+    """The latest end allowed: 1.3 s after the VICTORY / DEFEAT banner
+    appears. None when the match has no end event."""
     end_event = next((e.t_s for e in board.events if e.type in ("victory", "defeat")), None)
     if end_event is None:
         return None
@@ -181,7 +181,7 @@ def victory_cap(board: Storyboard, video: str) -> float | None:
     first = confirmed
     while first > 0 and _banner_share(shots[first - 1][1]) >= 0.1:
         first -= 1
-    limit = shots[max(0, first - 1)][0]
+    limit = shots[first][0] + 1.3
     return round(min(board.duration_s, limit), 2)
 
 
@@ -291,7 +291,7 @@ def tight_cut(r: Round, board: Storyboard, cap: float | None = None) -> Cut | No
         if extra is not None and last <= extra <= last + 3.0:
             end = max(end, extra + 1.0)
     final = board.rounds and r.id == board.rounds[-1].id and cap is not None
-    if final and cap - last <= 6.0:
+    if final and cap - last <= 7.5:
         end = cap
     start = max(lo, first - LEAD_S)
     end = min(hi, end)
@@ -488,7 +488,42 @@ def _cues(segments: list[dict]) -> list[tuple[dict, Cue]]:
     return out
 
 
-def funny_cut(board: Storyboard, segments: list[dict], cap: float | None) -> Cut | None:
+def _round_end_visual(video: str, boundary: float) -> tuple[float | None, float | None]:
+    """(round-result banner, next buy phase) read from the round banner region."""
+    banner = buy = None
+    for t, im in frames(video, "round_banner", max(0.0, boundary - 1.0), 13.0, fps=5):
+        words = {re.sub(r"[^A-Z]", "", w.upper()) for w, c in _ocr(im, 11) if c >= 40}
+        if "BUY" in words or "PHASE" in words:
+            buy = t
+            break
+        if banner is None and words & {
+            "WON",
+            "LOST",
+            "CLUTCH",
+            "ACE",
+            "FLAWLESS",
+            "DRAW",
+            "THRIFTY",
+            "VICTORY",
+            "DEFEAT",
+        }:
+            banner = t
+    return banner, buy
+
+
+def _extend_for_owner(end: float, segments: list[dict]) -> float:
+    """Keep going through the owner's line when it continues past the tail."""
+    for s in sorted(
+        (s for s in segments if s.get("speaker") == "owner"),
+        key=lambda s: float(s["start_seconds"]),
+    ):
+        a, b = float(s["start_seconds"]), float(s["end_seconds"])
+        if b > end and a <= end + 2.0:
+            end = b
+    return end
+
+
+def _funny_moment(board: Storyboard, segments: list[dict], cap: float | None) -> Cut | None:
     """About 35 s around the strongest cluster of funny owner reactions.
 
     A reaction often follows the end of its round, so the window may run a few
@@ -521,6 +556,69 @@ def funny_cut(board: Storyboard, segments: list[dict], cap: float | None) -> Cut
         key=lambda r: max(0.0, min(end, r.end_s) - max(start, r.start_s)),
     )
     marks = [t for q in board.rounds for t in _marks(q) if start <= t <= end]
+    first = min(marks) if marks else start
+    last = max(marks) if marks else end
+    return Cut(r, round(start, 2), round(end, 2), first, last)
+
+
+def funny_cut(
+    board: Storyboard,
+    segments: list[dict],
+    cap: float | None = None,
+    *,
+    video: str | None = None,
+    original_ends: dict[str, float] | None = None,
+) -> Cut | None:
+    """The strongest funny moment, ending shortly after its round result or
+    the owner's following line, before the next buy phase."""
+    cut = _funny_moment(board, segments, cap)
+    if cut is None:
+        return None
+    rs = board.rounds
+    ends = [original_ends.get(r.id, r.end_s) if original_ends else r.end_s for r in rs]
+    starts = [rs[0].start_s, *ends[:-1]]
+    cues = [
+        (q, c) for q, c in _cues(segments) if c.funny and cut.start <= q["start_seconds"] < cut.end
+    ]
+
+    # Reactions during the following seconds still refer to the round that ended.
+    attribution: dict[int, float] = {j: 0.0 for j in range(len(rs))}
+    for q, c in cues:
+        t = float(q["start_seconds"])
+        matches = [j for j in range(len(rs)) if starts[j] <= t < ends[j]]
+        if not matches:
+            continue
+        j = matches[0]
+        if j > 0 and t - ends[j - 1] <= 20.0:
+            j -= 1
+        attribution[j] += c.weight
+
+    def weight(i: int) -> float:
+        return attribution[i]
+
+    i = max(range(len(rs)), key=lambda j: (weight(j), -j))
+    r = rs[i]
+    is_final = i == len(rs) - 1 and cap is not None
+    if is_final:
+        hard = cap
+        end = cap
+    else:
+        hard = ends[i] + 7.0
+        banner = None
+        if video is not None:
+            banner, buy = _round_end_visual(video, ends[i])
+            hard = buy - 0.3 if buy is not None else ends[i] + 2.0
+        hard = min(hard, board.duration_s)
+        end = _extend_for_owner((ends[i] if banner is None else banner) + 1.5, segments)
+        end = min(end, hard)
+
+    # An early reaction far from the round end keeps its own ending.
+    recent = [q for q, _ in cues if q["end_seconds"] >= ends[i] - 25.0]
+    if not recent and cut.end < ends[i]:
+        end = min(end, _extend_for_owner(cut.end, segments), ends[i])
+
+    start = max(0.0, starts[i], end - 35.0)
+    marks = [t for q in rs for t in _marks(q) if start <= t <= end]
     first = min(marks) if marks else start
     last = max(marks) if marks else end
     return Cut(r, round(start, 2), round(end, 2), first, last)
@@ -730,7 +828,7 @@ def plan_beats(cuts: list[Cut]) -> list[Beat]:
     for b in sorted(pool, key=lambda b: (-b.priority, b.at_s)):
         if b.kind == "kaching" and kaching >= MAX_KACHING:
             continue
-        if any(abs(where(b.at_s) - where(o.at_s)) < 3.0 for o in chosen):
+        if any(abs(where(b.at_s) - where(o.at_s)) < SFX_GAP_S for o in chosen):
             continue
         chosen.append(b)
         kaching += b.kind == "kaching"
@@ -810,6 +908,7 @@ def loudness(src: Path, out: Path, duration: float) -> float:
 
 @contextmanager
 def _render_flags():
+    """Temporarily sets render settings; not safe to run concurrently from the server."""
     names = ("shorts_callout_polish_enabled", "shorts_title_seconds", "shorts_caption_position")
     before = {n: getattr(settings, n) for n in names}
     fields = set(settings.model_fields_set)
@@ -862,6 +961,7 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
     steps += ["events", "rounds"]
     knives = detect_knives(board, video)
     cap = victory_cap(board, video)
+    original_ends = {r.id: r.end_s for r in board.rounds}
     repair_rounds(board, cap)
     for r in board.rounds:
         c = tight_cut(r, board, cap)
@@ -871,7 +971,7 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
 
     plan: dict[str, list[Cut]] = {"montage": montage_cuts(board, ranked, cap, top)}
     story = story_cut(board, ranked, cap)
-    funny = funny_cut(board, owner, cap)
+    funny = funny_cut(board, owner, cap, video=video, original_ends=original_ends)
     plan["story"] = [story] if story else []
     plan["funny"] = [funny] if funny else []
     for kind, cuts in plan.items():
@@ -891,8 +991,8 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
         ],
         "renders": {},
     }  # fmt: skip
-    with _render_flags(), tempfile.TemporaryDirectory(prefix="parity_") as td:
-        tmp = Path(td)
+    with _render_flags():
+        tmp = Path(tempfile.mkdtemp(prefix=f"{asset_id}-parity-", dir=folder)) if render else folder
         sounds = prepare_sfx(tmp) if render else {}
         font = title_font() if render else None
         for kind, cuts in plan.items():
@@ -938,11 +1038,8 @@ def run_parity(asset_id: str, video: str, *, top: int | None = None, render: boo
                 caption_style="pop",
                 parity={"sfx": sfx, "title": extras, "callouts": callouts},
             )
-            try:
-                renderer(board, [c.as_round() for c in cuts], video, joined, [])
-                info["lufs"] = loudness(joined, out, _total(cuts))
-            finally:
-                joined.unlink(missing_ok=True)
+            renderer(board, [c.as_round() for c in cuts], video, joined, [])
+            info["lufs"] = loudness(joined, out, _total(cuts))
             info["callouts"] = callouts
             if kind == "montage":
                 result.output = out

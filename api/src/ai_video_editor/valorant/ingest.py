@@ -15,7 +15,7 @@ import sqlite3
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -213,7 +213,7 @@ def choose_model() -> tuple[str, str]:
     )
 
 
-def local_transcribe(video: str) -> list[dict]:
+def local_transcribe(video: str, storage: Storage | None = None) -> list[dict]:
     """Local faster-whisper on the labelled mic track (track 3 by layout)."""
     from ..candidates.mic_track import probe_audio_streams
     from ..candidates.sentiment import score_sentiment
@@ -230,7 +230,9 @@ def local_transcribe(video: str) -> list[dict]:
     _, path = choose_model()
     from faster_whisper import WhisperModel
 
-    with tempfile.TemporaryDirectory(prefix="parity_mic_", dir=None) as tmp:
+    with nullcontext(
+        tempfile.mkdtemp(prefix="parity_mic_", dir=resolve_storage(storage).workspace)
+    ) as tmp:
         wav = Path(tmp) / "mic.wav"
         if not _extract_audio(video, wav, stream_index=tracks[1]):
             raise StoryboardError("could not extract the mic track")
@@ -287,7 +289,7 @@ def ensure_transcript(
     with closing(_connect(target)) as conn:
         if exists(conn):
             return False
-    rows = (transcribe or local_transcribe)(video)
+    rows = transcribe(video) if transcribe else local_transcribe(video, storage=target)
     with _transaction(target) as conn:
         if exists(conn):
             return False

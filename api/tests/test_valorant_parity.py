@@ -268,7 +268,7 @@ def test_full_parity_pipeline(store, monkeypatch, caplog):
     monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
     monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
     synthetic = [_seg(521, 522, "I am trolling"), _seg(530, 531, "my bad")]
-    monkeypatch.setattr(ingest, "local_transcribe", lambda v: synthetic)
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v, storage=None: synthetic)
     monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
     rendered = []
 
@@ -323,3 +323,53 @@ def test_parity_render_sets_vertical_30fps(store, monkeypatch, tmp_path):
 
 def test_parity_flag_default_off():
     assert Settings.model_fields["valorant_parity_enabled"].default is False
+
+
+def test_montage_and_story_end_through_victory(monkeypatch):
+    from types import SimpleNamespace
+
+    r = _round(1, 3000, 3057, [3050.0, 3055.6], result="won", match_point=True)
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=3078,
+        won=True,
+        rounds=[r],
+        events=[Event(type="victory", t_s=3058.2)],
+    )
+    shots = [(round(3057.7 + i / 10, 2), SimpleNamespace(t=3057.7 + i / 10)) for i in range(65)]
+    monkeypatch.setattr(parity, "frames", lambda *a, **k: shots)
+    monkeypatch.setattr(parity, "_victory_words", lambda im: im.t >= 3059.8 - 1e-6)
+    monkeypatch.setattr(parity, "_banner_share", lambda im: 0.4 if im.t >= 3059.8 - 1e-6 else 0)
+    cap = parity.victory_cap(board, "v")
+    assert cap == pytest.approx(3061.1)
+    parity.repair_rounds(board, cap)
+    for rr in board.rounds:
+        c = parity.tight_cut(rr, board, cap)
+        rr.window = c.as_round().window if c else None
+    ranked = rank_plays(board.rounds)
+    montage = parity.montage_cuts(board, ranked, cap)
+    story = parity.story_cut(board, ranked, cap)
+    assert montage and montage[-1].end == pytest.approx(3061.1)
+    assert story is not None and story.end == pytest.approx(3061.1)
+    assert story.end <= 3062.0
+
+
+def test_funny_ends_after_round_result_before_buy_phase(monkeypatch):
+    r1 = _round(1, 100, 170, [150.0, 160.0], result="won")
+    r2 = _round(2, 170, 270, [], result="lost")
+    board = Storyboard(asset_id="a1", duration_s=270, rounds=[r1, r2])
+    funny = [_seg(150, 151, "I am trolling"), _seg(164, 165, "my bad")]
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (171.0, 177.0))
+
+    c = parity.funny_cut(board, funny, None, video="v")
+    assert c is not None and c.end == pytest.approx(172.5)
+    assert 30 <= c.length <= 40
+
+    spoken = [*funny, _seg(172.6, 174.8, "synthetic follow-up")]
+    c = parity.funny_cut(board, spoken, None, video="v")
+    assert c is not None and c.end == pytest.approx(174.8)
+
+    into_buy = [*funny, _seg(173.5, 179.0, "synthetic long line")]
+    c = parity.funny_cut(board, into_buy, None, video="v")
+    assert c is not None and c.end <= 176.9
+    assert c.round.id == "r01"
