@@ -28,7 +28,14 @@ def rank_plays(rounds: list[Round]) -> list[Round]:
 
     for r in rounds:
         r.rank = None
-    ordered = sorted((r for r in rounds if r.window is not None), key=key)
+    from ..config import settings
+
+    if settings.valorant_weighted_ranker_enabled:
+        from .weighted import weighted_order
+
+        ordered = weighted_order(rounds)
+    else:
+        ordered = sorted((r for r in rounds if r.window is not None), key=key)
     for rank, r in enumerate(ordered, start=1):
         r.rank = rank
     return ordered

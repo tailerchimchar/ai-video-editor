@@ -1,8 +1,32 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
+
+
+class ValorantRankWeights(BaseModel):
+    """Weights of the optional weighted Valorant ranker."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    clutch: float = Field(1.2, ge=0)
+    clutch_size: float = Field(0.6, ge=0)
+    single_kill: float = Field(0.2, ge=0)
+    multikill: float = Field(1.0, ge=0)
+    intensity: float = Field(1.0, ge=0)
+    ace: float = Field(1.5, ge=0)
+    knife: float = Field(1.5, ge=0)
+    defuse: float = Field(1.0, ge=0)
+    spike: float = Field(0.4, ge=0)
+    match_point: float = Field(1.0, ge=0)
+    pistol: float = Field(0.8, ge=0)
+    comeback: float = Field(0.8, ge=0)
+    close_game: float = Field(0.4, ge=0)
+    won: float = Field(0.2, ge=0)
+    uncertainty: float = Field(1.5, ge=0)
+    jev_hype: float = Field(1.5, ge=0)
+    jev_funny: float = Field(1.0, ge=0)
 
 
 class Settings(BaseSettings):
@@ -539,6 +563,9 @@ class Settings(BaseSettings):
     valorant_clip_trims_enabled: bool = False
     valorant_ranker_note_enabled: bool = False  # Valorant note in the Claude ranker prompt
     valorant_montage_critic_enabled: bool = False  # watch_montage after the render
+    # Weighted sum instead of the strict lexicographic Valorant order.
+    valorant_weighted_ranker_enabled: bool = False
+    valorant_rank_weights: ValorantRankWeights = Field(default_factory=ValorantRankWeights)
 
     # Clip intensity scorer (intensity.py). Raw weights; the score is
     # clamped to [0, 1] so they only need to be relative to each other.

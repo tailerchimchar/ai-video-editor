@@ -12,6 +12,7 @@ off nothing changes.
 | `VALORANT_JEV_ENABLED` | Jev questions per shortlisted round |
 | `VALORANT_CLIP_TRIMS_ENABLED` | VLM trims and the shipped cut examples |
 | `VALORANT_RANKER_NOTE_ENABLED` | Valorant note in the Claude ranker prompt |
+| `VALORANT_WEIGHTED_RANKER_ENABLED` | Weighted ranking instead of the strict order (see below) |
 | `VALORANT_MONTAGE_CRITIC_ENABLED` | `watch_montage` critique after the render |
 
 ## Storyboard and ranker
@@ -56,6 +57,13 @@ counts only while the owner is alive.
 
 Ranking, strictly in order: clutch size, multi-kill count, defuse or spike, knife or
 ace, match point then pistol, earlier first.
+
+With `VALORANT_WEIGHTED_RANKER_ENABLED=true` (off by default), `valorant/weighted.py`
+adds impressiveness (clutch, kills, shared clip intensity, ace, knife, defuse, spike)
+and relevance (match point, pistol, comeback, close late game, won round), subtracts a
+penalty for missing or conflicting OCR and event data, and adds Jev hype and funny when
+present (0 when absent). Weights are in `VALORANT_RANK_WEIGHTS`, a JSON object, for
+example `VALORANT_RANK_WEIGHTS='{"knife": 2.0}'`. Earlier rounds win ties.
 
 ## Overlays
 

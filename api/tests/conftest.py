@@ -104,6 +104,7 @@ def _pinned_settings(monkeypatch):
         "valorant_clip_trims_enabled",
         "valorant_ranker_note_enabled",
         "valorant_montage_critic_enabled",
+        "valorant_weighted_ranker_enabled",
     ):
         monkeypatch.setattr(settings, flag, False)
 
