@@ -395,7 +395,12 @@ def run_pipeline(
     if settings.valorant_jev_enabled and ranked:
         try:
             _judge_all(cache, ranked, segments, ask)
-            ranked = rerank(ranked)
+            if settings.valorant_weighted_ranker_enabled:
+                shortlisted = {id(r) for r in ranked}
+                ordered = rank_plays(board.rounds, jev_shortlist=list(ranked))
+                ranked = [r for r in ordered if id(r) in shortlisted]
+            else:
+                ranked = rerank(ranked)
             res.steps.append("jev")
         except Exception as exc:
             _log.warning("valorant jev step skipped: %s", exc)

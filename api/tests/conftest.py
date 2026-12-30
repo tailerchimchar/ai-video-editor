@@ -104,6 +104,7 @@ def _pinned_settings(monkeypatch):
         "valorant_clip_trims_enabled",
         "valorant_ranker_note_enabled",
         "valorant_montage_critic_enabled",
+        "valorant_weighted_ranker_enabled",
         "valorant_live_kda_enabled",
         "valorant_sfx_enabled",
         "shorts_callout_polish_enabled",
@@ -112,6 +113,11 @@ def _pinned_settings(monkeypatch):
         monkeypatch.setattr(settings, flag, False)
     monkeypatch.setattr(settings, "shorts_title_seconds", None)
     monkeypatch.setattr(settings, "shorts_title_font_path", "")
+
+    from ai_video_editor.config import ValorantRankWeights
+
+    monkeypatch.setattr(settings, "valorant_rank_weights", ValorantRankWeights())
+    monkeypatch.delenv("VALORANT_RANK_WEIGHTS", raising=False)
 
 
 # ----- shared Grok Bot fakes -----
