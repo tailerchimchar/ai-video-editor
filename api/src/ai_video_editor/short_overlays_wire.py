@@ -18,6 +18,7 @@ from .title_banner import TitleLook, TitleSpec, build_title_ass, check_title, tr
 from .title_emoji import EmojiSlot, emoji_overlay_graph, place_emoji
 
 GAP = 8  # px of air (720x1280) between the title, the KDA bar and the caption band
+PRESET_TITLE_S = 4.0  # the Shorts preset's title length
 
 
 def check_short_overlays(
@@ -83,6 +84,7 @@ def title_banner(
     kda_bar: bool,
     play_w: int = 720,
     play_h: int = 1280,
+    title_font: str | None = None,
 ) -> tuple[str, EmojiSlot | None]:
     """Write `<out>.title.ass` (and `<out>.title_emoji.png` when a colour emoji is drawn)
     beside the output; return the `ass=` filter and the emoji slot (None = no colour emoji).
@@ -91,12 +93,19 @@ def title_banner(
     text leaves it out so libass draws no outline glyph behind it. When the colour emoji
     can't be drawn, the emoji stays in the text as libass's outlined glyph (fail safe).
     Sidecars are kept (a few KB, they show exactly what was burned in)."""
-    folder, family = fonts_dir_and_family()
+    if title_font:
+        from .caption_ass_wire import _family_of
+
+        if not Path(title_font).is_file():
+            raise ValueError(f"title font not found: {title_font}")
+        folder, family = str(Path(title_font).parent), _family_of(title_font)
+    else:
+        folder, family = fonts_dir_and_family()
     look = TitleLook(font=family)
     bottom = title_bottom(kda_bar)
     out = Path(out_path)
     slot = None
-    font_path = _impact_font_path()
+    font_path = title_font or _impact_font_path()
     if trailing_emoji(spec.text)[1] and font_path:
         lines, size = title_lines_for(spec, bottom, play_w, play_h, look)
         slot = place_emoji(
@@ -167,6 +176,31 @@ def _title_chain(ass_vf: str, slot: EmojiSlot | None) -> str:
     if slot is None:
         return ass_vf
     return f"{ass_vf}[ttxt];" + emoji_overlay_graph("ttxt", slot, "temojid")
+
+
+def limit_title(chain: str, seconds: float) -> str:
+    """Stop a colour emoji with its title; the ASS text already ends on time."""
+    return chain.replace(":eof_action=repeat[", f":enable='lt(t,{seconds:g})':eof_action=repeat[")
+
+
+def ass_spans(doc: str) -> list[tuple[float, float]]:
+    """Merged (start, end) seconds covered by an ASS document's events."""
+
+    def sec(v: str) -> float:
+        h, m, s = v.split(":")
+        return int(h) * 3600 + int(m) * 60 + float(s)
+
+    spans = sorted(
+        (sec(f[1]), sec(f[2]))
+        for f in (ln.split(",", 3) for ln in doc.splitlines() if ln.startswith("Dialogue:"))
+    )
+    out: list[tuple[float, float]] = []
+    for a, b in spans:
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
 
 
 # ---------- word-timed caption position ----------

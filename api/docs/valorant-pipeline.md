@@ -76,6 +76,31 @@ is never used. Labelled streams win over the profile's track numbers; a layout t
 can't be trusted renders silent. `comms_mutes` silences both tracks over the given
 ranges.
 
+## Overlay polish
+
+| Setting | Default | Effect |
+|---|---|---|
+| VALORANT_LIVE_KDA_ENABLED | off | Between OCR reads the K/D/A ticks on kill, death and assist events. Each read re-syncs it and can correct an overcount down; reads are floored at 0 and a read below an earlier confident read is ignored. Blank until the first read. |
+| SHORTS_CALLOUT_POLISH_ENABLED | off | One cap per Short (3 for a montage, 2 otherwise), ranked 1vX > 4K/3K > MATCH POINT > ACE > 2K > ECO and spread out. A callout that hits the title, a caption or another callout moves up to 1 s later or is dropped and logged. |
+| SHORTS_TITLE_SECONDS | unset (whole clip) | How long the title stays up. The Shorts preset is 4. |
+| SHORTS_TITLE_FONT_PATH | empty (caption font) | Font file for the title only. |
+| VALORANT_SFX_ENABLED | off | plan_short(sfx=[(file, recording_second, gain_db)]) mixes SFX into the comms-safe audio, ducked under the mic. A missing file is skipped with a warning. |
+
+For a Short made of several segments, call render.plan_segments(plan, segments, busy=...)
+and pass one result to each apply_short_overlays call, which also takes title_seconds
+and title_font. pipeline.render_montage(title=..., captions=...) does this itself and
+keeps callouts clear of its title and captions.
+
+An event logged up to 2 s after a read is treated as already counted only when the
+counts say so: the read must be above the running count, and the next clear read
+after the event was logged decides how many such events it held. With no later read to check against, only
+events within 1 s are absorbed.
+
+SFX and the per-call title options (title_seconds, title_font) are deliberately not
+reachable from the MCP or the API. They are Python-only arguments, so no tool or
+request can hand the renderer a file path for them. MCP and API renders still follow
+the SHORTS_TITLE_SECONDS and SHORTS_TITLE_FONT_PATH settings.
+
 ## Full pipeline
 
 `uv run valorant-understand --asset <id> --pipeline [--top N] [--no-render]`
@@ -100,7 +125,7 @@ Each AI step is skipped while its flag is off, and a failure keeps the earlier r
 - **Cache and spend**: Jev verdicts and trims are frozen per round in
   `WORKSPACE/plays/<id>.valorant-ai.json` and reused on reruns, `--force` included;
   delete the file to ask again. Each key carries a fingerprint of the model, prompt,
-  examples and flags, so changing any of them asks again. Failures, "no fight" trims
+  examples and flags, plus the transcript for Jev, so changing any of them asks again. Failures, "no fight" trims
   and rules fallbacks are not cached. Jev,
   trims and the critic all bill the `plays:<id>` ledger key (`play_jev`,
   `play_confirm`, `play_watch`). The per-part renders are kept beside the output.

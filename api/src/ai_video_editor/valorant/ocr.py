@@ -505,6 +505,18 @@ def _cache_key(video_path: str, bx: dict[str, Box]) -> str:
     return hashlib.sha256(json.dumps(ident).encode()).hexdigest()
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Replace `path` in one step, so a crash never leaves half a file."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
 def cached_hud(video_path: str | None, cache: Path) -> HudRead | None:
     """`read_hud`, reused from `cache` while the file, the regions and
     `OCR_VERSION` are unchanged. A pass that read no score is not kept."""
@@ -536,7 +548,7 @@ def cached_hud(video_path: str | None, cache: Path) -> HudRead | None:
         }
         try:
             cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(doc), encoding="utf-8")
+            _write_atomic(cache, json.dumps(doc))
         except OSError as exc:
             _log.warning("valorant ocr cache not written: %s", exc)
     return hud
