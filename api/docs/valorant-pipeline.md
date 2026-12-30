@@ -129,3 +129,28 @@ Each AI step is skipped while its flag is off, and a failure keeps the earlier r
   and rules fallbacks are not cached. Jev,
   trims and the critic all bill the `plays:<id>` ledger key (`play_jev`,
   `play_confirm`, `play_watch`). The per-part renders are kept beside the output.
+
+
+## Parity pipeline (VALORANT_PARITY_ENABLED)
+
+Off by default. With this flag on, \`--pipeline\` registers the recording, transcribes
+the owner's mic track with local faster-whisper (skipped when owner rows exist) and
+writes \`WORKSPACE/valorant/<id>-montage.mp4\`, \`<id>-story.mp4\` and \`<id>-funny.mp4\`,
+all 1080x1920 at 30 fps and normalised to -14 LUFS. \`<id>-parity.json\` beside them
+records the windows, titles, paraphrased captions, callouts and sounds.
+\`--no-render\` writes only that plan. This flagged path does not call Jev, the clip
+trimmer or the critic.
+
+It requires both \`WORKSPACE_DIR\` and \`DATABASE_PATH\` to be set explicitly in the
+environment. Without them it stops; it never falls back to a default database.
+Registration only adds a missing asset and never changes an existing row.
+
+- \`VALORANT_PARITY_KACHING_PATH\`: original ka-ching file, played at 1.3x on multi-kill
+  or knife payoffs, at most three per Short.
+- \`VALORANT_PARITY_WOW_PATH\`: Anime Wow file, played on clutch banners.
+- \`VALORANT_PARITY_WHISPER_MODEL\`: local model; empty = \`WHISPER_MODEL\`. If it is not
+  cached, another cached model is used.
+- \`VALORANT_PARITY_MONTAGE_TITLE\`, \`VALORANT_PARITY_STORY_TITLE\`,
+  \`VALORANT_PARITY_FUNNY_TITLE\`: optional templates with \`{kills}\` and \`{round}\`.
+- \`SHORTS_TITLE_FONT_PATH\`: title font, normally Barlow Condensed ExtraBold. The title
+  shows for 4 seconds.

@@ -191,6 +191,13 @@ w = 0.1
 h = 0.066667
 description = "Right-side SPIKE tag while the owner carries the spike."
 
+[calibrated_regions.weapon_melee]
+x = 0.929688
+y = 0.650000
+w = 0.031250
+h = 0.019444
+description = "OCR box: the MELEE label under the equipped knife in the right-side weapon list."
+
 [calibrated_regions.round_banner]
 x = 0.35625
 y = 0.116667

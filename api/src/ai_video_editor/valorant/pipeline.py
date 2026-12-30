@@ -36,6 +36,7 @@ class PipelineResult:
     output: Path | None = None
     critique: Path | None = None
     steps: list[str] = field(default_factory=list)
+    extra_outputs: list[Path] = field(default_factory=list)
 
 
 def load_segments(asset_id: str) -> list[dict]:
@@ -262,6 +263,7 @@ def render_montage(
     title=None,
     captions: list[dict] | None = None,
     caption_style: str = "pop",
+    parity: dict | None = None,
 ) -> None:
     """One part per pick through `apply_short_overlays`, joined with hard cuts.
 
@@ -289,7 +291,25 @@ def render_montage(
     if settings.shorts_callout_polish_enabled and overlays:
         for extra, (a, b), part in zip(extras, windows, names, strict=True):
             busy += _busy_spans(extra, a, b, part)
+    if parity is not None:
+        plan.height = 1920
+        plan.fps = 30
+        from .audio import check_sfx
+
+        sfx = check_sfx(parity.get("sfx") or [])
     plans = plan_segments(plan, windows, busy=busy)
+    if parity is not None:
+        from dataclasses import replace
+
+        plans = [
+            replace(p, sfx=[s for s in sfx if a <= s.at_s < b])
+            for p, (a, b) in zip(plans, windows, strict=True)
+        ]
+        for p in plans:
+            parity.setdefault("callouts", []).extend(
+                {"text": c.text, "start_s": c.start, "end_s": c.end} for c in (p.planned or [])
+            )
+        extras[0].update(parity.get("title") or {})
     parts = []
     for i, r in enumerate(picks):
         part = names[i]
@@ -354,6 +374,10 @@ def run_pipeline(
     segments: list[dict] | None = None,
     **understand_kw,
 ) -> PipelineResult:
+    if settings.valorant_parity_enabled:
+        from .parity import run_parity
+
+        return run_parity(asset_id, video, top=top, render=render, **understand_kw)
     if render and not settings.valorant_comms_safe_audio_enabled:
         # Checked before any paid step: the default mix would carry the system track.
         raise StoryboardError(

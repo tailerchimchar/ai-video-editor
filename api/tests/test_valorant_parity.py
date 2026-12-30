@@ -1,0 +1,325 @@
+"""Valorant parity pipeline: explicit storage, windows, captions and renders.
+Every transcript here is synthetic."""
+
+import json
+import sqlite3
+from itertools import pairwise
+
+import pytest
+
+from ai_video_editor.config import Settings, settings
+from ai_video_editor.valorant import cli, ingest, parity, pipeline
+from ai_video_editor.valorant.models import Event, Kill, Outcome, Round, Storyboard
+from ai_video_editor.valorant.plays import rank_plays
+from ai_video_editor.valorant.understand import StoryboardError, save_storyboard
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    db = ws / "test.db"
+    monkeypatch.setenv("WORKSPACE_DIR", str(ws))
+    monkeypatch.setenv("DATABASE_PATH", str(db))
+    monkeypatch.setattr(settings, "workspace_dir", ws)
+    monkeypatch.setattr(settings, "database_path", db)
+    video = tmp_path / "synthetic.mp4"
+    video.write_bytes(b"synthetic video")
+    return ingest.Storage(ws, db), video
+
+
+def _rows(db, sql):
+    with sqlite3.connect(db) as c:
+        return c.execute(sql).fetchall()
+
+
+@pytest.mark.parametrize(
+    "missing", [("WORKSPACE_DIR",), ("DATABASE_PATH",), ("WORKSPACE_DIR", "DATABASE_PATH")]
+)
+def test_ingest_refuses_to_fall_back(tmp_path, monkeypatch, missing):
+    fallback_ws = tmp_path / "fallback"
+    fallback_db = tmp_path / "fallback.db"
+    monkeypatch.setattr(settings, "workspace_dir", fallback_ws)
+    monkeypatch.setattr(settings, "database_path", fallback_db)
+    monkeypatch.setenv("WORKSPACE_DIR", str(tmp_path / "explicit"))
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "explicit" / "x.db"))
+    for name in missing:
+        monkeypatch.delenv(name, raising=False)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    monkeypatch.setattr(settings, "valorant_parity_enabled", True)
+
+    def never(*a, **k):
+        raise AssertionError("must not open a database")
+
+    monkeypatch.setattr(ingest.sqlite3, "connect", never)
+    with pytest.raises(StoryboardError, match="refusing to fall back"):
+        ingest.register_asset("a1", str(video), probe=lambda p: 10.0)
+    with pytest.raises(StoryboardError, match="refusing to fall back"):
+        ingest.ensure_transcript("a1", str(video), transcribe=lambda p: [])
+    with pytest.raises(StoryboardError, match="refusing to fall back"):
+        pipeline.run_pipeline("a1", str(video), render=False)
+    assert cli.main(["--asset", "a1", "--pipeline"]) == 1
+    assert not fallback_db.exists() and not fallback_ws.exists()
+    assert not (tmp_path / "explicit").exists()
+
+
+def test_register_and_transcribe_are_idempotent(store):
+    target, video = store
+    for _ in range(2):
+        assert ingest.register_asset("a1", str(video), probe=lambda p: 12.0) == "a1"
+    assert _rows(target.database, "select id, game, duration_seconds from assets") == [
+        ("a1", "Valorant", 12.0)
+    ]
+    calls = []
+
+    def fake(path):
+        calls.append(path)
+        return [
+            {
+                "start_seconds": 1.0,
+                "end_seconds": 2.0,
+                "text": "synthetic sentence",
+                "words": [{"word": "synthetic", "start": 1.0, "end": 1.5}],
+            }
+        ]
+
+    assert ingest.ensure_transcript("a1", str(video), transcribe=fake) is True
+    assert ingest.ensure_transcript("a1", str(video), transcribe=fake) is False
+    assert len(calls) == 1
+    rows = ingest.owner_segments("a1")
+    assert [r["text"] for r in rows] == ["synthetic sentence"]
+    assert rows[0]["speaker"] == "owner"
+
+    other = video.with_name("other.mp4")
+    other.write_bytes(b"other")
+    with pytest.raises(StoryboardError, match="another recording"):
+        ingest.register_asset("a1", str(other), probe=lambda p: 1.0)
+    with pytest.raises(StoryboardError, match="already registered"):
+        ingest.register_asset("a2", str(video), probe=lambda p: 1.0)
+
+
+def test_existing_unknown_database_is_not_altered(store):
+    target, video = store
+    with sqlite3.connect(target.database) as c:
+        c.execute("create table unrelated (x)")
+    with pytest.raises(StoryboardError, match="refusing to change its schema"):
+        ingest.register_asset("a1", str(video), probe=lambda p: 1.0)
+    assert _rows(target.database, "select name from sqlite_master where type='table'") == [
+        ("unrelated",)
+    ]
+
+
+def test_model_falls_back_to_cache(monkeypatch):
+    monkeypatch.setattr(settings, "valorant_parity_whisper_model", "")
+    monkeypatch.setattr(settings, "whisper_model", "base")
+    monkeypatch.setattr(ingest, "_cached", lambda n: "/cache/small" if n == "small.en" else None)
+    assert ingest.choose_model() == ("small.en", "/cache/small")
+    monkeypatch.setattr(settings, "valorant_parity_whisper_model", "tiny")
+    monkeypatch.setattr(ingest, "_cached", lambda n: f"/cache/{n}")
+    assert ingest.choose_model() == ("tiny", "/cache/tiny")
+    monkeypatch.setattr(ingest, "_cached", lambda n: None)
+    with pytest.raises(StoryboardError, match="no other cached model"):
+        ingest.choose_model()
+
+
+def _round(i, start, end, kills, **kw):
+    return Round(
+        id=f"r{i:02d}", number=i, start_s=start, end_s=end, kills=[Kill(t_s=t) for t in kills], **kw
+    )
+
+
+def _board():
+    rounds = []
+    for i in range(10):
+        a = i * 100.0
+        rounds.append(_round(i + 1, a, a + 100.0, [a + 20, a + 24, a + 28], result="won"))
+    rounds[0].end_s = 104.0  # overlapping stored boundary
+    rounds[1].kills = [Kill(t_s=196.0), Kill(t_s=198.0), Kill(t_s=200.3)]
+    rounds[1].outcome = Outcome(clutch=True, clutch_size=1, clutch_s=200.3)
+    rounds[-1].kills = [Kill(t_s=950.0, knife=True)]
+    rounds[-1].match_point = True
+    rounds.append(_round(11, 1000.0, 1100.0, [1010.0]))
+    return Storyboard(
+        asset_id="a1",
+        duration_s=1100.0,
+        won=True,
+        ocr=True,
+        events=[Event(type="victory", t_s=1090.0)],
+        rounds=rounds,
+    )
+
+
+def test_boundaries_windows_and_lengths():
+    board = parity.repair_rounds(_board(), cap=1091.0)
+    for a, b in pairwise(board.rounds):
+        assert a.end_s <= b.start_s
+    for r in board.rounds:
+        c = parity.tight_cut(r, board, 1091.0)
+        r.window = c.as_round().window if c else None
+        if c:
+            assert r.start_s <= c.start < c.end <= r.end_s
+            assert c.end <= 1091.0
+            assert 2.0 - 1e-6 <= c.first - c.start <= 4.0 + 1e-6
+    assert board.rounds[1].window.end_s >= 201.8
+    ranked = rank_plays(board.rounds)
+    cuts = parity.montage_cuts(board, ranked, 1091.0)
+    total = sum(c.length for c in cuts)
+    assert 60.0 <= total <= 90.0
+    for a, b in pairwise(cuts):
+        assert a.end <= b.start
+    assert "r11" not in {c.round.id for c in cuts}  # an isolated single kill
+    story = parity.story_cut(board, ranked, 1091.0)
+    assert story is not None and 15 <= story.length <= 20
+
+
+def test_montage_trims_and_drops_lowest_ranked():
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=1000,
+        rounds=[
+            _round(
+                i + 1, i * 100.0, (i + 1) * 100.0, [i * 100.0 + 20, i * 100.0 + 30, i * 100.0 + 38]
+            )
+            for i in range(5)
+        ],
+    )
+    board.rounds[0].kills = [Kill(t_s=20), Kill(t_s=40)]
+    for r, rank in zip(board.rounds, range(1, 6), strict=True):
+        r.rank = rank
+    ranked = list(board.rounds)
+    cuts = parity.montage_cuts(board, ranked)
+    assert sum(c.length for c in cuts) <= 90.0
+
+
+def _seg(a, b, text, speaker="owner"):
+    return {"start_seconds": a, "end_seconds": b, "text": text, "speaker": speaker, "words": []}
+
+
+def test_captions_are_one_paraphrase_from_owner_only():
+    board = parity.repair_rounds(_board(), 1091.0)
+    c = parity.tight_cut(board.rounds[2], board, 1091.0)
+    teammate = _seg(218, 219, "haha this synthetic joke", speaker=None)
+    assert parity.key_caption([teammate], [c]) == []
+    owner = _seg(221, 222.5, "oh no synthetic trouble")
+    caps = parity.key_caption([teammate, owner, _seg(225, 226, "lol")], [c])
+    assert len(caps) == 1
+    assert caps[0]["text"] not in (owner["text"], "lol")
+    assert caps[0]["words"][0]["start"] >= c.start
+    assert all(w["end"] > w["start"] for w in caps[0]["words"])
+
+
+def test_funny_cut_uses_owner_reactions():
+    board = _board()
+    assert parity.funny_cut(board, [_seg(300, 301, "ordinary line")], None) is None
+    segs = [
+        _seg(320, 321, "I am trolling"),
+        _seg(330, 331, "my bad"),
+        _seg(335, 336, "haha"),
+        _seg(700, 701, "lol lol", speaker=None),
+    ]
+    c = parity.funny_cut(board, segs, 1091.0)
+    assert c is not None and c.start <= 320 and 30 <= c.length <= 40
+
+
+def test_sfx_limits_and_missing_files(tmp_path, monkeypatch, caplog):
+    board = parity.repair_rounds(_board(), 1091.0)
+    cuts = [parity.tight_cut(r, board, 1091.0) for r in board.rounds[:10]]
+    beats = parity.plan_beats(cuts)
+    assert 0 < sum(b.kind == "kaching" for b in beats) <= 3
+    assert any(b.kind == "wow" for b in beats)
+    for a, b in pairwise(sorted(x.at_s for x in beats)):
+        assert b - a >= 2.0
+    monkeypatch.setattr(settings, "valorant_parity_kaching_path", str(tmp_path / "missing.wav"))
+    monkeypatch.setattr(settings, "valorant_parity_wow_path", "")
+    assert parity.prepare_sfx(tmp_path) == {}
+    assert "skipping" in caplog.text
+
+
+def test_detect_knives_only_when_confident():
+    board = _board()
+    board.rounds[9].kills[0].knife = False
+    found = parity.detect_knives(board, "v", reader=lambda v, t: 2 if t == 950.0 else 1)
+    assert found == [950.0]
+    assert board.rounds[9].outcome.knife
+    assert not any(k.knife for r in board.rounds[:9] for k in r.kills)
+
+
+def test_final_window_stops_before_victory():
+    r = _round(1, 0, 100, [88.0])
+    board = Storyboard(
+        asset_id="a1", duration_s=120, won=True, rounds=[r], events=[Event(type="victory", t_s=89)]
+    )
+    parity.repair_rounds(board, 90.2)
+    c = parity.tight_cut(r, board, 90.2)
+    assert c.end == pytest.approx(90.2)
+    assert parity.align_30(c).end <= 90.2
+
+
+def test_full_parity_pipeline(store, monkeypatch, caplog):
+    target, video = store
+    monkeypatch.setattr(settings, "valorant_parity_enabled", True)
+    monkeypatch.setattr(settings, "valorant_comms_safe_audio_enabled", True)
+    monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
+    monkeypatch.setattr(settings, "valorant_parity_kaching_path", "")
+    monkeypatch.setattr(settings, "valorant_parity_wow_path", "")
+    board = _board()
+    save_storyboard(board)
+    monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
+    monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
+    synthetic = [_seg(521, 522, "I am trolling"), _seg(530, 531, "my bad")]
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v: synthetic)
+    monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
+    rendered = []
+
+    def fake_render(board, picks, video, out, mutes, **kw):
+        rendered.append((out.name, kw))
+        out.write_bytes(b"fake")
+
+    def fake_loud(src, out, duration):
+        out.write_bytes(src.read_bytes())
+        return -14.0
+
+    monkeypatch.setattr(pipeline, "render_montage", fake_render)
+    monkeypatch.setattr(parity, "loudness", fake_loud)
+    res = pipeline.run_pipeline("a1", str(video))
+    assert [n for n, _ in rendered] == [
+        "a1-montage.joined.mp4",
+        "a1-story.joined.mp4",
+        "a1-funny.joined.mp4",
+    ]
+    assert res.output.name == "a1-montage.mp4"
+    assert [p.name for p in res.extra_outputs] == ["a1-story.mp4", "a1-funny.mp4"]
+    report = json.loads((target.workspace / "valorant" / "a1-parity.json").read_text())
+    assert set(report["renders"]) == {"montage", "story", "funny"}
+    assert "I am trolling" not in json.dumps(report)
+    for _, kw in rendered:
+        assert len(kw["captions"]) <= 1
+        assert kw["parity"]["title"]["title_seconds"] == 4.0
+    assert settings.shorts_callout_polish_enabled is False
+
+
+def test_parity_render_sets_vertical_30fps(store, monkeypatch, tmp_path):
+    from ai_video_editor import compile as compile_
+    from ai_video_editor import edits
+
+    board = parity.repair_rounds(_board(), 1091)
+    picks = [parity.tight_cut(board.rounds[2], board, 1091).as_round()]
+    seen = []
+
+    def apply(video, part, **kw):
+        seen.append(kw["valorant"])
+        return True, None
+
+    monkeypatch.setattr(edits, "apply_short_overlays", apply)
+    monkeypatch.setattr(compile_, "_concat", lambda parts, out: (True, None))
+    pipeline.render_montage(
+        board, picks, "v", tmp_path / "o.mp4", [], parity={"sfx": [], "title": {}}
+    )
+    assert (seen[0].height, seen[0].fps) == (1920, 30)
+    pipeline.render_montage(board, picks, "v", tmp_path / "p.mp4", [])
+    assert (seen[1].height, seen[1].fps) == (1280, None)
+
+
+def test_parity_flag_default_off():
+    assert Settings.model_fields["valorant_parity_enabled"].default is False

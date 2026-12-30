@@ -107,6 +107,7 @@ def _pinned_settings(monkeypatch):
         "valorant_live_kda_enabled",
         "valorant_sfx_enabled",
         "shorts_callout_polish_enabled",
+        "valorant_parity_enabled",
     ):
         monkeypatch.setattr(settings, flag, False)
     monkeypatch.setattr(settings, "shorts_title_seconds", None)
