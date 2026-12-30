@@ -23,6 +23,20 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     video = args.source
+    from ..config import settings
+
+    parity = args.pipeline and settings.valorant_parity_enabled
+    if not video and parity:
+        from .ingest import stored_source
+
+        try:
+            video = stored_source(args.asset)
+        except ValueError as exc:
+            print(exc)
+            return 1
+    if not video and parity:
+        print(f"no recording path for {args.asset}; pass --source")
+        return 1
     if not video:
         from ..story.cli import asset_path
 
@@ -50,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         print(" -> ".join(res.steps))
         for r in res.picks:
             print(f"{r.window.start_s:.1f}-{r.window.end_s:.1f} {r.window.source} {play_text(r)}")
-        for path in (res.output, res.critique):
+        for path in (res.output, *getattr(res, "extra_outputs", []), res.critique):
             if path:
                 print(path)
         return 0

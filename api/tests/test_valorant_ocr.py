@@ -267,3 +267,22 @@ def test_ocr_cache(tmp_path, monkeypatch, calibrated):
     cache.write_text("{broken")
     rebuild()
     assert len(calls) == 5
+
+
+def test_ocr_cache_write_is_atomic(tmp_path, monkeypatch, calibrated):
+    video, cache = tmp_path / "v.mp4", tmp_path / "c" / "a1.ocr.json"
+    video.write_bytes(b"one")
+    hud = ocr.HudRead(scores=SCORES, final=FINAL, end_s=200.0, kda=[])
+    monkeypatch.setattr(ocr, "read_hud", lambda p: hud)
+    moved, real = [], ocr.os.replace
+    monkeypatch.setattr(ocr.os, "replace", lambda a, b: moved.append(b) or real(a, b))
+    assert ocr.cached_hud(str(video), cache) == hud
+    assert moved == [cache] and list(cache.parent.iterdir()) == [cache]
+
+    def fail(a, b):
+        raise OSError("disk full")
+
+    cache.write_text("old")
+    monkeypatch.setattr(ocr.os, "replace", fail)
+    assert ocr.cached_hud(str(video), cache) == hud
+    assert cache.read_text() == "old" and list(cache.parent.iterdir()) == [cache]

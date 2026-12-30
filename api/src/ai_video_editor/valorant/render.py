@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..kda_bar import HudStrip
 from .models import Storyboard
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -19,6 +22,12 @@ class ValorantShort:
     safe_audio: bool = False
     mutes: list[tuple[float, float]] = field(default_factory=list)
     height: int = 1280  # 1280 or 1920
+    # Callouts chosen for this segment by `plan_segments`; None = choose here.
+    planned: list | None = None
+    busy: list[tuple[float, float]] = field(default_factory=list)  # title and captions
+    dropped: list[str] = field(default_factory=list)
+    sfx: list = field(default_factory=list)  # audio.Sfx
+    fps: int | None = None
 
 
 def plan_short(
@@ -28,6 +37,7 @@ def plan_short(
     callouts: bool,
     safe_audio: bool,
     mutes: list[tuple[float, float]] | None = None,
+    sfx: list | None = None,
 ) -> ValorantShort:
     """ValueError (a 400) when overlays are asked for without a storyboard."""
     board = None
@@ -40,7 +50,40 @@ def plan_short(
     for a, b in mutes or []:
         if not 0 <= a < b:
             raise ValueError(f"bad mute range {a}-{b}")
-    return ValorantShort(board, strip, callouts, safe_audio, list(mutes or []))
+    plan = ValorantShort(board, strip, callouts, safe_audio, list(mutes or []))
+    if sfx:
+        from ..config import settings
+        from .audio import check_sfx
+
+        if not (settings.valorant_sfx_enabled and safe_audio):
+            raise ValueError("sfx requires VALORANT_SFX_ENABLED and comms-safe audio")
+        plan.sfx = check_sfx(sfx)
+    return plan
+
+
+def _log_drops(notes: list[str]) -> None:
+    for n in notes:
+        _log.warning("valorant callout %s", n)
+
+
+def plan_segments(
+    short: ValorantShort,
+    segments: list[tuple[float, float]],
+    *,
+    busy: list[tuple[float, float]] | None = None,
+    montage: bool | None = None,
+) -> list[ValorantShort]:
+    """One plan per segment of a Short, sharing a single callout budget.
+    `busy` holds title and caption spans in recording seconds. Without
+    SHORTS_CALLOUT_POLISH_ENABLED every segment gets `short` unchanged."""
+    from ..config import settings
+    from .overlays import plan_callouts
+
+    if not (settings.shorts_callout_polish_enabled and short.callouts and short.board):
+        return [short] * len(segments)
+    kept, notes = plan_callouts(short.board, segments, busy=busy, montage=montage)
+    _log_drops(notes)
+    return [replace(short, planned=k, dropped=notes) for k in kept]
 
 
 def _sidecar(out_path: str, suffix: str, doc: str, folder: str) -> str:
@@ -85,7 +128,11 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
     strip_vf = calls_vf = ""
     live = None
     if draws_strip(short):
-        doc = overlays.strip_ass(short.board, start, end, font=font)
+        from ..config import settings
+
+        doc = overlays.strip_ass(
+            short.board, start, end, font=font, live_kda=settings.valorant_live_kda_enabled
+        )
         strip_vf = _sidecar(out_path, ".score.ass", doc, folder)
         if overlays.needs_live_score(short.board, start, end):
             regions = _regions()
@@ -93,7 +140,17 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
             live = HudStrip(r.x, r.y, r.w, r.h)
             graph = "[0:v]split=2[valhud][valsrc];" + graph.replace("[0:v]", "[valhud]", 1)
     if short.callouts:
-        items = overlays.callouts(short.board, start, end)
+        from ..config import settings
+
+        if short.planned is not None:
+            items = short.planned
+        elif settings.shorts_callout_polish_enabled:
+            (items,), short.dropped = overlays.plan_callouts(
+                short.board, [(start, end)], busy=short.busy
+            )
+            _log_drops(short.dropped)
+        else:
+            items = overlays.callouts(short.board, start, end)
         if items:
             doc = overlays.callouts_ass(items, start, font=font)
             calls_vf = _sidecar(out_path, ".callouts.ass", doc, folder)
@@ -111,6 +168,11 @@ def scale_out(graph: str, short: ValorantShort) -> str:
     return graph[: -len("[out]")] + "[valsmall];[valsmall]scale=1080:1920:flags=lanczos[out]"
 
 
+def sfx_in(short: ValorantShort, start: float, end: float) -> list:
+    """The SFX that start inside this clip."""
+    return [s for s in short.sfx if start <= s.at_s < end]
+
+
 def audio_graph(asset_path: str, short: ValorantShort, start: float, end: float) -> str:
     from ..candidates.mic_track import probe_audio_streams
     from ..profiles import load_profile
@@ -118,4 +180,4 @@ def audio_graph(asset_path: str, short: ValorantShort, start: float, end: float)
 
     layout = load_profile("valorant").audio
     tracks = pick_tracks(probe_audio_streams(asset_path), layout) if layout else None
-    return comms_safe_filter(tracks, start, end, mutes=short.mutes)
+    return comms_safe_filter(tracks, start, end, mutes=short.mutes, sfx=sfx_in(short, start, end))

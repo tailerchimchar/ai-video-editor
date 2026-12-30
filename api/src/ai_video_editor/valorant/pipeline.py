@@ -36,6 +36,7 @@ class PipelineResult:
     output: Path | None = None
     critique: Path | None = None
     steps: list[str] = field(default_factory=list)
+    extra_outputs: list[Path] = field(default_factory=list)
 
 
 def load_segments(asset_id: str) -> list[dict]:
@@ -110,16 +111,21 @@ def _record_decision(key: str, backend: str, model: str, usage) -> None:
     record_spend(key, f"{SPEND_PREFIX}{backend}", model, usage, price=price)
 
 
-def _jev_fingerprint() -> str:
+def _jev_fingerprint(segments: list[dict] | None = None) -> str:
     from .. import decisions
 
     backend = decisions.select_backend()
     model = {"jev": settings.typesafe_model, "haiku": settings.ranker_model}.get(backend, "")
+    # The whole transcript, not the slice inside a window: a saved trim moves the
+    # window, and that alone must not cost another ask.
+    heard = [[s.get(k) for k in ("start_seconds", "end_seconds", "text", "speaker")]
+             for s in segments or []]  # fmt: skip
     return fingerprint(
         backend,
         model,
         {k: q.model_dump(mode="json") for k, q in QUESTIONS.items()},
         [settings.valorant_jev_enabled, settings.decisions_backend],
+        *([heard] if heard else []),
     )
 
 
@@ -133,7 +139,7 @@ def _judge_all(cache: AiCache, rounds: list[Round], segments: list[dict], ask) -
     from .. import decisions
     from ..decisions.usage import capture_usage
 
-    fp = _jev_fingerprint()
+    fp = _jev_fingerprint(segments)
     todo = []
     for r in rounds:
         hit = cache.verdicts.get(round_key(r, fp))
@@ -199,13 +205,74 @@ def _trim_all(
         _log.warning("valorant trims skipped: %s", exc)
 
 
+def _part_overlays(i: int, start: float, end: float, title, captions, style: str) -> dict:
+    """The title (first part only) and the captions that fall inside one part."""
+    extra: dict = {}
+    if title is not None and i == 0:
+        extra["title"] = title
+    mine = []
+    for c in captions or []:
+        a = c["start_seconds"]
+        if start <= a < end:
+            mine.append(c)
+        elif a < start < c["end_seconds"]:
+            # A caption that began before this part is clipped to the part.
+            from ..edits import _segment_words_with_fallback
+
+            b = min(c["end_seconds"], end)
+            words = [
+                {**w, "start": max(w["start"], start), "end": min(w["end"], b)}
+                for w in _segment_words_with_fallback(c)
+                if w["end"] > start and w["start"] < b
+            ]
+            if words:
+                text = " ".join(w["word"].strip() for w in words)
+                mine.append({**c, "start_seconds": start, "end_seconds": b, "text": text,
+                             "words": words})  # fmt: skip
+    if mine:
+        extra.update(segments=mine, caption_style=style)
+    return extra
+
+
+def _busy_spans(extra: dict, start: float, end: float, part: str) -> list[tuple[float, float]]:
+    """Recording seconds one part's title and captions cover."""
+    from ..short_overlays_wire import ass_spans, shorts_caption_vf
+
+    busy = []
+    if "title" in extra:
+        shown = max(0.0, end - start)
+        if settings.shorts_title_seconds is not None:
+            shown = min(shown, settings.shorts_title_seconds)
+        busy.append((start, start + shown))
+    if "segments" in extra:
+        shorts_caption_vf(
+            extra["segments"], preset=extra["caption_style"], clip_start=start, out_path=part
+        )
+        doc = Path(part).with_suffix(".ass").read_text(encoding="utf-8")
+        busy += [(start + a, start + b) for a, b in ass_spans(doc)]
+    return busy
+
+
 def render_montage(
-    board: Storyboard, picks: list[Round], video: str, out: Path, mutes: list[tuple[float, float]]
+    board: Storyboard,
+    picks: list[Round],
+    video: str,
+    out: Path,
+    mutes: list[tuple[float, float]],
+    *,
+    title=None,
+    captions: list[dict] | None = None,
+    caption_style: str = "pop",
+    parity: dict | None = None,
 ) -> None:
-    """One part per pick through `apply_short_overlays`, joined with hard cuts."""
+    """One part per pick through `apply_short_overlays`, joined with hard cuts.
+
+    `title` (a `TitleSpec`) goes on the first part; `captions` are transcript
+    segments in recording seconds. With SHORTS_CALLOUT_POLISH_ENABLED the callouts
+    are planned around both."""
     from .. import edits
     from ..compile import _concat
-    from .render import ValorantShort
+    from .render import ValorantShort, plan_segments
 
     overlays = settings.valorant_overlays_enabled
     plan = ValorantShort(
@@ -215,11 +282,45 @@ def render_montage(
         safe_audio=settings.valorant_comms_safe_audio_enabled,
         mutes=mutes,
     )
+    windows = [(r.window.start_s, r.window.end_s) for r in picks]
+    names = [str(out.with_name(f"{out.stem}.part{i}.mp4")) for i in range(len(picks))]
+    extras = [
+        _part_overlays(i, a, b, title, captions, caption_style) for i, (a, b) in enumerate(windows)
+    ]
+    busy: list[tuple[float, float]] = []
+    if settings.shorts_callout_polish_enabled and overlays:
+        for extra, (a, b), part in zip(extras, windows, names, strict=True):
+            busy += _busy_spans(extra, a, b, part)
+    if parity is not None:
+        plan.height = 1920
+        plan.fps = 30
+        from .audio import check_sfx
+
+        sfx = check_sfx(parity.get("sfx") or [])
+    plans = plan_segments(plan, windows, busy=busy)
+    if parity is not None:
+        from dataclasses import replace
+
+        plans = [
+            replace(p, sfx=[s for s in sfx if a <= s.at_s < b])
+            for p, (a, b) in zip(plans, windows, strict=True)
+        ]
+        for p in plans:
+            parity.setdefault("callouts", []).extend(
+                {"text": c.text, "start_s": c.start, "end_s": c.end} for c in (p.planned or [])
+            )
+        extras[0].update(parity.get("title") or {})
     parts = []
     for i, r in enumerate(picks):
-        part = str(out.with_name(f"{out.stem}.part{i}.mp4"))
+        part = names[i]
         ok, err = edits.apply_short_overlays(
-            video, part, start=r.window.start_s, end=r.window.end_s, game="valorant", valorant=plan
+            video,
+            part,
+            start=r.window.start_s,
+            end=r.window.end_s,
+            game="valorant",
+            valorant=plans[i],
+            **extras[i],
         )
         if not ok:
             raise StoryboardError(f"render of {r.id} failed: {err}")
@@ -273,6 +374,10 @@ def run_pipeline(
     segments: list[dict] | None = None,
     **understand_kw,
 ) -> PipelineResult:
+    if settings.valorant_parity_enabled:
+        from .parity import run_parity
+
+        return run_parity(asset_id, video, top=top, render=render, **understand_kw)
     if render and not settings.valorant_comms_safe_audio_enabled:
         # Checked before any paid step: the default mix would carry the system track.
         raise StoryboardError(
