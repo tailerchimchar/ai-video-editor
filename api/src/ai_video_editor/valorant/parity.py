@@ -561,6 +561,10 @@ def _funny_moment(board: Storyboard, segments: list[dict], cap: float | None) ->
     return Cut(r, round(start, 2), round(end, 2), first, last)
 
 
+FUNNY_BUY_S = 30.0
+FUNNY_TAIL_S = 2.0
+
+
 def funny_cut(
     board: Storyboard,
     segments: list[dict],
@@ -571,29 +575,46 @@ def funny_cut(
 ) -> Cut | None:
     """The strongest funny moment, ending shortly after its round result or
     the owner's following line, before the next buy phase."""
-    cut = _funny_moment(board, segments, cap)
-    if cut is None:
-        return None
     rs = board.rounds
+    if not rs:
+        return None
     ends = [original_ends.get(r.id, r.end_s) if original_ends else r.end_s for r in rs]
     starts = [rs[0].start_s, *ends[:-1]]
-    cues = [
-        (q, c) for q, c in _cues(segments) if c.funny and cut.start <= q["start_seconds"] < cut.end
-    ]
+    limit = min(board.duration_s, cap) if cap is not None else board.duration_s
 
-    attribution: dict[int, float] = {j: 0.0 for j in range(len(rs))}
-    assigned: dict[int, list[tuple[dict, Cue]]] = {j: [] for j in range(len(rs))}
-    for q, c in cues:
+    # Score live play and a short tail only; buy-phase chatter counts for no round.
+    live: list[tuple[dict, Cue, int]] = []
+    for q, c in _cues(segments):
         t = float(q["start_seconds"])
+        if not c.funny or t >= limit:
+            continue
         if t >= ends[-1]:
             j = len(rs) - 1
+            if cap is None and t > ends[-1] + FUNNY_TAIL_S:
+                continue
         else:
             matches = [k for k in range(len(rs)) if starts[k] <= t < ends[k]]
             if not matches:
                 continue
             j = matches[0]
-        attribution[j] += c.weight
-        assigned[j].append((q, c))
+            if j > 0 and t <= ends[j - 1] + FUNNY_TAIL_S:
+                j -= 1
+            elif t < starts[j] + FUNNY_BUY_S:
+                continue
+        live.append((q, c, j))
+
+    cut = _funny_moment(board, [q for q, _, _ in live], cap)
+    if cut is None:
+        return None
+
+    attribution: dict[int, float] = {j: 0.0 for j in range(len(rs))}
+    assigned: dict[int, list[tuple[dict, Cue]]] = {j: [] for j in range(len(rs))}
+    for q, c, j in live:
+        t = float(q["start_seconds"])
+        # Use the selected cluster's initial window without rounding off a line.
+        if cut.start - 0.01 <= t < cut.end + 0.01:
+            attribution[j] += c.weight
+            assigned[j].append((q, c))
 
     attributed = [j for j in range(len(rs)) if assigned[j]]
     if not attributed:
@@ -627,23 +648,27 @@ def funny_cut(
 
     start = max(0.0, starts[i], end - 35.0)
 
-    # Keep all of this round's reactions, or the strongest if they don't fit
-    # together in one 35 s window.
-    reactions = assigned[i]
-    a = min(float(q["start_seconds"]) for q, _ in reactions)
-    b = min(hard, max(float(q["end_seconds"]) for q, _ in reactions))
-    if b - a > 35.0:
-        anchor = max(reactions, key=lambda x: x[1].weight)[0]
-        a = float(anchor["start_seconds"])
-        b = min(hard, float(anchor["end_seconds"]))
+    # Keep the strongest contiguous group of reactions that fits in the clip.
+    reactions = sorted(assigned[i], key=lambda x: float(x[0]["start_seconds"]))
+    reactions = [(q, c) for q, c in reactions if float(q["end_seconds"]) <= hard]
+    if not reactions:
+        return None
+    best_group: list[tuple[dict, Cue]] = []
+    best_score = -1.0
+    for n, (q, _) in enumerate(reactions):
+        a = float(q["start_seconds"])
+        group = [(item, c) for item, c in reactions[n:] if float(item["end_seconds"]) <= a + 35.0]
+        score = sum(c.weight for _, c in group)
+        if score > best_score + 1e-6:
+            best_group, best_score = group, score
+    a = min(float(q["start_seconds"]) for q, _ in best_group)
+    b = max(float(q["end_seconds"]) for q, _ in best_group)
     end = min(hard, max(end, b))
     if a < start:
         start = max(0.0, a)
     if end - start > 35.0:
-        if a >= end - 35.0:
-            start = end - 35.0
-        else:
-            end = start + 35.0
+        # Keep the reactions; they take priority over extending to the round end.
+        end = max(b, start + 35.0)
     marks = [t for q in rs for t in _marks(q) if start <= t <= end]
     first = min(marks) if marks else start
     last = max(marks) if marks else end

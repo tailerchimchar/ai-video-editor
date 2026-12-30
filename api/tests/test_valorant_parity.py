@@ -375,7 +375,7 @@ def test_funny_ends_after_round_result_before_buy_phase(monkeypatch):
     assert c.round.id == "r01"
 
 
-def test_funny_reaction_early_in_round_stays_in_that_round(monkeypatch):
+def test_funny_devops_probe_excludes_buy_phase_and_keeps_live_reaction(monkeypatch):
     board = Storyboard(
         asset_id="a1",
         duration_s=300,
@@ -386,14 +386,77 @@ def test_funny_reaction_early_in_round_stays_in_that_round(monkeypatch):
         ],
     )
     monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (b, b + 7.0))
-    c = parity.funny_cut(
-        board,
-        [_seg(112, 113, "I am trolling"), _seg(116, 117, "my bad")],
-        None,
-        video="v",
-    )
+    probe = [_seg(112, 113, "I am trolling"), _seg(116, 117, "my bad")]
+    # DevOps's 112 s and 116 s reactions are in round 2's buy phase.
+    assert parity.funny_cut(board, probe, None, video="v") is None
+
+    previous = _seg(90, 91, "my bad")
+    c = parity.funny_cut(board, [previous, *probe], None, video="v")
+    assert c is not None and c.round.id == "r01"
+    assert c.start <= 90 and c.end >= 91
+
+    live = [_seg(132, 133, "I am trolling"), _seg(136, 137, "my bad")]
+    c = parity.funny_cut(board, [*probe, *live], None, video="v")
     assert c is not None and c.round.id == "r02"
-    assert c.start <= 112 and c.end >= 117
+    assert all(c.start <= q["start_seconds"] and q["end_seconds"] <= c.end for q in live)
+
+
+def test_funny_buy_phase_chatter_does_not_beat_previous_live_play(monkeypatch):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [75.0, 90.0], result="won"),
+            _round(2, 100, 200, [], result="won"),
+            _round(3, 200, 300, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (b + 1.0, b + 7.0))
+    live = [_seg(76, 77, "my bad"), _seg(91, 92, "my bad")]
+    chatter = [
+        _seg(103, 104, "haha"),
+        _seg(107, 108, "I am trolling"),
+        _seg(111, 112, "haha"),
+        _seg(115, 116, "I am trolling"),
+        _seg(125, 126, "haha"),
+    ]
+    c = parity.funny_cut(board, [*live, *chatter], None, video="v")
+    assert c is not None and c.round.id == "r01"
+    assert c.end <= 106.7
+    assert all(c.start <= q["start_seconds"] and q["end_seconds"] <= c.end for q in live)
+
+    tail = _seg(101, 101.8, "haha")
+    c = parity.funny_cut(board, [live[1], tail, *chatter], None, video="v")
+    assert c is not None and c.round.id == "r01"
+    assert c.start <= 91 and c.end >= 101.8
+
+
+@pytest.mark.parametrize(
+    "times,round_id",
+    [
+        ([31.0, 40.0, 50.0], "r01"),
+        ([65.0, 72.0, 98.0], "r01"),
+        ([67.0, 80.0, 101.0], "r01"),
+        ([136.0, 150.0, 168.0], "r02"),
+    ],
+)
+def test_funny_clip_contains_all_scored_live_reactions(monkeypatch, times, round_id):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[
+            _round(1, 0, 100, [], result="won"),
+            _round(2, 100, 200, [], result="won"),
+            _round(3, 200, 300, [], result="won"),
+        ],
+    )
+    monkeypatch.setattr(parity, "_round_end_visual", lambda v, b: (b, b + 7.0))
+    reactions = [_seg(t, t + 1.0, "I am trolling") for t in times]
+    c = parity.funny_cut(board, reactions, 250.0, video="v")
+    assert c is not None and c.round.id == round_id
+    assert all(c.start <= q["start_seconds"] and q["end_seconds"] <= c.end for q in reactions)
+    assert c.end <= c.round.end_s + 2.0
+    assert c.end <= 250.0
 
 
 @pytest.mark.parametrize("cap", [206.0, None])
