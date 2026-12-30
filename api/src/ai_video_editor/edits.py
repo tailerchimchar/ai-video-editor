@@ -866,6 +866,8 @@ def _apply_with_hud(
         from .valorant.render import audio_graph, scale_out
 
         fc = scale_out(fc, valorant)
+        if getattr(valorant, "fps", None):
+            fc = fc[: -len("[out]")] + f"[valfps];[valfps]fps={valorant.fps}[out]"
         if valorant.safe_audio:
             fc += ";" + audio_graph(asset_path, valorant, start, end)
             audio_map, audio_codec = ["[aout]"], ["aac", "-b:a", "192k"]

@@ -27,6 +27,7 @@ class ValorantShort:
     busy: list[tuple[float, float]] = field(default_factory=list)  # title and captions
     dropped: list[str] = field(default_factory=list)
     sfx: list = field(default_factory=list)  # audio.Sfx
+    fps: int | None = None
 
 
 def plan_short(
