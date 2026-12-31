@@ -52,12 +52,13 @@ def test_defaults_keep_current_behavior():
 
 
 def test_live_kda_ticks_and_resyncs():
-    b = _board([("kill", 5), ("kill", 20), ("assist", 25), ("death", 30), ("headshot", 20)],
-               [(10, _k(4)), (50, _k(9, 1, 1))])  # fmt: skip
+    b = _board([("kill", 2), ("kill", 3), ("kill", 5), ("kill", 20), ("assist", 25),
+                ("death", 30), ("kill", 35), ("kill", 36), ("headshot", 20)],
+               [(10, _k(4)), (50, _k(8, 1, 1))])  # fmt: skip
     tl = live_timeline(b)
     assert live_kda_at(tl, 9) is None  # no confident base yet
     assert tl == [(10, _k(4)), (20, _k(5)), (25, _k(5, 0, 1)), (30, _k(5, 1, 1)),
-                  (50, _k(9, 1, 1))]  # fmt: skip
+                  (35, _k(6, 1, 1)), (36, _k(7, 1, 1)), (50, _k(8, 1, 1))]  # fmt: skip
     assert live_timeline(_board([("kill", 5)])) == []
 
 
@@ -72,8 +73,10 @@ def test_lagging_event_is_neither_early_nor_doubled():
 
 
 def test_missed_kill_does_not_swallow_a_new_one():
-    b = _board([("kill", 5), ("kill", 11.5)], [(10, _k(2))])
-    assert live_timeline(b) == [(10, _k(2)), (11.5, _k(3))]
+    b = _board([("kill", 5), ("kill", 12.5)], [(10, _k(2))])
+    assert live_timeline(b) == [(10, _k(2)), (12.5, _k(3))]
+    confirmed = _board([("kill", 5), ("kill", 11.5)], [(10, _k(2)), (20, _k(3))])
+    assert live_timeline(confirmed) == [(10, _k(2)), (11.5, _k(3))]
 
 
 def test_later_read_decides_absorption_by_count():
@@ -91,8 +94,9 @@ def test_later_read_decides_absorption_by_count():
 
 
 def test_reads_are_floored_and_never_go_back():
-    b = _board([("kill", 20)], [(10, _k(3, -2, -1)), (30, _k(2, 5)), (40, _k(5, 1))])
-    assert live_timeline(b) == [(10, _k(3)), (20, _k(4)), (40, _k(5, 1))]
+    b = _board([("kill", 3), ("kill", 20), ("kill", 35)],
+               [(10, _k(3, -2, -1)), (30, _k(2, 3)), (40, _k(5, 1))])  # fmt: skip
+    assert live_timeline(b) == [(10, _k(3)), (20, _k(4)), (35, _k(5)), (40, _k(5, 1))]
 
 
 @pytest.mark.parametrize("second", [11, 10])
@@ -122,6 +126,46 @@ def test_montage_caption_running_into_a_part_is_clipped():
         "words": [{"word": "across", "start": 100, "end": 100.5}, words[2]],
     }]  # fmt: skip
     assert cap["start_seconds"] == 98.0 and words[1]["start"] == 99.5
+
+
+@pytest.mark.parametrize("field", ["kills", "deaths", "assists"])
+def test_implausibly_high_read_does_not_become_the_floor(field):
+    def k(n):
+        return Kda(**{field: n})
+
+    b = _board(reads=[(0, k(8)), (10, k(1)), (20, k(2))])
+    assert live_timeline(b) == [(10, k(1)), (20, k(2))]
+
+
+def test_confirmation_waits_for_every_pending_event():
+    b = _board([("kill", 10.5), ("kill", 11.8)],
+               [(0, _k(0)), (10, _k(2)), (11, _k(2)), (20, _k(2))])  # fmt: skip
+    assert live_timeline(b) == [(0, _k(0)), (10.5, _k(1)), (11.8, _k(2))]
+
+
+def test_unconfirmed_last_read_absorbs_a_delayed_event():
+    b = _board([("kill", 11.8)], [(0, _k(0)), (10, _k(1)), (10, _k(1))])
+    assert live_timeline(b) == [(0, _k(0)), (11.8, _k(1))]
+
+
+def test_montage_caption_running_out_of_a_part_is_clipped():
+    words = [
+        {"word": "one", "start": 158.0, "end": 159.0, "emphasis": True},
+        {"word": "two", "start": 159.5, "end": 160.5},
+        {"word": "three", "start": 160.5, "end": 161.0},
+    ]
+    cap = {"start_seconds": 158.0, "end_seconds": 161.0, "text": "one two three",
+           "words": words}  # fmt: skip
+    late = {"start_seconds": 159.8, "end_seconds": 161.5, "text": "late",
+            "words": [{"word": "late", "start": 160.2, "end": 161.5}]}  # fmt: skip
+    got = pipeline._part_overlays(0, 100, 160, None, [cap, late], "pop")
+    assert got["segments"] == [{
+        "start_seconds": 158.0, "end_seconds": 160, "text": "one two",
+        "words": [words[0], {"word": "two", "start": 159.5, "end": 160}],
+    }]  # fmt: skip
+    before = pipeline._part_overlays(0, 158.5, 159.2, None, [cap], "pop")
+    assert before["segments"][0]["words"][0]["emphasis"] is True
+    assert cap["end_seconds"] == 161.0 and words[1]["end"] == 160.5
 
 
 def test_strip_has_no_early_jump_and_no_gap():
