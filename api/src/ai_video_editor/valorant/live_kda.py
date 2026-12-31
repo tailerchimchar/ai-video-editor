@@ -10,6 +10,7 @@ such an event takes effect at the event, never before it.
 
 from __future__ import annotations
 
+import logging
 from bisect import bisect_right
 
 from .models import Kda, Storyboard
@@ -17,6 +18,11 @@ from .rounds import EVENT_LAG_S
 
 # A read may run this far ahead of the recorded events; further is a misread.
 MAX_UNRECORDED = 2
+
+# A mid-match offset needs two agreeing reads at least this far apart.
+SEED_GAP_S = 3.0
+
+_log = logging.getLogger(__name__)
 
 _FIELD = {"kill": 0, "death": 1, "assist": 2}
 Timeline = list[tuple[float, Kda]]
@@ -53,6 +59,26 @@ def _confirmed(times: list[float], reads: list[Read], i: int, f: int) -> int | N
     return None
 
 
+def _seed(board: Storyboard, reads: list[Read], by_field: list[list[float]]) -> list[int]:
+    """K/D/A already on the scoreboard when the recording clearly starts mid-match."""
+    none = [0, 0, 0]
+    if not board.rounds:
+        return none
+    first = min(board.rounds, key=lambda r: r.start_s)
+    if not first.number_exact or first.number <= 1:
+        return none
+    if first.score is not None and first.score.ally + first.score.enemy == 0:
+        return none
+    anchor: tuple[float, tuple[int, ...]] | None = None
+    for t, seen in reads:
+        offset = tuple(seen[f] - bisect_right(by_field[f], t) for f in range(3))
+        if anchor is None or anchor[1] != offset:
+            anchor = (t, offset)
+        elif t - anchor[0] >= SEED_GAP_S:
+            return [max(0, v) for v in offset]
+    return none
+
+
 def live_timeline(board: Storyboard) -> Timeline:
     """(second, K/D/A from then on), in time order."""
     events = [(e.t_s, _FIELD[e.type]) for e in board.events if e.type in _FIELD]
@@ -62,14 +88,25 @@ def live_timeline(board: Storyboard) -> Timeline:
         (r.t_s, [max(0, v) for v in (r.kda.kills, r.kda.deaths, r.kda.assists)])
         for r in sorted(board.kda_reads, key=lambda r: r.t_s)
     ]
+    offset = _seed(board, reads, by_field)
     # Drop implausible reads before they can become the floor or confirm another read.
-    reads = [
-        (t, seen)
-        for t, seen in reads
-        if all(
-            seen[f] <= bisect_right(by_field[f], t + EVENT_LAG_S) + MAX_UNRECORDED for f in range(3)
-        )
-    ]
+    plausible: list[Read] = []
+    for t, seen in reads:
+        dropped = False
+        for f, field in enumerate(("kills", "deaths", "assists")):
+            allowed = offset[f] + bisect_right(by_field[f], t + EVENT_LAG_S) + MAX_UNRECORDED
+            if seen[f] > allowed:
+                dropped = True
+                _log.debug(
+                    "live K/D/A dropped read at %.2f s: %s read %d, allowed max %d",
+                    t,
+                    field,
+                    seen[f],
+                    allowed,
+                )
+        if not dropped:
+            plausible.append((t, seen))
+    reads = plausible
     out: Timeline = []
     count: list[int] | None = None
     highest = [0, 0, 0]  # highest confident read so far
@@ -96,7 +133,7 @@ def live_timeline(board: Storyboard) -> Timeline:
 
     for i, (t_read, seen) in enumerate(reads):
         if count is None:
-            count = [0, 0, 0]
+            count = list(offset)
             while used < len(events) and events[used][0] <= t_read:
                 count[events[used][1]] += 1
                 used += 1

@@ -347,3 +347,51 @@ def test_sfx_graph_runs(tmp_path):
     subprocess.run([settings.ffmpeg_path, "-v", "error", *tone, *tone, "-filter_complex", graph,
                     "-map", "[aout]", str(out)], check=True)  # fmt: skip
     assert out.stat().st_size > 400_000
+
+
+def _round_start(number, exact=True):
+    return [Round(id="r1", number=number, number_exact=exact, start_s=0, end_s=100)]
+
+
+def test_midmatch_recording_is_seeded_from_stable_reads():
+    b = _board(
+        reads=[(0, _k(4, 2, 1)), (5, _k(4, 2, 1)), (10, _k(4, 2, 1)), (20, _k(9, 2, 1))],
+        rounds=_round_start(5),
+    )
+    assert live_timeline(b) == [(0, _k(4, 2, 1))]
+    b = _board(
+        events=[("kill", 3), ("kill", 11.5)],
+        reads=[(4, _k(5, 2, 1)), (8, _k(5, 2, 1))],
+        rounds=_round_start(5),
+    )
+    assert live_timeline(b) == [(4, _k(5, 2, 1)), (11.5, _k(6, 2, 1))]
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        [(0, _k(4, 2, 1)), (5, _k(5, 2, 1)), (10, _k(4, 2, 2))],
+        [(0, _k(4, 2, 1)), (0, _k(4, 2, 1)), (1, _k(4, 2, 1))],
+    ],
+)
+def test_midmatch_without_agreeing_separate_reads_is_not_seeded(reads):
+    reads = [*reads, (20, _k(1))]
+    assert live_timeline(_board(reads=reads, rounds=_round_start(5))) == [(20, _k(1))]
+    assert live_timeline(_board(reads=reads, rounds=_round_start(5))) == live_timeline(
+        _board(reads=reads)
+    )
+
+
+@pytest.mark.parametrize("rounds", [[], _round_start(1), _round_start(5, exact=False)])
+def test_full_or_unknown_match_still_caps_a_bad_first_read(rounds):
+    b = _board(reads=[(0, _k(8)), (5, _k(1)), (10, _k(2))], rounds=rounds)
+    assert live_timeline(b) == [(5, _k(1)), (10, _k(2))]
+    repeated = _board(reads=[(0, _k(8)), (5, _k(8)), (10, _k(8))], rounds=rounds)
+    assert live_timeline(repeated) == []
+
+
+def test_capped_read_is_logged(caplog):
+    with caplog.at_level(logging.DEBUG, logger="ai_video_editor.valorant.live_kda"):
+        live_timeline(_board(reads=[(0, _k(8, 1, 0)), (5, _k(1))]))
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert messages == ["live K/D/A dropped read at 0.00 s: kills read 8, allowed max 2"]
