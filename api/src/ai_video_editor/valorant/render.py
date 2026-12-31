@@ -130,11 +130,17 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
     if draws_strip(short):
         from ..config import settings
 
+        fix = settings.valorant_final_score_fix_enabled
         doc = overlays.strip_ass(
-            short.board, start, end, font=font, live_kda=settings.valorant_live_kda_enabled
+            short.board,
+            start,
+            end,
+            font=font,
+            live_kda=settings.valorant_live_kda_enabled,
+            final_score_fix=fix,
         )
         strip_vf = _sidecar(out_path, ".score.ass", doc, folder)
-        if overlays.needs_live_score(short.board, start, end):
+        if not fix and overlays.needs_live_score(short.board, start, end):
             regions = _regions()
             r = regions.get("round_score") or regions["scoreboard"]
             live = HudStrip(r.x, r.y, r.w, r.h)

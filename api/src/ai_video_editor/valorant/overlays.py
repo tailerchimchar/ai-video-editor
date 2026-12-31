@@ -19,7 +19,7 @@ from ..caption_ass import CaptionLook
 from ..caption_line import build_line_ass
 from ..kda_bar import REF_H, REF_W, HudStrip, kda_bar_rect
 from ..story.suggest.rank import MAX_ITEMS
-from .models import Kda, Round, Storyboard
+from .models import Kda, Round, Score, ScoreRead, Storyboard
 from .rounds import kda_at
 
 MAX_CALLOUTS = MAX_ITEMS  # banners + pops per Short, the League suggestion cap
@@ -224,10 +224,134 @@ def ocr_kda_at(board: Storyboard, t: float) -> Kda | None:
     return inside[-1].kda if inside else r.kda_before
 
 
+def _segment_final(board: Storyboard, start: float, end: float) -> ScoreRead | None:
+    """Final score and when this segment should start showing it, if it reaches
+    the end of the match's last round."""
+    if not board.rounds:
+        return board.final_score
+    last = max(board.rounds, key=lambda r: r.start_s)
+    if end <= last.start_s:
+        return None
+    ends = [e for e in board.events if e.type in ("victory", "defeat") and e.t_s >= last.start_s]
+    final = board.final_score
+    if final is not None:
+        score = final.score
+    else:
+        source = last.score
+        if source is None:
+            return None
+        victory = any(e.type == "victory" for e in ends) or (board.won and last.result == "won")
+        defeat = any(e.type == "defeat" for e in ends)
+        if victory:
+            if source.ally >= 99:
+                return None
+            score = Score(ally=source.ally + 1, enemy=source.enemy)
+        elif defeat:
+            if source.enemy >= 99:
+                return None
+            score = Score(ally=source.ally, enemy=source.enemy + 1)
+        else:
+            return None
+
+    marks = [e.t_s for e in ends]
+    if final is not None:
+        marks.append(final.t_s)
+    at = min(marks) if marks else None
+    if at is not None and at < end and at >= start:
+        return ScoreRead(t_s=at, score=score)
+    if (at is not None and at < start) or start >= last.end_s:
+        return ScoreRead(t_s=start, score=score)
+    # The clip reaches the end of the match's last round, but its banner is
+    # recorded later or not at all: show the final score on the closing frames.
+    if end >= last.end_s or (at is not None and end >= at):
+        return ScoreRead(t_s=max(start, end - min(0.1, (end - start) / 2)), score=score)
+    return None
+
+
+def _fixed_strip_ass(
+    board: Storyboard, start: float, end: float, *, font: str, live_kda: bool
+) -> str:
+    """Draw only intervals with a known score; never fall back to an empty HUD crop."""
+    x, y, w, h = strip_rect(False)
+    mid = y + h // 2
+    panel = AssStyle("Panel", font, 20, primary=PANEL, outline=0, alignment=7)
+    text = AssStyle("Strip", font, 54, outline=2, alignment=5, margin_l=0, margin_r=0)
+    rounds = sorted(board.rounds, key=lambda r: r.start_s)
+    final = _segment_final(board, start, end)
+    timeline = None
+    if board.ocr and live_kda:
+        from .live_kda import live_kda_at, live_timeline
+
+        timeline = live_timeline(board)
+    cuts = {start, end}
+    cuts |= {t for r in rounds for t in (r.start_s, r.end_s) if start < t < end}
+    if board.ocr:
+        ticks = [k.t_s for k in board.kda_reads] if timeline is None else [t for t, _ in timeline]
+        cuts |= {t for t in ticks if start < t < end}
+    else:
+        cuts |= {
+            e.t_s
+            for e in board.events
+            if e.type in ("kill", "death", "assist") and start < e.t_s < end
+        }
+    if final is not None and start < final.t_s < end:
+        cuts.add(final.t_s)
+
+    events: list[AssEvent] = []
+    panel_start: float | None = None
+
+    def close_panel(b: float) -> None:
+        nonlocal panel_start
+        if panel_start is not None:
+            events.append(AssEvent(panel_start - start, b - start, "Panel", _box(x, y, w, h)))
+            panel_start = None
+
+    def put(a: float, b: float, cx: int, body: str) -> None:
+        events.append(AssEvent(a - start, b - start, "Strip", f"{{\\pos({cx},{mid})}}{body}", 1))
+
+    for a, b in pairwise(sorted(cuts)):
+        r = next((r for r in reversed(rounds) if r.start_s <= a < r.end_s), None)
+        s = r.score if r is not None else None
+        # OCR can end the last round before the victory banner is recorded.
+        if r is None and final is not None and rounds and a >= rounds[-1].end_s:
+            s = rounds[-1].score
+        if final is not None and a >= final.t_s:
+            s = final.score
+        if s is None:
+            close_panel(a)
+            continue
+        if panel_start is None:
+            panel_start = a
+        if timeline is not None:
+            k = live_kda_at(timeline, a)
+        else:
+            k = ocr_kda_at(board, a) if board.ocr else kda_at(board.events, a)
+        score = f"{{{_c(ALLY)}}}{s.ally}{{{_c('#FFFFFF')}}} - {{{_c(ENEMY)}}}{s.enemy}"
+        if k is None:
+            put(a, b, x + w // 2, score)
+        else:
+            label = (
+                f"{{{_c(GOLD)}\\fs36}}K/D/A "
+                f"{{\\fs54{_c('#FFFFFF')}}}{k.kills}/{k.deaths}/{k.assists}"
+            )
+            put(a, b, x + 125, score)
+            put(a, b, x + w - 150, label)
+    close_panel(end)
+    return render_ass(REF_W, REF_H, [panel, text], events)
+
+
 def strip_ass(
-    board: Storyboard, start: float, end: float, *, font: str = "Impact", live_kda: bool = False
+    board: Storyboard,
+    start: float,
+    end: float,
+    *,
+    font: str = "Impact",
+    live_kda: bool = False,
+    final_score_fix: bool = False,
 ) -> str:
     """The strip's ASS document; times are relative to the clip."""
+    if final_score_fix:
+        return _fixed_strip_ass(board, start, end, font=font, live_kda=live_kda)
     live = needs_live_score(board, start, end)
     x, y, w, h = strip_rect(live)
     dur = end - start
