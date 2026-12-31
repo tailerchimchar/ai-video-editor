@@ -306,3 +306,68 @@ def test_levelling_failure_raises_and_cleans_up(fake_ffmpeg, monkeypatch, tmp_pa
     with pytest.raises(render.StoryRenderError, match="loudnorm boom"):
         render.render_story("src.mp4", _plan(), tmp_path / "out", cards=False)
     assert not (tmp_path / "out" / "story.level.mp4").exists()
+
+
+# --- story_clean_game_audio: mic over the game-only OBS track ---
+
+
+def _filters(calls) -> list[str]:
+    return [cmd[cmd.index("-filter_complex") + 1] for cmd, _ in calls["ffmpeg"]]
+
+
+@pytest.mark.usefixtures("no_levelling")
+def test_clean_game_audio_off_keeps_track_zero(fake_ffmpeg, monkeypatch, tmp_path):
+    monkeypatch.setattr(render, "_probe_audio_count", lambda p: 3)
+    render.render_story("src.mp4", _plan(mic=2), tmp_path / "out", cards=False)
+    for fc in _filters(fake_ffmpeg):
+        assert MIX in fc
+        assert "[0:a:1]" not in fc
+
+
+@pytest.mark.usefixtures("no_levelling")
+def test_clean_game_audio_on_with_three_tracks_uses_game_only(fake_ffmpeg, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "story_clean_game_audio", True)
+    monkeypatch.setattr(render, "_probe_audio_count", lambda p: 3)
+    render.render_story("src.mp4", _plan(mic=2), tmp_path / "out", cards=False)
+    fcs = _filters(fake_ffmpeg)
+    assert len(fcs) == 2
+    for fc in fcs:
+        assert "[0:a:2]loudnorm=I=-16:TP=-1.5:LRA=11[m]" in fc
+        assert "[0:a:1]volume=0.35[g]" in fc
+        assert "[0:a:0]" not in fc
+
+
+@pytest.mark.usefixtures("no_levelling")
+def test_clean_game_audio_on_with_two_tracks_keeps_track_zero(fake_ffmpeg, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "story_clean_game_audio", True)
+    monkeypatch.setattr(render, "_probe_audio_count", lambda p: 2)
+    render.render_story("src.mp4", _plan(mic=1), tmp_path / "out", cards=False)
+    for fc in _filters(fake_ffmpeg):
+        assert "[0:a:1]loudnorm=I=-16:TP=-1.5:LRA=11[m]" in fc
+        assert "[0:a:0]volume=0.35[g]" in fc
+
+
+@pytest.mark.parametrize(
+    ("flag", "mic", "count", "want"),
+    [
+        (False, 2, 3, 0),
+        (True, 2, 3, 1),
+        (True, 2, 4, 1),
+        (True, 1, 2, 0),
+        (True, 2, 2, 0),
+        (True, None, 3, 0),
+        (True, 1, 3, 0),
+        (True, 2, None, 0),
+    ],
+)
+def test_game_stream_for(monkeypatch, flag, mic, count, want):
+    monkeypatch.setattr(settings, "story_clean_game_audio", flag)
+    assert render.game_stream_for(mic, count) == want
+
+
+def test_effect_segment_uses_game_stream():
+    cmd = render.effect_segment_cmd(
+        "src.mp4", 10.0, 20.0, "out.mp4", [], mic_stream=2, game_stream=1
+    )
+    fc = cmd[cmd.index("-filter_complex") + 1]
+    assert "[0:a:1]volume=0.35[g]" in fc and "[0:a:0]" not in fc

@@ -87,24 +87,44 @@ def _mute_filters(mic_mutes) -> str:
     return "".join(f",volume=0:enable='between(t,{a:g},{b:g})'" for a, b in mic_mutes)
 
 
+# OBS three-track layout: 0 game + mic, 1 game only, 2 mic only.
+CLEAN_GAME_STREAM = 1
+
+
+def game_stream_for(mic_stream: int | None, audio_count: int | None) -> int:
+    """Audio-relative game stream the mic is mixed over: the game-only track
+    (`CLEAN_GAME_STREAM`) when `story_clean_game_audio` is on, a mic is known
+    and the source has 3+ audio tracks; otherwise 0 (the old behaviour)."""
+    if (
+        settings.story_clean_game_audio
+        and mic_stream is not None
+        and mic_stream != CLEAN_GAME_STREAM
+        and audio_count is not None
+        and audio_count >= 3
+    ):
+        return CLEAN_GAME_STREAM
+    return 0
+
+
 def audio_filter(
     mic_stream: int | None,
     *,
     dur: float = 0.0,
     fade_s: float = 0.0,
     mic_mutes: Sequence[tuple[float, float]] = (),
+    game_stream: int = 0,
 ) -> str:
     """Mic (loudness-normalised when `story_mic_loudnorm`) on top of ducked game
-    audio; game audio alone when no mic is known. `mic_mutes` silence only the
-    mic over those ranges (seconds relative to the input start); ignored
-    without a mic."""
+    audio from `0:a:<game_stream>`; game audio alone (track 0) when no mic is
+    known. `mic_mutes` silence only the mic over those ranges (seconds relative
+    to the input start); ignored without a mic."""
     fade = f",{_fade_pair(dur, fade_s)}" if fade_s > 0 else ""
     if mic_stream is None:
         return f"[0:a:0]{_fade_pair(dur, fade_s) if fade_s > 0 else 'anull'}[a]"
     game = settings.story_game_audio_volume
     mic = (MIC_LOUDNORM if settings.story_mic_loudnorm else "volume=1.0") + _mute_filters(mic_mutes)
     return (
-        f"[0:a:{mic_stream}]{mic}[m];[0:a:0]volume={game}[g];"
+        f"[0:a:{mic_stream}]{mic}[m];[0:a:{game_stream}]volume={game}[g];"
         f"[m][g]amix=inputs=2:duration=first:normalize=0{fade}[a]"
     )
 
@@ -119,6 +139,7 @@ def chapter_cmd(
     has_audio: bool = True,
     fade_s: float = 0.0,
     mic_mutes: Sequence[tuple[float, float]] = (),
+    game_stream: int = 0,
 ) -> list[str]:
     """One chapter's argv. `has_audio=False` (the source has no audio stream)
     renders the video with a silent track instead of failing on `0:a:0`."""
@@ -137,7 +158,10 @@ def chapter_cmd(
     return [
         *head,
         "-filter_complex",
-        f"{video};{audio_filter(mic_stream, dur=dur, fade_s=fade_s, mic_mutes=mic_mutes)}",
+        f"{video};"
+        + audio_filter(
+            mic_stream, dur=dur, fade_s=fade_s, mic_mutes=mic_mutes, game_stream=game_stream
+        ),
         "-map",
         "[v]",
         "-map",
@@ -299,6 +323,7 @@ def effect_segment_cmd(
     fade_in_s: float = 0.0,
     fade_out_s: float = 0.0,
     mic_mutes: Sequence[tuple[float, float]] = (),
+    game_stream: int = 0,
 ) -> list[str]:
     """One segment of a chapter with `effects` active over all of it: the
     chapter's normal chain plus the effect filters. Slow-mo stretches video
@@ -328,7 +353,9 @@ def effect_segment_cmd(
     if mic_stream is None:
         audio = f"[0:a:0]{post or 'anull'}[a]"
     else:
-        audio = _relabel(audio_filter(mic_stream, mic_mutes=mic_mutes), "a", post)
+        audio = _relabel(
+            audio_filter(mic_stream, mic_mutes=mic_mutes, game_stream=game_stream), "a", post
+        )
     return [
         *head,
         "-filter_complex",
@@ -379,6 +406,7 @@ def broll_chapter_cmd(
     has_audio: bool = True,
     fade_s: float = 0.0,
     mic_mutes: Sequence[tuple[float, float]] = (),
+    game_stream: int = 0,
 ) -> list[str]:
     """One chapter with item cutaways. The video is the chapter footage cut
     around each insert's window, the purchase footage (with the item icon and
@@ -458,7 +486,10 @@ def broll_chapter_cmd(
         *head,
         *extra,
         "-filter_complex",
-        f"{video};{audio_filter(mic_stream, dur=dur, fade_s=fade_s, mic_mutes=mic_mutes)}",
+        f"{video};"
+        + audio_filter(
+            mic_stream, dur=dur, fade_s=fade_s, mic_mutes=mic_mutes, game_stream=game_stream
+        ),
         "-map",
         "[v]",
         "-map",
@@ -663,6 +694,7 @@ def _render_effect_chapter(
     has_audio: bool,
     fade_s: float,
     mic_mutes: Sequence[tuple[float, float]] = (),
+    game_stream: int = 0,
 ) -> None:
     """Render a chapter with `effects`: one encode per effect segment (the
     chapter fade only on its own ends), stream-copy joined into `part`."""
@@ -682,6 +714,7 @@ def _render_effect_chapter(
             fade_in_s=fade_s if n == 1 else 0.0,
             fade_out_s=fade_s if n == len(segs) else 0.0,
             mic_mutes=relative_mutes(ch.mic_mutes, a, b),
+            game_stream=game_stream,
         )
         out_dur = (b - a) / (slowmo_factor(active) or 1.0)
         # geq (focus) is a per-pixel expression: much slower than the rest.
@@ -731,6 +764,9 @@ def render_story(
             "story: mic stream %d not in source (%d audio); game audio only", mic, audio_count
         )
         mic = None
+    game_stream = game_stream_for(mic, audio_count)
+    if game_stream:
+        _log.info("story: mic over the game-only track 0:a:%d", game_stream)
     use_cards = cards and plan.cards
     fade_s = 0.0 if plan.cards else settings.story_transition_s
     parts: list[str] = []
@@ -740,7 +776,12 @@ def render_story(
             _render_card(ch.title, card)
             parts.append(card.as_posix())
         part = parts_dir / f"chapter_{i:02d}.mp4"
-        common = {"mic_stream": mic, "has_audio": has_audio, "fade_s": fade_s}
+        common = {
+            "mic_stream": mic,
+            "has_audio": has_audio,
+            "fade_s": fade_s,
+            "game_stream": game_stream,
+        }
         rel_mutes = relative_mutes(ch.mic_mutes, ch.start_s, ch.end_s)
         if ch.broll and ch.effects:
             _log.warning(
