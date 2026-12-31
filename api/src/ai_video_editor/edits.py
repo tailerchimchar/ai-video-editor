@@ -849,7 +849,7 @@ def _apply_with_hud(
         from .valorant.render import add_overlays, scoreboard_cut
 
         extra = {
-            "hud_graph": plain_hud_9x16(scoreboard_cut(valorant)),
+            "hud_graph": plain_hud_9x16(scoreboard_cut(valorant, (start, end))),
             "overlay_hook": lambda g: add_overlays(g, valorant, start, end, out_path),
         }
     fc = build_hud_aspect_filter_complex(

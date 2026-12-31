@@ -225,14 +225,23 @@ def ocr_kda_at(board: Storyboard, t: float) -> Kda | None:
 
 
 def _segment_final(board: Storyboard, start: float, end: float) -> ScoreRead | None:
-    """Final score and when this segment should start showing it, if it reaches
-    the end of the match's last round."""
-    if not board.rounds:
-        return board.final_score
-    last = max(board.rounds, key=lambda r: r.start_s)
+    """Switch at the recorded match end. A clip entirely after that end keeps
+    the final score; a clip before it keeps its pre-final score."""
+    rounds = sorted(board.rounds, key=lambda r: r.start_s)
+    events = [(e.t_s, e.type) for e in board.events if e.type in ("victory", "defeat")]
+    if board.strip_defeat_s is not None:
+        events.append((board.strip_defeat_s, "defeat"))
+    if not rounds:
+        at = min((t for t, _ in events), default=None)
+        if board.final_score is None:
+            return None
+        at = at if at is not None else board.final_score.t_s
+        return ScoreRead(t_s=at, score=board.final_score.score) if at < end else None
+
+    last = rounds[-1]
     if end <= last.start_s:
         return None
-    ends = [e for e in board.events if e.type in ("victory", "defeat") and e.t_s >= last.start_s]
+    events = [(t, kind) for t, kind in events if t >= last.start_s]
     final = board.final_score
     if final is not None:
         score = final.score
@@ -240,32 +249,49 @@ def _segment_final(board: Storyboard, start: float, end: float) -> ScoreRead | N
         source = last.score
         if source is None:
             return None
-        victory = any(e.type == "victory" for e in ends) or (board.won and last.result == "won")
-        defeat = any(e.type == "defeat" for e in ends)
-        if victory:
+        if any(kind == "victory" for _, kind in events):
             if source.ally >= 99:
                 return None
             score = Score(ally=source.ally + 1, enemy=source.enemy)
-        elif defeat:
+        elif any(kind == "defeat" for _, kind in events):
             if source.enemy >= 99:
                 return None
             score = Score(ally=source.ally, enemy=source.enemy + 1)
         else:
             return None
 
-    marks = [e.t_s for e in ends]
-    if final is not None:
-        marks.append(final.t_s)
-    at = min(marks) if marks else None
-    if at is not None and at < end and at >= start:
-        return ScoreRead(t_s=at, score=score)
-    if (at is not None and at < start) or start >= last.end_s:
-        return ScoreRead(t_s=start, score=score)
-    # The clip reaches the end of the match's last round, but its banner is
-    # recorded later or not at all: show the final score on the closing frames.
-    if end >= last.end_s or (at is not None and end >= at):
-        return ScoreRead(t_s=max(start, end - min(0.1, (end - start) / 2)), score=score)
-    return None
+    # Older or OCR-only storyboards may have only the final HUD reading.
+    at = min((t for t, _ in events), default=final.t_s if final is not None else None)
+    if at is None or at >= end:
+        return None
+    return ScoreRead(t_s=max(start, at), score=score)
+
+
+def _strip_score_at(rounds: list[Round], final: ScoreRead | None, t: float) -> Score | None:
+    if final is not None and t >= final.t_s:
+        return final.score
+    r = next((r for r in reversed(rounds) if r.start_s <= t < r.end_s), None)
+    if r is not None:
+        return r.score
+    if not rounds:
+        return None
+    first = rounds[0]
+    if t < first.start_s:
+        initial = first.score is None or (first.score.ally == 0 and first.score.enemy == 0)
+        return Score(ally=0, enemy=0) if first.number == 1 and initial else None
+    # Between rounds, or after the last round before the recorded finish.
+    return next((r.score for r in reversed(rounds) if r.start_s <= t and r.score is not None), None)
+
+
+def strip_has_score(board: Storyboard, start: float, end: float) -> bool:
+    """Whether a fixed strip draws a score at any point in this segment."""
+    rounds = sorted(board.rounds, key=lambda r: r.start_s)
+    final = _segment_final(board, start, end)
+    cuts = {start}
+    cuts |= {t for r in rounds for t in (r.start_s, r.end_s) if start < t < end}
+    if final is not None and start < final.t_s < end:
+        cuts.add(final.t_s)
+    return any(_strip_score_at(rounds, final, t) is not None for t in cuts if t < end)
 
 
 def _fixed_strip_ass(
@@ -310,13 +336,7 @@ def _fixed_strip_ass(
         events.append(AssEvent(a - start, b - start, "Strip", f"{{\\pos({cx},{mid})}}{body}", 1))
 
     for a, b in pairwise(sorted(cuts)):
-        r = next((r for r in reversed(rounds) if r.start_s <= a < r.end_s), None)
-        s = r.score if r is not None else None
-        # OCR can end the last round before the victory banner is recorded.
-        if r is None and final is not None and rounds and a >= rounds[-1].end_s:
-            s = rounds[-1].score
-        if final is not None and a >= final.t_s:
-            s = final.score
+        s = _strip_score_at(rounds, final, a)
         if s is None:
             close_panel(a)
             continue
