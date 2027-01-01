@@ -232,10 +232,9 @@ def _segment_final(board: Storyboard, start: float, end: float) -> ScoreRead | N
     if board.strip_defeat_s is not None:
         events.append((board.strip_defeat_s, "defeat"))
     if not rounds:
-        at = min((t for t, _ in events), default=None)
         if board.final_score is None:
             return None
-        at = at if at is not None else board.final_score.t_s
+        at = min([board.final_score.t_s, *(t for t, _ in events)])
         return ScoreRead(t_s=at, score=board.final_score.score) if at < end else None
 
     last = rounds[-1]
@@ -260,8 +259,10 @@ def _segment_final(board: Storyboard, start: float, end: float) -> ScoreRead | N
         else:
             return None
 
-    # Older or OCR-only storyboards may have only the final HUD reading.
-    at = min((t for t, _ in events), default=final.t_s if final is not None else None)
+    marks = [t for t, _ in events]
+    if final is not None:
+        marks.append(final.t_s)
+    at = min(marks, default=None)
     if at is None or at >= end:
         return None
     return ScoreRead(t_s=max(start, at), score=score)

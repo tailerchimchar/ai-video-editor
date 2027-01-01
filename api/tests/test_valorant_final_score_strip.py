@@ -70,7 +70,7 @@ def render(tmp_path, b, start, end):
 def test_final_segment_updates_at_win_banner(tmp_path, monkeypatch, final):
     monkeypatch.setattr(settings, "valorant_final_score_fix_enabled", True)
     graph, doc = render(tmp_path, board(final_score=final), 111.5, 123.5)
-    at = 8.0
+    at = 8.0 if final is None else 7.5
     shown = scores(doc)
     assert shown[0] == (0.0, 4.5, "12 - 7")
     assert all(text == "12 - 7" for a, b, text in shown if b <= at)
@@ -127,7 +127,7 @@ def test_panel_only_covers_intervals_with_a_known_score():
 
 @pytest.mark.parametrize("start,end", [(110, 117), (116, 119), (116, 119.5), (101, 110)])
 def test_clip_without_recorded_finish_keeps_pre_final_score(start, end):
-    for final in (None, ScoreRead(t_s=116, score=Score(ally=13, enemy=7))):
+    for final in (None, ScoreRead(t_s=119.5, score=Score(ally=13, enemy=7))):
         doc = overlays.strip_ass(board(final_score=final), start, end, final_score_fix=True)
         shown = scores(doc)
         assert shown and all(text == "12 - 7" for _, _, text in shown)
@@ -294,3 +294,28 @@ def test_unknown_score_with_known_kda_does_not_crop_game_scoreboard(tmp_path, mo
 
     known = board()
     assert scoreboard_cut(ValorantShort(board=known, strip=True), (10, 20)) > 0
+
+
+@pytest.mark.parametrize("kind", ["victory", "defeat", "stored defeat"])
+@pytest.mark.parametrize("read_before_event", [True, False])
+def test_switch_uses_earlier_of_stored_read_and_finish_event(kind, read_before_event):
+    read_t = 117.0 if read_before_event else 120.0
+    event_t = 119.5
+    score = Score(ally=13, enemy=7) if kind == "victory" else Score(ally=12, enemy=13)
+    b = board(final_score=ScoreRead(t_s=read_t, score=score))
+    if kind == "stored defeat":
+        b.won = False
+        b.events = []
+        b.strip_defeat_s = event_t
+    else:
+        b.won = kind == "victory"
+        b.events = [Event(type=kind, t_s=event_t)]
+    at = min(read_t, event_t)
+    expected = f"{score.ally} - {score.enemy}"
+
+    shown = scores(overlays.strip_ass(b, 116, 122, final_score_fix=True))
+    assert shown == [(0.0, at - 116, "12 - 7"), (at - 116, 6.0, expected)]
+
+    before = scores(overlays.strip_ass(b, 115, at, final_score_fix=True))
+    assert before and all(text == "12 - 7" for _, _, text in before)
+    assert before[-1][1] == at - 115
