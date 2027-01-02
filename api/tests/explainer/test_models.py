@@ -1,6 +1,5 @@
 """Tests for explainer script models."""
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -148,9 +147,7 @@ class TestExplainerScript:
             ],
         )
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             script.to_json(f.name)
             loaded = ExplainerScript.from_json(f.name)
 

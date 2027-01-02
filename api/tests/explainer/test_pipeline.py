@@ -4,7 +4,6 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -62,9 +61,7 @@ class TestExplainerPipeline:
 
     def test_script_to_json(self, simple_script):
         """Script should serialize to JSON."""
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
             simple_script.to_json(f.name)
             data = json.loads(Path(f.name).read_text())
 

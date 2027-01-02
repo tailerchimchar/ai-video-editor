@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import settings
-from ..story.render import _run_ffmpeg, loudnorm_cmd
+from ..story.render import _run_ffmpeg
 from .blender_render import render_blender_scene
 from .manim_render import render_manim_scene
 from .models import Beat, ExplainerScript, VisualType
@@ -36,6 +36,10 @@ FPS = 30
 
 class ExplainerError(RuntimeError):
     """Pipeline error with context about which step failed."""
+
+
+class ExplainerDisabledError(ExplainerError):
+    """The explainer pipeline is disabled."""
 
 
 def _encode_opts() -> list[str]:
@@ -193,18 +197,25 @@ def _concat_clips(parts: list[Path], output_path: Path) -> None:
         raise ExplainerError(f"Concat failed: {err}")
 
 
-def _level_audio(video_path: Path) -> None:
-    """Apply EBU R128 loudness normalization."""
-    from ..story.render import level_audio
+def _loudnorm_with_compression(input_path: str, output_path: str) -> list[str]:
+    """Build loudnorm command with light compression before loudnorm.
 
-    level_audio(video_path)
-
-
-def _strip_audio(video_path: Path, output_path: Path) -> None:
-    """Create a version without audio track (for TikTok without music)."""
-    # Actually we want to keep the narration, just remove music
-    # For TikTok version, we render without the music mix step
-    pass
+    Applies light compression to reach about -14 LUFS with a -1 dBTP peak,
+    which sounds better for voice-over content on mobile platforms.
+    """
+    # Light compression: 3:1 ratio, -18 dB threshold, 10ms attack, 100ms release
+    # Then EBU R128 loudnorm to -14 LUFS with -1 dBTP true peak
+    return [
+        "ffmpeg",
+        "-y",
+        "-i",
+        input_path,
+        "-af",
+        "acompressor=ratio=3:threshold=-18dB:attack=10:release=100,loudnorm=I=-14:TP=-1:LRA=11",
+        "-c:v",
+        "copy",
+        output_path,
+    ]
 
 
 def render_beat(
@@ -213,14 +224,22 @@ def render_beat(
     audio_result: TTSResult,
     work_dir: Path,
     scenes_dir: Path | None = None,
-) -> Path:
-    """Render one beat: visual + audio merged."""
+    *,
+    allow_placeholder: bool = False,
+) -> tuple[Path, bool]:
+    """Render one beat: visual + audio merged.
+
+    Returns (video_path, is_placeholder).
+    """
     beat_dir = work_dir / f"beat_{beat_index:02d}"
     beat_dir.mkdir(parents=True, exist_ok=True)
 
     duration_s = audio_result.duration_s
     if beat.duration_override_s:
         duration_s = beat.duration_override_s
+
+    is_placeholder = audio_result.is_placeholder
+    video_path: Path
 
     # Render visual based on type
     visual = beat.visual
@@ -240,7 +259,11 @@ def render_beat(
             equation=beat.equation,
             scene_file=scene_file,
             sim_data=sim_data,
+            allow_placeholder=allow_placeholder,
         )
+        if "_placeholder" in video_path.name:
+            is_placeholder = True
+
     elif visual.type == VisualType.BLENDER:
         script_file = None
         if scenes_dir and visual.scene:
@@ -256,7 +279,11 @@ def render_beat(
             duration_s,
             script_file=script_file,
             sim_data=sim_data,
+            allow_placeholder=allow_placeholder,
         )
+        if "_placeholder" in video_path.name:
+            is_placeholder = True
+
     elif visual.type == VisualType.IMAGE:
         # Create video from static image
         image_path = visual.image
@@ -288,7 +315,7 @@ def render_beat(
     merged_path = beat_dir / "merged.mp4"
     _merge_audio_video(video_path, audio_result.audio_path, merged_path)
 
-    return merged_path
+    return merged_path, is_placeholder
 
 
 def render_explainer(
@@ -299,7 +326,7 @@ def render_explainer(
     with_captions: bool = True,
     with_title: bool = True,
     with_music: bool = True,
-    tts_model: str = "en_US-lessac-medium",
+    allow_placeholder: bool = False,
 ) -> dict:
     """Render a complete explainer Short from a script.
 
@@ -310,17 +337,33 @@ def render_explainer(
         with_captions: Whether to burn word captions.
         with_title: Whether to add title banner.
         with_music: Whether to mix background music.
-        tts_model: Piper TTS model name.
+        allow_placeholder: If True, allow placeholder output when tools missing.
 
     Returns:
         dict with output paths and metadata.
+
+    Raises:
+        ExplainerDisabledError: When explainer_enabled is False.
+        ExplainerError: When rendering fails.
     """
+    # Check if explainer pipeline is enabled
+    if not settings.explainer_enabled:
+        raise ExplainerDisabledError(
+            "Explainer pipeline is disabled. Set EXPLAINER_ENABLED=true to enable."
+        )
+
+    # Use allow_placeholder from settings if not explicitly set
+    allow_placeholder = allow_placeholder or settings.explainer_allow_placeholder
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     work_dir = output_dir / "_work"
     work_dir.mkdir(exist_ok=True)
 
     _log.info("Rendering explainer: %s (%d beats)", script.title, len(script.beats))
+
+    # Track whether any component used a placeholder
+    has_placeholder = False
 
     # Step 1: Synthesize all narration
     _log.info("Step 1: Synthesizing narration...")
@@ -334,9 +377,16 @@ def render_explainer(
             beat.narration,
             tts_dir,
             i,
-            model=tts_model,
+            voice=settings.explainer_tts_voice,
+            model=settings.explainer_tts_model,
+            model_path=settings.explainer_tts_model_path,
+            kokoro_model_path=settings.explainer_kokoro_model_path,
+            kokoro_voices_path=settings.explainer_kokoro_voices_path,
+            allow_placeholder=allow_placeholder,
         )
         beat_audio.append(result)
+        if result.is_placeholder:
+            has_placeholder = True
 
         # Accumulate words with global timing
         for w in result.words:
@@ -357,8 +407,12 @@ def render_explainer(
     beat_clips: list[Path] = []
     for i, (beat, audio) in enumerate(zip(script.beats, beat_audio, strict=True)):
         _log.info("  Rendering beat %d/%d: %s", i + 1, len(script.beats), beat.visual.type)
-        clip_path = render_beat(beat, i, audio, work_dir, scenes_dir)
+        clip_path, is_placeholder = render_beat(
+            beat, i, audio, work_dir, scenes_dir, allow_placeholder=allow_placeholder
+        )
         beat_clips.append(clip_path)
+        if is_placeholder:
+            has_placeholder = True
 
     # Step 3: Concatenate all beats
     _log.info("Step 3: Concatenating beats...")
@@ -391,27 +445,36 @@ def render_explainer(
         _mix_music(current_path, Path(script.music_path), with_music_path, script.music_volume)
         current_path = with_music_path
 
-    # Step 7: Loudness normalization
+    # Step 7: Loudness normalization (with light compression for voice clarity)
     _log.info("Step 7: Normalizing loudness...")
-    final_path = output_dir / "final.mp4"
-    subprocess.run(
-        loudnorm_cmd(str(current_path), str(final_path)),
+    # Mark placeholder in filename if any component used placeholder
+    final_stem = "final_placeholder" if has_placeholder else "final"
+    final_path = output_dir / f"{final_stem}.mp4"
+    loudnorm_result = subprocess.run(
+        _loudnorm_with_compression(str(current_path), str(final_path)),
         capture_output=True,
         timeout=120,
     )
+    if loudnorm_result.returncode != 0:
+        err = loudnorm_result.stderr.decode()[:200]
+        raise ExplainerError(f"Loudness normalization failed: {err}")
 
     # Step 8: Create TikTok version (no music)
-    tiktok_path = output_dir / "final_tiktok.mp4"
-    subprocess.run(
-        loudnorm_cmd(str(music_free_path), str(tiktok_path)),
+    tiktok_stem = "final_tiktok_placeholder" if has_placeholder else "final_tiktok"
+    tiktok_path = output_dir / f"{tiktok_stem}.mp4"
+    tiktok_result = subprocess.run(
+        _loudnorm_with_compression(str(music_free_path), str(tiktok_path)),
         capture_output=True,
         timeout=120,
     )
+    if tiktok_result.returncode != 0:
+        err = tiktok_result.stderr.decode()[:200]
+        raise ExplainerError(f"TikTok loudness normalization failed: {err}")
 
     # Write manifest
     manifest = {
         "title": script.title,
-        "channel": script.channel_name,
+        "channel": script.effective_channel_name(),
         "duration_s": total_duration,
         "beats": len(script.beats),
         "output": str(final_path),
@@ -420,9 +483,10 @@ def render_explainer(
         "has_captions": with_captions,
         "has_title": with_title,
         "has_music": with_music and script.music_path is not None,
+        "is_placeholder": has_placeholder,
     }
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
-    _log.info("Done! Output: %s", final_path)
+    _log.info("Done! Output: %s%s", final_path, " (placeholder)" if has_placeholder else "")
     return manifest

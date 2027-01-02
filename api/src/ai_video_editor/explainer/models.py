@@ -60,7 +60,7 @@ class ExplainerScript(BaseModel):
     """
 
     title: str = Field(..., min_length=1, max_length=100)
-    channel_name: str = Field("Quantum Noodle", description="Channel branding (configurable)")
+    channel_name: str | None = Field(None, description="Channel branding (falls back to setting)")
     duration_target_s: float = Field(
         55.0, ge=30.0, le=90.0, description="Target duration in seconds"
     )
@@ -73,6 +73,14 @@ class ExplainerScript(BaseModel):
         if not self.beats:
             raise ValueError("Script must have at least one beat")
         return self
+
+    def effective_channel_name(self) -> str:
+        """Return channel_name from script, falling back to setting."""
+        if self.channel_name:
+            return self.channel_name
+        from ..config import settings
+
+        return settings.explainer_channel_name
 
     @classmethod
     def from_json(cls, path: str | Path) -> ExplainerScript:

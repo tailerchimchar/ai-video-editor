@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from ai_video_editor.explainer.manim_render import (
-    _create_placeholder_video,
+    MissingToolError,
     _generate_equation_scene,
     _generate_sim_scene,
     _manim_available,
@@ -37,44 +37,64 @@ class TestGenerateSimScene:
 
 class TestRenderManimScene:
     def test_placeholder_when_manim_unavailable(self):
-        """Without Manim installed, should create placeholder video."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch(
+        """Without Manim installed, should create placeholder video when allowed."""
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch(
                 "ai_video_editor.explainer.manim_render._manim_available",
                 return_value=False,
-            ):
-                path = render_manim_scene(
-                    "TestScene",
-                    Path(tmpdir),
-                    5.0,
-                    equation="E = mc^2",
-                )
+            ),
+        ):
+            path = render_manim_scene(
+                "TestScene",
+                Path(tmpdir),
+                5.0,
+                equation="E = mc^2",
+                allow_placeholder=True,
+            )
 
-            # Should return a path (placeholder video may or may not exist
-            # depending on ffmpeg availability)
-            assert path.name == "TestScene.mp4"
+            # Should return a path with _placeholder suffix
+            assert "_placeholder" in path.name
+
+    def test_raises_when_manim_unavailable_and_no_placeholder(self):
+        """Without Manim and allow_placeholder=False, should raise."""
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch(
+                "ai_video_editor.explainer.manim_render._manim_available",
+                return_value=False,
+            ),
+            pytest.raises(MissingToolError),
+        ):
+            render_manim_scene(
+                "TestScene",
+                Path(tmpdir),
+                5.0,
+                equation="E = mc^2",
+                allow_placeholder=False,
+            )
 
     def test_equation_scene_generates_py_file(self):
-        """When equation is provided, should generate a .py scene file."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch(
+        """When equation is provided with placeholder mode, no error is raised."""
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch(
                 "ai_video_editor.explainer.manim_render._manim_available",
                 return_value=False,
-            ):
-                render_manim_scene(
-                    "EquationScene",
-                    Path(tmpdir),
-                    5.0,
-                    equation="F = ma",
-                )
-
-            # Check that a .py file was generated
-            py_files = list(Path(tmpdir).glob("*.py"))
-            # May or may not exist depending on implementation details
-            # The important thing is that no error was raised
+            ),
+        ):
+            path = render_manim_scene(
+                "EquationScene",
+                Path(tmpdir),
+                5.0,
+                equation="F = ma",
+                allow_placeholder=True,
+            )
+            # Should create placeholder output
+            assert "_placeholder" in path.name
 
     def test_sim_data_scene(self):
-        """Should handle simulation data path."""
+        """Should handle simulation data path in placeholder mode."""
         with tempfile.TemporaryDirectory() as tmpdir:
             # Create a fake sim data file
             sim_path = Path(tmpdir) / "sim.json"
@@ -89,9 +109,10 @@ class TestRenderManimScene:
                     Path(tmpdir),
                     5.0,
                     sim_data=sim_path,
+                    allow_placeholder=True,
                 )
 
-            assert path.name == "SimScene.mp4"
+            assert "_placeholder" in path.name
 
 
 class TestManimAvailable:

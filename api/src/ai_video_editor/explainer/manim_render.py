@@ -4,8 +4,8 @@ Renders Manim (Community Edition) scenes to video clips. Each beat with
 `visual.type == "manim"` gets its scene rendered at 1080x1920 (9:16).
 
 Manim must be installed separately: `pip install manim`. The module
-detects whether Manim is available and falls back to placeholder frames
-when it's not (so tests can run without the heavy dependency).
+detects whether Manim is available and raises an error when it's not
+(unless allow_placeholder is True).
 
 Scene files live in `WORKSPACE/explainer/scenes/` or a custom path.
 The pipeline passes equation LaTeX and simulation data via environment
@@ -35,6 +35,14 @@ QUALITY_MAP = {
 }
 
 
+class ManimError(RuntimeError):
+    """Manim rendering failed."""
+
+
+class MissingToolError(ManimError):
+    """Manim is not installed."""
+
+
 def _manim_available() -> bool:
     """Check if Manim CLI is installed."""
     try:
@@ -49,10 +57,19 @@ def _manim_available() -> bool:
         return False
 
 
-def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -> None:
+def _create_placeholder_video(
+    output_path: Path, duration_s: float, text: str, *, allow_placeholder: bool
+) -> Path:
     """Create a placeholder video with text (when Manim is unavailable)."""
-    # Use ffmpeg to create a solid color video with centered text
+    if not allow_placeholder:
+        raise MissingToolError(
+            "Manim is not installed. Install it with 'pip install manim' or set "
+            "EXPLAINER_ALLOW_PLACEHOLDER=true to use placeholder videos."
+        )
+
     safe_text = text.replace("'", "'\\''")[:50]  # escape and truncate
+    vf = f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
+    vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
     cmd = [
         "ffmpeg",
         "-y",
@@ -61,14 +78,21 @@ def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -
         "-i",
         f"color=c=0x1a1a2e:s={WIDTH}x{HEIGHT}:d={duration_s}:r={FPS}",
         "-vf",
-        f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2",
+        vf,
         "-c:v",
         "libx264",
         "-pix_fmt",
         "yuv420p",
         str(output_path),
     ]
-    subprocess.run(cmd, capture_output=True, timeout=60)
+    r = subprocess.run(cmd, capture_output=True, timeout=60)
+    if r.returncode != 0:
+        raise ManimError(f"ffmpeg placeholder failed: {r.stderr.decode()[:200]}")
+
+    # Mark as placeholder in filename
+    placeholder_path = output_path.with_name(f"{output_path.stem}_placeholder.mp4")
+    output_path.rename(placeholder_path)
+    return placeholder_path
 
 
 def _generate_equation_scene(equation: str, scene_name: str) -> str:
@@ -160,6 +184,7 @@ def render_manim_scene(
     scene_file: Path | None = None,
     sim_data: Path | None = None,
     quality: str = "medium",
+    allow_placeholder: bool = False,
 ) -> Path:
     """Render a Manim scene to a video file.
 
@@ -171,19 +196,24 @@ def render_manim_scene(
         scene_file: Path to existing .py file with the scene.
         sim_data: Path to simulation data JSON for animation.
         quality: Render quality ("low", "medium", "high", "production").
+        allow_placeholder: If True, create placeholder video when Manim is missing.
 
     Returns:
         Path to the rendered video file.
+
+    Raises:
+        MissingToolError: When Manim is not installed and allow_placeholder is False.
+        ManimError: When rendering fails.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{scene_name}.mp4"
 
     if not _manim_available():
-        _log.warning("Manim not installed; creating placeholder video")
         label = equation[:30] if equation else scene_name
-        _create_placeholder_video(output_path, duration_s, label)
-        return output_path
+        return _create_placeholder_video(
+            output_path, duration_s, label, allow_placeholder=allow_placeholder
+        )
 
     # Generate or use existing scene file
     if scene_file and scene_file.exists():
@@ -193,14 +223,22 @@ def render_manim_scene(
         py_file = output_dir / f"{scene_name}.py"
         py_file.write_text(_generate_equation_scene(equation, scene_name))
     elif sim_data:
+        if not sim_data.exists():
+            if not allow_placeholder:
+                raise ManimError(f"Simulation data not found: {sim_data}")
+            return _create_placeholder_video(
+                output_path, duration_s, "Missing sim data", allow_placeholder=True
+            )
         py_file = output_dir / f"{scene_name}.py"
         py_file.write_text(_generate_sim_scene(str(sim_data), scene_name))
     else:
-        _log.error("No scene_file, equation, or sim_data provided")
-        _create_placeholder_video(output_path, duration_s, scene_name)
-        return output_path
+        if not allow_placeholder:
+            raise ManimError("No scene_file, equation, or sim_data provided")
+        return _create_placeholder_video(
+            output_path, duration_s, scene_name, allow_placeholder=True
+        )
 
-    # Build Manim command
+    # Build Manim command - use -r for resolution (Manim 0.22+ syntax)
     quality_flag = QUALITY_MAP.get(quality, "-qm")
     cmd = [
         "manim",
@@ -208,10 +246,8 @@ def render_manim_scene(
         quality_flag,
         "--fps",
         str(FPS),
-        "--pixel_width",
-        str(WIDTH),
-        "--pixel_height",
-        str(HEIGHT),
+        "-r",
+        f"{WIDTH},{HEIGHT}",
         "-o",
         output_path.name,
         str(py_file),
@@ -233,10 +269,18 @@ def render_manim_scene(
         )
         if proc.returncode != 0:
             _log.error("Manim render failed: %s", proc.stderr[-1000:])
-            _create_placeholder_video(output_path, duration_s, scene_name)
-    except subprocess.TimeoutExpired:
+            if allow_placeholder:
+                return _create_placeholder_video(
+                    output_path, duration_s, scene_name, allow_placeholder=True
+                )
+            raise ManimError(f"Manim render failed: {proc.stderr[-500:]}")
+    except subprocess.TimeoutExpired as e:
         _log.error("Manim render timed out for %s", scene_name)
-        _create_placeholder_video(output_path, duration_s, scene_name)
+        if allow_placeholder:
+            return _create_placeholder_video(
+                output_path, duration_s, scene_name, allow_placeholder=True
+            )
+        raise ManimError(f"Manim render timed out for {scene_name}") from e
 
     # Manim outputs to media/videos/... — find and move the file
     media_dir = output_dir / "media" / "videos"
@@ -247,7 +291,11 @@ def render_manim_scene(
                 break
 
     if not output_path.exists():
-        _log.warning("Manim output not found; creating placeholder")
-        _create_placeholder_video(output_path, duration_s, scene_name)
+        if allow_placeholder:
+            _log.warning("Manim output not found; creating placeholder")
+            return _create_placeholder_video(
+                output_path, duration_s, scene_name, allow_placeholder=True
+            )
+        raise ManimError(f"Manim did not produce output: {output_path}")
 
     return output_path

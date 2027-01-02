@@ -1,18 +1,14 @@
-"""Blender integration stub for 3D scene rendering.
+"""Blender integration for 3D scene rendering.
 
-Renders Blender scenes via bpy scripting. Each beat with
-`visual.type == "blender"` gets its scene rendered at 1080x1920 (9:16).
+Renders Blender scenes to video clips for 3D visualizations like
+spacetime curvature, gravitational waves, and particle interactions.
 
-Blender must be installed separately. The module detects whether Blender
-is available and falls back to placeholder frames when it's not.
+Blender must be installed with bpy scripting support. The module
+detects whether Blender is available and raises an error when it's not
+(unless allow_placeholder is True).
 
-Scene scripts live in `WORKSPACE/explainer/blender/` or a custom path.
-Simulation data is passed via environment variable `EXPLAINER_SIM_DATA`.
-
-This is a stub implementation. Full Blender support requires:
-1. Pre-made .blend templates for common scenes (orbits, waves, etc.)
-2. bpy scripting to modify scenes with data
-3. Cycles CPU rendering with denoiser
+Scene templates live in `WORKSPACE/explainer/blender/`. Simulation data
+from OCaml can be passed via environment variables or JSON files.
 """
 
 from __future__ import annotations
@@ -30,6 +26,14 @@ WIDTH, HEIGHT = 1080, 1920
 FPS = 30
 
 
+class BlenderError(RuntimeError):
+    """Blender rendering failed."""
+
+
+class MissingToolError(BlenderError):
+    """Blender is not installed."""
+
+
 def _blender_available() -> bool:
     """Check if Blender CLI is installed."""
     try:
@@ -44,10 +48,18 @@ def _blender_available() -> bool:
         return False
 
 
-def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -> None:
+def _create_placeholder_video(
+    output_path: Path, duration_s: float, text: str, *, allow_placeholder: bool
+) -> Path:
     """Create a placeholder video with text (when Blender is unavailable)."""
+    if not allow_placeholder:
+        raise MissingToolError(
+            "Blender is not installed. Install it from https://www.blender.org/ "
+            "or set EXPLAINER_ALLOW_PLACEHOLDER=true to use placeholder videos."
+        )
+
     safe_text = text.replace("'", "'\\''")[:50]
-    vf = f"drawtext=text='[Blender] {safe_text}':fontsize=48:fontcolor=white"
+    vf = f"drawtext=text='[3D] {safe_text}':fontsize=48:fontcolor=white"
     vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
     cmd = [
         "ffmpeg",
@@ -55,7 +67,7 @@ def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -
         "-f",
         "lavfi",
         "-i",
-        f"color=c=0x16213e:s={WIDTH}x{HEIGHT}:d={duration_s}:r={FPS}",
+        f"color=c=0x2d2d44:s={WIDTH}x{HEIGHT}:d={duration_s}:r={FPS}",
         "-vf",
         vf,
         "-c:v",
@@ -64,29 +76,33 @@ def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -
         "yuv420p",
         str(output_path),
     ]
-    subprocess.run(cmd, capture_output=True, timeout=60)
+    r = subprocess.run(cmd, capture_output=True, timeout=60)
+    if r.returncode != 0:
+        raise BlenderError(f"ffmpeg placeholder failed: {r.stderr.decode()[:200]}")
+
+    # Mark as placeholder in filename
+    placeholder_path = output_path.with_name(f"{output_path.stem}_placeholder.mp4")
+    output_path.rename(placeholder_path)
+    return placeholder_path
 
 
-def _generate_orbit_script(data_path: str) -> str:
-    """Generate a Blender Python script for orbital animation.
-
-    This is a simple example script that creates spheres and animates
-    them along trajectories from simulation data.
-    """
+def _generate_orbit_scene(data_path: str) -> str:
+    """Generate a Blender Python script that animates orbit simulation data."""
     return dedent(f'''
         import bpy
         import json
-        import os
         import math
+        import os
 
-        # Clear default scene
+        # Clear scene
         bpy.ops.object.select_all(action='SELECT')
         bpy.ops.object.delete()
 
-        # Set render resolution (9:16 vertical)
-        bpy.context.scene.render.resolution_x = {WIDTH}
-        bpy.context.scene.render.resolution_y = {HEIGHT}
-        bpy.context.scene.render.fps = {FPS}
+        # Set render settings
+        scene = bpy.context.scene
+        scene.render.resolution_x = {WIDTH}
+        scene.render.resolution_y = {HEIGHT}
+        scene.render.fps = {FPS}
 
         # Load simulation data
         data_path = os.environ.get("EXPLAINER_SIM_DATA", "{data_path}")
@@ -95,53 +111,49 @@ def _generate_orbit_script(data_path: str) -> str:
                 data = json.load(f)
         except FileNotFoundError:
             print(f"Simulation data not found: {{data_path}}")
-            data = {{"bodies": [], "frames": []}}
+            data = {{"frames": [], "bodies": []}}
 
         bodies = {{b["id"]: b for b in data.get("bodies", [])}}
         frames = data.get("frames", [])
 
-        # Create spheres for each body
+        # Create spheres for bodies
         objects = {{}}
         for bid, body in bodies.items():
-            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1)
+            mass = body.get("mass", 1.0)
+            radius = max(0.1, math.log10(mass + 1) * 0.2)
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=radius)
             obj = bpy.context.active_object
             obj.name = bid
-
-            # Set color from body data
-            mat = bpy.data.materials.new(name=f"{{bid}}_mat")
-            color_hex = body.get("color", "#FFFFFF").lstrip("#")
-            r, g, b = (int(color_hex[i:i+2], 16) / 255 for i in (0, 2, 4))
-            mat.diffuse_color = (r, g, b, 1)
-            obj.data.materials.append(mat)
-
             objects[bid] = obj
 
-        # Set frame range
-        if frames:
-            bpy.context.scene.frame_start = 0
-            bpy.context.scene.frame_end = len(frames) - 1
+            # Set color based on body properties
+            mat = bpy.data.materials.new(name=f"mat_{{bid}}")
+            mat.use_nodes = True
+            color = body.get("color", [1.0, 0.8, 0.2, 1.0])
+            if isinstance(color, str):
+                color = [1.0, 0.8, 0.2, 1.0]  # default gold
+            mat.node_tree.nodes["Principled BSDF"].inputs[0].default_value = color
+            obj.data.materials.append(mat)
 
-            # Animate positions
-            for frame_idx, frame in enumerate(frames):
-                bpy.context.scene.frame_set(frame_idx)
-                positions = frame.get("positions", {{}})
-                for bid, pos in positions.items():
-                    if bid in objects:
-                        obj = objects[bid]
-                        obj.location = (pos[0], pos[1], pos[2] if len(pos) > 2 else 0)
-                        obj.keyframe_insert(data_path="location")
+        # Animate through frames
+        for frame_idx, frame in enumerate(frames):
+            scene.frame_set(frame_idx + 1)
+            positions = frame.get("positions", {{}})
+            for bid, pos in positions.items():
+                if bid in objects:
+                    objects[bid].location = (pos[0], pos[1], pos[2] if len(pos) > 2 else 0)
+                    objects[bid].keyframe_insert(data_path="location", frame=frame_idx + 1)
+
+        # Set frame range
+        scene.frame_start = 1
+        scene.frame_end = len(frames) or 1
 
         # Add camera
-        bpy.ops.object.camera_add(location=(0, -5, 0))
-        cam = bpy.context.active_object
-        cam.rotation_euler = (math.radians(90), 0, 0)
-        bpy.context.scene.camera = cam
+        bpy.ops.object.camera_add(location=(0, -10, 5), rotation=(math.radians(60), 0, 0))
+        scene.camera = bpy.context.active_object
 
         # Add light
-        bpy.ops.object.light_add(type='SUN', location=(5, -5, 5))
-
-        # Use Eevee for fast CPU rendering
-        bpy.context.scene.render.engine = 'BLENDER_EEVEE'
+        bpy.ops.object.light_add(type='SUN', location=(5, -5, 10))
     ''').strip()
 
 
@@ -151,85 +163,145 @@ def render_blender_scene(
     duration_s: float,
     *,
     blend_file: Path | None = None,
-    script_file: Path | None = None,
+    script: str | None = None,
     sim_data: Path | None = None,
-    samples: int = 64,
+    allow_placeholder: bool = False,
 ) -> Path:
     """Render a Blender scene to a video file.
 
     Args:
-        scene_name: Name for output file.
+        scene_name: Name for the output file.
         output_dir: Directory to write output video.
-        duration_s: Target duration in seconds.
+        duration_s: Target duration (used for placeholder if Blender unavailable).
         blend_file: Path to existing .blend file.
-        script_file: Path to Python script to run in Blender.
-        sim_data: Path to simulation data JSON.
-        samples: Render samples (lower = faster, noisier).
+        script: Blender Python script to execute.
+        sim_data: Path to simulation data JSON for procedural animation.
+        allow_placeholder: If True, create placeholder video when Blender is missing.
 
     Returns:
         Path to the rendered video file.
+
+    Raises:
+        MissingToolError: When Blender is not installed and allow_placeholder is False.
+        BlenderError: When rendering fails.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{scene_name}.mp4"
 
     if not _blender_available():
-        _log.warning("Blender not installed; creating placeholder video")
-        _create_placeholder_video(output_path, duration_s, scene_name)
-        return output_path
+        return _create_placeholder_video(
+            output_path, duration_s, scene_name, allow_placeholder=allow_placeholder
+        )
 
+    # Set up environment with simulation data path
     env = os.environ.copy()
     if sim_data:
+        if not sim_data.exists():
+            if not allow_placeholder:
+                raise BlenderError(f"Simulation data not found: {sim_data}")
+            return _create_placeholder_video(
+                output_path, duration_s, "Missing sim data", allow_placeholder=True
+            )
         env["EXPLAINER_SIM_DATA"] = str(sim_data)
 
-    # Generate script if needed
-    if script_file and script_file.exists():
-        py_script = script_file
-    elif sim_data:
-        py_script = output_dir / f"{scene_name}_gen.py"
-        py_script.write_text(_generate_orbit_script(str(sim_data)))
-    else:
-        _log.warning("No blend_file, script_file, or sim_data; creating placeholder")
-        _create_placeholder_video(output_path, duration_s, scene_name)
-        return output_path
+    # Generate script for simulation data if no explicit script
+    if sim_data and not script and not blend_file:
+        script = _generate_orbit_scene(str(sim_data))
 
     # Build Blender command
-    cmd = [
-        "blender",
-        "--background",
-        "--python",
-        str(py_script),
-        "--render-output",
-        str(output_dir / f"{scene_name}_"),
-        "--render-format",
-        "FFMPEG",
-        "--render-anim",
-    ]
+    temp_output = output_dir / f"{scene_name}_####.png"
 
     if blend_file and blend_file.exists():
-        cmd.insert(2, str(blend_file))
+        cmd = [
+            "blender",
+            "-b",  # background mode
+            str(blend_file),
+            "-o",
+            str(temp_output),
+            "-F",
+            "PNG",
+            "-a",  # render animation
+        ]
+        if script:
+            script_file = output_dir / f"{scene_name}_script.py"
+            script_file.write_text(script)
+            cmd.extend(["--python", str(script_file)])
+    elif script:
+        script_file = output_dir / f"{scene_name}_script.py"
+        script_file.write_text(script)
+        cmd = [
+            "blender",
+            "-b",
+            "--python",
+            str(script_file),
+            "-o",
+            str(temp_output),
+            "-F",
+            "PNG",
+            "-a",
+        ]
+    else:
+        if not allow_placeholder:
+            raise BlenderError("No blend_file, script, or sim_data provided")
+        return _create_placeholder_video(
+            output_path, duration_s, scene_name, allow_placeholder=True
+        )
 
     try:
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=600,  # 10 min timeout
+            timeout=600,  # 10 min timeout for 3D rendering
+            cwd=output_dir,
             env=env,
         )
         if proc.returncode != 0:
             _log.error("Blender render failed: %s", proc.stderr[-1000:])
-            _create_placeholder_video(output_path, duration_s, scene_name)
-    except subprocess.TimeoutExpired:
+            if allow_placeholder:
+                return _create_placeholder_video(
+                    output_path, duration_s, scene_name, allow_placeholder=True
+                )
+            raise BlenderError(f"Blender render failed: {proc.stderr[-500:]}")
+    except subprocess.TimeoutExpired as e:
         _log.error("Blender render timed out for %s", scene_name)
-        _create_placeholder_video(output_path, duration_s, scene_name)
+        if allow_placeholder:
+            return _create_placeholder_video(
+                output_path, duration_s, scene_name, allow_placeholder=True
+            )
+        raise BlenderError(f"Blender render timed out for {scene_name}") from e
 
-    # Blender outputs to render output path — find and rename
-    for video in output_dir.glob(f"{scene_name}_*.mp4"):
-        video.rename(output_path)
-        break
+    # Combine rendered frames to video
+    frames_pattern = str(output_dir / f"{scene_name}_%04d.png")
+    ffmpeg_cmd = [
+        "ffmpeg",
+        "-y",
+        "-framerate",
+        str(FPS),
+        "-i",
+        frames_pattern,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(output_path),
+    ]
+    r = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=120)
+    if r.returncode != 0:
+        if allow_placeholder:
+            _log.warning("ffmpeg frame combination failed; creating placeholder")
+            return _create_placeholder_video(
+                output_path, duration_s, scene_name, allow_placeholder=True
+            )
+        raise BlenderError(f"ffmpeg failed to combine frames: {r.stderr.decode()[:200]}")
 
     if not output_path.exists():
-        _create_placeholder_video(output_path, duration_s, scene_name)
+        if allow_placeholder:
+            _log.warning("Blender output not found; creating placeholder")
+            return _create_placeholder_video(
+                output_path, duration_s, scene_name, allow_placeholder=True
+            )
+        raise BlenderError(f"Blender did not produce output: {output_path}")
 
     return output_path

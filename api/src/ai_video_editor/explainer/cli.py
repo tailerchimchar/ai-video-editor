@@ -4,6 +4,7 @@ Usage:
     uv run explainer-short --script path/to/script.json
     uv run explainer-short --script script.json --output renders/
     uv run explainer-short --script script.json --no-captions --no-music
+    uv run explainer-short --script script.json --placeholder  # allow missing tools
 """
 
 from __future__ import annotations
@@ -58,10 +59,9 @@ def main() -> int:
         help="Skip background music mix",
     )
     parser.add_argument(
-        "--tts-model",
-        type=str,
-        default="en_US-lessac-medium",
-        help="Piper TTS model name (default: en_US-lessac-medium)",
+        "--placeholder",
+        action="store_true",
+        help="Allow placeholder output when tools are missing (Manim, TTS, Blender)",
     )
     parser.add_argument(
         "--benchmark",
@@ -86,12 +86,7 @@ def main() -> int:
     )
     log = logging.getLogger("explainer")
 
-    # Check feature flag
-    if not settings.explainer_enabled:
-        log.error("Explainer pipeline is disabled. Set EXPLAINER_ENABLED=true in .env to enable.")
-        return 1
-
-    # Load script
+    # Load script first (doesn't need explainer_enabled)
     script_path = args.script
     if not script_path.exists():
         log.error("Script file not found: %s", script_path)
@@ -122,9 +117,9 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     log.info("Output directory: %s", output_dir)
 
-    # Run pipeline
+    # Run pipeline (it checks explainer_enabled itself)
     try:
-        from .pipeline import render_explainer
+        from .pipeline import ExplainerDisabledError, render_explainer
 
         if args.benchmark:
             import time
@@ -138,7 +133,7 @@ def main() -> int:
             with_captions=not args.no_captions,
             with_title=not args.no_title,
             with_music=not args.no_music,
-            tts_model=args.tts_model,
+            allow_placeholder=args.placeholder,
         )
 
         if args.benchmark:
@@ -153,12 +148,27 @@ def main() -> int:
                 f"Time per second of output: {elapsed / manifest['duration_s']:.2f} s\n"
             )
 
-        print("\nSuccess! Output files:")
+        # Check for placeholder output
+        is_placeholder = manifest.get("is_placeholder", False)
+        if is_placeholder:
+            print("\nWarning: Output contains placeholder content (missing tools).")
+            print("Install Kokoro/Piper (TTS) and/or Manim to render real visuals.")
+            print("Files are marked with '_placeholder' in the filename.\n")
+
+        print("Output files:")
         print(f"  YouTube:  {manifest['output']}")
         print(f"  TikTok:   {manifest['tiktok']}")
         print(f"  Manifest: {output_dir / 'manifest.json'}")
 
+        # Exit with error code if placeholder output (non-zero signals incomplete)
+        if is_placeholder:
+            return 2  # Different from 1 (error) to indicate partial success
+
         return 0
+
+    except ExplainerDisabledError as e:
+        log.error("%s", e)
+        return 1
 
     except Exception as e:
         log.exception("Pipeline failed: %s", e)

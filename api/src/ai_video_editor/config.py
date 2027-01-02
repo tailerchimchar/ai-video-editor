@@ -649,15 +649,28 @@ class Settings(BaseSettings):
 
     # --- Explainer Shorts pipeline (explainer/, knowledge/quantum-noodle/) ---
     # Scripted physics/ML explainer Shorts. Default off; set EXPLAINER_ENABLED=true.
-    # Uses Manim for equations, Blender (stub) for 3D, Piper for local TTS.
+    # Uses Kokoro/Piper for TTS, Manim for equations, Blender (stub) for 3D.
     explainer_enabled: bool = False
-    # Piper TTS model (download from https://github.com/rhasspy/piper/releases).
-    # en_US-lessac-medium is a good balance of quality and CPU speed.
+    # Allow placeholder output when Manim/Kokoro/Piper/Blender are missing. Default
+    # off; when off, missing tools raise an error. Set via --placeholder CLI flag.
+    explainer_allow_placeholder: bool = False
+    # Kokoro TTS voice (default, better quality than Piper). Requires kokoro-onnx.
+    # am_adam is a natural American male voice good for educational content.
+    explainer_tts_voice: str = "am_adam"
+    # Path to Kokoro model .onnx file (defaults to voices/kokoro-v1.0.onnx).
+    explainer_kokoro_model_path: Path | None = None
+    # Path to Kokoro voices.bin file (defaults to voices/voices-v1.0.bin).
+    explainer_kokoro_voices_path: Path | None = None
+    # Piper TTS model (fallback if Kokoro unavailable).
     explainer_tts_model: str = "en_US-lessac-medium"
     # Path to Piper model .onnx file (overrides model name lookup).
     explainer_tts_model_path: Path | None = None
     # Channel branding (configurable; the owner hasn't picked a name yet).
     explainer_channel_name: str = "Quantum Noodle"
+    # URL-safe slug for output filenames (derived from channel_name if empty).
+    explainer_channel_slug: str = "quantum-noodle"
+    # Directory for vault notes (relative to repo root, for documentation only).
+    explainer_vault_dir: str = "knowledge/quantum-noodle"
 
     @model_validator(mode="after")
     def _local_fonts(self):
