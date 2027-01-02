@@ -16,6 +16,8 @@ vault"); the graph view shows how everything links.
 
 ## Quantum Noodle (new direction, Jan 2027)
 
+"Quantum Noodle" is a working name; the final channel name is TBD.
+
 LolNoodlz (gaming) is on pause. The new channel focuses on physics and ML explainers.
 
 - **[[quantum-noodle/Channel purpose and goals]]**: why and what.

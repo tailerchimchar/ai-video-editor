@@ -5,6 +5,8 @@ created: 2027-01-02
 ---
 # Channel purpose and goals
 
+> **Note:** "Quantum Noodle" is a working name. The final channel name is TBD.
+
 Quantum Noodle (working name, configurable) is a faceless AI YouTube/TikTok channel
 focused on **physics and machine-learning explainers**: black holes, general relativity,
 field theory, quantum physics, neural nets and TensorFlow. The style draws from
