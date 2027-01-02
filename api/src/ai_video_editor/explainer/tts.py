@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -168,6 +170,86 @@ def _transcribe_for_word_timings(
     return _estimate_word_timings(text, duration_s)
 
 
+def _alignment_key(word: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKC", word).casefold() if c.isalnum())
+
+
+def _spread_script_words(words: list[str], start: float, end: float) -> list[WordTiming]:
+    """Distribute an interval across script words in proportion to their length."""
+    end = max(start, end)
+    weights = [max(1, len(_alignment_key(w))) for w in words]
+    total = sum(weights)
+    out: list[WordTiming] = []
+    cursor = start
+    for i, (word, weight) in enumerate(zip(words, weights, strict=True)):
+        stop = end if i == len(words) - 1 else cursor + (end - start) * weight / total
+        out.append(WordTiming(word=word, start_s=cursor, end_s=stop))
+        cursor = stop
+    return out
+
+
+def _align_to_script(
+    text: str, heard: list[WordTiming], duration_s: float | None = None
+) -> list[WordTiming]:
+    """Use the script's spelling and punctuation with Whisper's word timings."""
+    script = text.split()
+    heard = [w for w in heard if w.word.strip()]
+    if not script or not heard:
+        return heard
+
+    aligned: list[WordTiming | None] = [None] * len(script)
+    matcher = SequenceMatcher(
+        None,
+        [_alignment_key(w) for w in script],
+        [_alignment_key(w.word) for w in heard],
+        autojunk=False,
+    )
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
+            for i, j in zip(range(i1, i2), range(j1, j2), strict=True):
+                aligned[i] = WordTiming(
+                    word=script[i], start_s=heard[j].start_s, end_s=heard[j].end_s
+                )
+        elif tag == "replace":
+            start = heard[j1].start_s
+            end = max(w.end_s for w in heard[j1:j2])
+            aligned[i1:i2] = _spread_script_words(script[i1:i2], start, end)
+        # Extra recognized words are discarded; missing script words are filled below.
+
+    i = 0
+    last_end = max(w.end_s for w in heard)
+    audio_end = max(last_end, duration_s or 0.0)
+    while i < len(aligned):
+        if aligned[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(aligned) and aligned[j] is None:
+            j += 1
+        previous = aligned[i - 1] if i > 0 else None
+        following = aligned[j] if j < len(aligned) else None
+        if previous is not None:
+            start = previous.end_s
+        elif following is not None:
+            # Use the available time before the first recognized word.
+            start = max(0.0, min(following.start_s, following.start_s - 0.2 * (j - i)))
+        else:
+            start = 0.0
+        end = following.start_s if following is not None else min(audio_end, start + 0.2 * (j - i))
+        aligned[i:j] = _spread_script_words(script[i:j], start, max(start, end))
+        i = j
+
+    result: list[WordTiming] = []
+    cursor = 0.0
+    for item in aligned:
+        assert item is not None
+        start = max(cursor, item.start_s, 0.0)
+        end = max(start, item.end_s)
+        result.append(WordTiming(word=item.word, start_s=start, end_s=end))
+        cursor = start
+    return result
+
+
 def _create_placeholder_audio(
     output_path: Path, text: str, duration_s: float | None = None
 ) -> TTSResult:
@@ -203,6 +285,17 @@ def _create_placeholder_audio(
     )
 
 
+def _resolve_kokoro_path(path: Path) -> Path:
+    """Resolve relative Kokoro paths against the configured base, independent of cwd."""
+    path = Path(path).expanduser()
+    if path.is_absolute():
+        return path
+    base = Path(settings.explainer_base_dir).expanduser()
+    if not base.is_absolute():
+        base = Path(__file__).resolve().parents[4] / base
+    return (base / path).resolve()
+
+
 def _synthesize_kokoro(
     text: str,
     output_path: Path,
@@ -223,8 +316,8 @@ def _synthesize_kokoro(
         model_path = settings.explainer_kokoro_model_path or Path("voices/kokoro-v1.0.onnx")
     if voices_path is None:
         voices_path = settings.explainer_kokoro_voices_path or Path("voices/voices-v1.0.bin")
-    model_path = Path(model_path).expanduser()
-    voices_path = Path(voices_path).expanduser()
+    model_path = _resolve_kokoro_path(model_path)
+    voices_path = _resolve_kokoro_path(voices_path)
 
     if not model_path.exists() or not voices_path.exists():
         raise MissingToolError(
@@ -371,12 +464,22 @@ def synthesize_beat(
     # Get word timings via faster-whisper
     fallback: list[str] = []
     words = _transcribe_for_word_timings(audio_path, text, fallback=fallback)
+    method = "estimated" if fallback else "whisper"
+    if not fallback:
+        try:
+            words = _align_to_script(text, words, duration_s)
+            method = "whisper_script"
+        except Exception as e:
+            _log.warning("Script alignment failed (%s); using fallback timing", e)
+            fallback.append("script_alignment_error")
+            words = _estimate_word_timings(text, duration_s or 0.0)
+            method = "estimated"
 
     return TTSResult(
         audio_path=audio_path,
         duration_s=duration_s,
         words=words,
-        alignment="estimated" if fallback else "whisper",
+        alignment=method,
         alignment_fallback_reason=fallback[0] if fallback else None,
     )
 
