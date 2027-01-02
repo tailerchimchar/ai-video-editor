@@ -2,7 +2,8 @@
 
 Nothing is shown before the first confident read. Reads are the source of truth:
 each read resets the running count, correcting an overcount down or catching up on
-missed events. A read lower than an earlier confident read is ignored. The recorder
+missed events. A read lower than an earlier confident read is ignored, as is a read more than
+MAX_UNRECORDED ahead of the recorded events in any field. The recorder
 logs an event slightly after the HUD shows it, so a read that already includes
 such an event takes effect at the event, never before it.
 """
@@ -14,9 +15,8 @@ from bisect import bisect_right
 from .models import Kda, Storyboard
 from .rounds import EVENT_LAG_S
 
-# How late an event may be and still count as already read when no later read
-# settles it. Measured lag on real recordings is at most this.
-UNCONFIRMED_LAG_S = 1.0
+# A read may run this far ahead of the recorded events; further is a misread.
+MAX_UNRECORDED = 2
 
 _FIELD = {"kill": 0, "death": 1, "assist": 2}
 Timeline = list[tuple[float, Kda]]
@@ -38,11 +38,12 @@ def _confirmed(times: list[float], reads: list[Read], i: int, f: int) -> int | N
     `times` are the sorted times of one field's events."""
     t, seen = reads[i]
     here = bisect_right(times, t)
+    pending = bisect_right(times, t + EVENT_LAG_S)
     for later_t, later in reads[i + 1 :]:
         if _lower(later, seen):
             continue
-        if here < len(times) and later_t < times[here]:
-            continue  # taken before the event was logged: can't tell whether it counts
+        if here < pending and later_t < times[pending - 1]:
+            continue  # taken before every pending event was logged: can't tell yet
         there = bisect_right(times, later_t)
         new = later[f] - seen[f]
         unsure = there < len(times) and times[there] <= later_t + EVENT_LAG_S
@@ -60,6 +61,14 @@ def live_timeline(board: Storyboard) -> Timeline:
     reads: list[Read] = [
         (r.t_s, [max(0, v) for v in (r.kda.kills, r.kda.deaths, r.kda.assists)])
         for r in sorted(board.kda_reads, key=lambda r: r.t_s)
+    ]
+    # Drop implausible reads before they can become the floor or confirm another read.
+    reads = [
+        (t, seen)
+        for t, seen in reads
+        if all(
+            seen[f] <= bisect_right(by_field[f], t + EVENT_LAG_S) + MAX_UNRECORDED for f in range(3)
+        )
     ]
     out: Timeline = []
     count: list[int] | None = None
@@ -107,7 +116,7 @@ def live_timeline(board: Storyboard) -> Timeline:
                 continue
             known = _confirmed(times, reads, i, f)
             if known is None:
-                quota[f], reach[f] = excess, t_read + UNCONFIRMED_LAG_S
+                quota[f] = excess
             else:
                 quota[f] = min(excess, known)
         taken: set[int] = set()

@@ -723,7 +723,7 @@ def caption_filters(
     return ",".join(parts)
 
 
-def _segment_words_with_fallback(seg: dict) -> list[dict]:
+def segment_words_with_fallback(seg: dict) -> list[dict]:
     """Per-word timings for a segment, falling back to even-split when
     the segment doesn't carry `words` (pre-word-timestamps transcripts).
 
@@ -768,7 +768,7 @@ def explode_segments_to_words(segments: list[dict], *, style_preset: str = "tikt
     """
     out: list[dict] = []
     for seg in segments or []:
-        for w in _segment_words_with_fallback(seg):
+        for w in segment_words_with_fallback(seg):
             text = (w.get("word") or "").strip()
             if not text:
                 continue

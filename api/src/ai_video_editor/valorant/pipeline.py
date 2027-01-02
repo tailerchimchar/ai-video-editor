@@ -213,21 +213,27 @@ def _part_overlays(i: int, start: float, end: float, title, captions, style: str
     mine = []
     for c in captions or []:
         a = c["start_seconds"]
-        if start <= a < end:
+        if start <= a < end and c["end_seconds"] <= end:
             mine.append(c)
-        elif a < start < c["end_seconds"]:
-            # A caption that began before this part is clipped to the part.
-            from ..edits import _segment_words_with_fallback
+        elif (start <= a < end) or (a < start < c["end_seconds"]):
+            # Clip a caption that crosses either edge of this part.
+            from ..edits import segment_words_with_fallback
 
+            lo = max(a, start)
             b = min(c["end_seconds"], end)
+            original = segment_words_with_fallback(c)
+            if c.get("words"):
+                # Keep per-word emphasis and other metadata from the source.
+                source = [w for w in c["words"] if (w.get("word") or "").strip()]
+                original = [{**raw, **w} for raw, w in zip(source, original, strict=True)]
             words = [
-                {**w, "start": max(w["start"], start), "end": min(w["end"], b)}
-                for w in _segment_words_with_fallback(c)
-                if w["end"] > start and w["start"] < b
+                {**w, "start": max(w["start"], lo), "end": min(w["end"], b)}
+                for w in original
+                if w["end"] > lo and w["start"] < b
             ]
             if words:
                 text = " ".join(w["word"].strip() for w in words)
-                mine.append({**c, "start_seconds": start, "end_seconds": b, "text": text,
+                mine.append({**c, "start_seconds": lo, "end_seconds": b, "text": text,
                              "words": words})  # fmt: skip
     if mine:
         extra.update(segments=mine, caption_style=style)

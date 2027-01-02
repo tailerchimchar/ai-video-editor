@@ -2,6 +2,7 @@
 Every transcript here is synthetic."""
 
 import json
+import logging
 import sqlite3
 from itertools import pairwise
 
@@ -593,3 +594,64 @@ def test_funny_four_second_tail_respects_buy_and_victory(monkeypatch, buy, cap, 
     c = parity.funny_cut(board, [late], None)
     assert c is not None and c.round.id == "r01"
     assert c.start <= 103.0 and c.end > 103.8
+
+
+@pytest.mark.parametrize(
+    "a,b",
+    [(60.0, 95.0), (60.004, 94.996), (60.006, 95.006), (30.005, 64.995)],
+)
+def test_funny_padding_and_rounding_stay_within_35_seconds(a, b):
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[_round(1, 0, 100, []), _round(2, 100, 200, [])],
+    )
+    c = parity.funny_cut(board, [_seg(a, b, "haha")], None)
+    assert c is not None
+    assert 0 <= c.start <= a and c.end >= b - 1e-9
+    assert c.length <= 35.0 + 1e-9
+
+
+def test_funny_cut_rounds_outward_and_respects_bounds():
+    board = Storyboard(
+        asset_id="a1",
+        duration_s=300,
+        rounds=[_round(1, 0, 100, []), _round(2, 100, 200, [])],
+    )
+    c = parity.funny_cut(board, [_seg(64.996, 99.002, "haha")], None)
+    assert c is not None
+    assert c.start == 64.99 and c.end >= 99.002
+    assert c.length <= 35.0 + 1e-9
+
+    # The normal window ends at 101.5 for this round; move it to a fraction.
+    board.rounds[0].end_s = 100.004
+    c = parity.funny_cut(board, [_seg(80.0, 81.0, "haha")], None)
+    assert c is not None
+    assert c.end == 101.51
+
+    capped = parity.funny_cut(board, [_seg(80.0, 81.0, "haha")], 101.506)
+    assert capped is not None and capped.end == 101.506
+
+
+def test_funny_exception_keeps_montage_and_story(store, monkeypatch, caplog):
+    target, video = store
+    monkeypatch.setattr(settings, "valorant_parity_enabled", True)
+    monkeypatch.setattr(settings, "valorant_storyboard_enabled", True)
+    save_storyboard(_board())
+    monkeypatch.setattr(parity, "detect_knives", lambda b, v: [])
+    monkeypatch.setattr(parity, "victory_cap", lambda b, v: 1091.0)
+    monkeypatch.setattr(ingest, "local_transcribe", lambda v: [_seg(340, 341, "haha")])
+    monkeypatch.setattr("ai_video_editor.candidates.mic_track._probe_duration", lambda p: 1100.0)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic funny failure")
+
+    monkeypatch.setattr(parity, "funny_cut", fail)
+    with caplog.at_level(logging.WARNING):
+        pipeline.run_pipeline("a1", str(video), render=False)
+    report = json.loads((target.workspace / "valorant" / "a1-parity.json").read_text())
+    assert set(report["renders"]) == {"montage", "story"}
+    assert any(
+        r.levelno == logging.WARNING and "could not select the funny Short" in r.getMessage()
+        for r in caplog.records
+    )
