@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from tests.explainer.test_review_fixes import isolated_pipeline as isolated_pipeline
 
+from ai_video_editor.caption_metrics import load_caption_font
 from ai_video_editor.config import Settings, settings
 from ai_video_editor.explainer import pipeline, tts
 from ai_video_editor.explainer.models import WordTiming
@@ -37,6 +38,16 @@ def fake_tts(monkeypatch):
 
     def install(transcript: str):
         heard = _timed(transcript)
+        if heard:
+            step = 3.6 / len(heard)
+            heard = [
+                WordTiming(
+                    word=w.word,
+                    start_s=round(0.2 + i * step, 3),
+                    end_s=round(0.2 + (i + 1) * step, 3),
+                )
+                for i, w in enumerate(heard)
+            ]
         words = [
             types.SimpleNamespace(word=" " + w.word, start=w.start_s, end=w.end_s) for w in heard
         ]
@@ -159,11 +170,22 @@ def test_caption_layout_fits_band(text, equation, tmp_path):
 @pytest.mark.real_ffmpeg
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 @pytest.mark.parametrize("equation", [False, True])
-def test_rendered_captions_stay_inside_band(equation, tmp_path):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The event horizon",
+        "EVERYTHING EXTRAORDINARILY WIDE",
+        "SUPERCALIFRAGILISTIC",
+        "WWWWWWWWWWWWWWWWWWWW MMMMMMMMMMMMMMMMMMMM",
+        "X" * 120,
+    ],
+)
+def test_rendered_captions_stay_inside_band(equation, text, tmp_path):
     path = tmp_path / "captions.ass"
+    tokens = text.split()
+    step = 0.9 / len(tokens)
     words = [
-        {"word": w, "start_s": i * 0.3, "end_s": (i + 1) * 0.3}
-        for i, w in enumerate(["The", "event", "horizon"])
+        {"word": w, "start_s": i * step, "end_s": (i + 1) * step} for i, w in enumerate(tokens)
     ]
     pipeline._create_caption_ass(words, 1.0, path, equation=equation)
     proc = subprocess.run(
@@ -190,10 +212,30 @@ def test_rendered_captions_stay_inside_band(equation, tmp_path):
     frames = np.frombuffer(proc.stdout, dtype=np.uint8).reshape(-1, 1920, 1080)
     ys, xs = np.where((frames > 30).any(axis=0))
     assert len(ys) > 0
-    top, bottom = (1300, 1620) if equation else (750, 1150)
+    top, bottom = (1300, 1620) if equation else (867, 1052)
     assert ys.min() >= top
     assert ys.max() <= bottom
-    assert xs.min() >= 0 and xs.max() < 1080
+    assert xs.min() >= 90 and xs.max() <= 990
+    width = int(xs.max() - xs.min() + 1)
+    assert width <= 900
+    measure = load_caption_font("Impact")
+    assert measure is not None or shutil.which("fc-match") is None
+    if measure is not None:
+        if text in ("WWWWWWWWWWWWWWWWWWWW MMMMMMMMMMMMMMMMMMMM", "X" * 120):
+            # Long captions that must shrink should still use most of the available width.
+            assert width >= 700
+        if len(tokens) == 1:
+            body = next(
+                line.split(",", 9)[9]
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.startswith("Dialogue:")
+            )
+            match = re.search(r"fs([0-9]+)", body)
+            size = int(match.group(1)) if match else 108
+            predicted = measure(text) * size * 1.15
+            assert predicted * 0.8 <= width <= predicted + 60
+        if text == "SUPERCALIFRAGILISTIC":
+            assert width > 400
 
 
 def test_kokoro_relative_paths_are_independent_of_cwd(tmp_path, monkeypatch):

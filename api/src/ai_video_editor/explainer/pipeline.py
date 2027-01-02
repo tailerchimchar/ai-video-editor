@@ -412,6 +412,7 @@ def _create_caption_ass(
     Captions are centered vertically per prototype learnings.
     """
     from ..caption_ass import CaptionLook, SafeBand, build_caption_ass
+    from ..caption_metrics import load_caption_font
 
     look = CaptionLook(
         size=72,
@@ -439,6 +440,7 @@ def _create_caption_ass(
         look=look,
         band=band,
         fit_band=True,
+        measure=load_caption_font(look.font),
     )
     output_path.write_text(ass_content, encoding="utf-8")
 

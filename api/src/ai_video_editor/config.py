@@ -658,7 +658,16 @@ class Settings(BaseSettings):
     # am_adam is a natural American male voice good for educational content.
     explainer_tts_voice: str = "am_adam"
     # Base directory for relative Kokoro paths. Defaults to the repository root.
-    explainer_base_dir: Path = Path(__file__).resolve().parents[3]
+    # Non-editable installs must set EXPLAINER_BASE_DIR explicitly.
+    explainer_base_dir: Path = Field(
+        default=Path(__file__).resolve().parents[3],
+        description=(
+            "Base directory for relative Kokoro model and voice paths. "
+            "Defaults to the repository root for editable installs. "
+            "For non-editable installs, explainer_base_dir must be set "
+            "(EXPLAINER_BASE_DIR) to the directory containing the voice files."
+        ),
+    )
     # Path to Kokoro model .onnx file (relative paths use explainer_base_dir).
     explainer_kokoro_model_path: Path | None = Path("voices/kokoro-v1.0.onnx")
     # Path to Kokoro voices.bin file (relative paths use explainer_base_dir).
