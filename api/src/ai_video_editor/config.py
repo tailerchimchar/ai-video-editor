@@ -657,9 +657,11 @@ class Settings(BaseSettings):
     # Kokoro TTS voice (default, better quality than Piper). Requires kokoro-onnx.
     # am_adam is a natural American male voice good for educational content.
     explainer_tts_voice: str = "am_adam"
-    # Path to Kokoro model .onnx file (relative to the working directory by default).
+    # Base directory for relative Kokoro paths. Defaults to the repository root.
+    explainer_base_dir: Path = Path(__file__).resolve().parents[3]
+    # Path to Kokoro model .onnx file (relative paths use explainer_base_dir).
     explainer_kokoro_model_path: Path | None = Path("voices/kokoro-v1.0.onnx")
-    # Path to Kokoro voices.bin file (relative to the working directory by default).
+    # Path to Kokoro voices.bin file (relative paths use explainer_base_dir).
     explainer_kokoro_voices_path: Path | None = Path("voices/voices-v1.0.bin")
     # Piper TTS model (fallback if Kokoro unavailable).
     explainer_tts_model: str = "en_US-lessac-medium"

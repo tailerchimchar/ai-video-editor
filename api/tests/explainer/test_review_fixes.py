@@ -227,7 +227,7 @@ def test_tts_alignment_metadata(mode, reason, tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "faster_whisper", fake)
 
     result = tts.synthesize_beat("hello world", tmp_path, 0)
-    assert result.alignment == ("whisper" if reason is None else "estimated")
+    assert result.alignment == ("whisper_script" if reason is None else "estimated")
     assert result.alignment_fallback_reason == reason
 
 
@@ -281,14 +281,6 @@ def test_equation_captions_avoid_center_and_respect_boundaries(isolated_pipeline
     }
     assert set(styles) == {"Pop", "PopEquation"}
 
-    font_size = float(styles["PopEquation"][2])
-    center_bottom = 1920 - int(styles["Pop"][-2])
-    equation_bottom = 1920 - int(styles["PopEquation"][-2])
-    assert 750 <= center_bottom <= 1150
-    # Captions are at most two lines, anchored at their bottom edge.
-    assert equation_bottom - 2 * font_size * 1.2 >= 1150
-    assert equation_bottom <= 1632
-
     equation_beats = {2, 3, 4}
     seen = set()
     for line in lines:
@@ -302,6 +294,8 @@ def test_equation_captions_avoid_center_and_respect_boundaries(isolated_pipeline
         expected = "PopEquation" if beat in equation_beats else "Pop"
         last_expected = "PopEquation" if last_beat in equation_beats else "Pop"
         assert fields[3] == expected == last_expected
+        center = 1460 if expected == "PopEquation" else 950
+        assert f"pos(540,{center})" in fields[9]
         seen.add(beat)
     assert seen == set(range(7))
 

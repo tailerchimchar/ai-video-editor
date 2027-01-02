@@ -438,6 +438,7 @@ def _create_caption_ass(
         play_h=HEIGHT,
         look=look,
         band=band,
+        fit_band=True,
     )
     output_path.write_text(ass_content, encoding="utf-8")
 
@@ -900,7 +901,7 @@ def render_explainer(
         {
             "beat": i,
             "method": audio.alignment,
-            "fallback": audio.alignment != "whisper",
+            "fallback": audio.alignment not in ("whisper", "whisper_script"),
             "reason": audio.alignment_fallback_reason,
         }
         for i, audio in enumerate(beat_audio)

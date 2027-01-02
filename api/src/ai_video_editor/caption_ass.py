@@ -18,7 +18,7 @@ ffmpeg's `ass` filter at it; nothing here touches files, ffmpeg or the clock.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .ass_core import AssEvent, AssStyle, ass_color, escape_text, render_ass
 
@@ -43,6 +43,8 @@ MIN_EVENT_S = 0.06
 MAX_LINES = 2
 LINE_HEIGHT = 1.2
 MIN_SIZE = 20
+FIT_CHAR_WIDTH = 0.60  # slightly wider estimate for explainer captions
+FIT_LINE_HEIGHT = 1.4
 POP_BOOST = 0.15  # the popped word grows by this much; reserve its extra width
 CHAR_WIDTH = 0.55  # average Impact glyph width / font size (edits._wrap_text uses 0.6 for Arial)
 
@@ -286,6 +288,56 @@ def _arrange(
     return lines, ("" if size == style.size else f"{{\\fs{size}}}")
 
 
+def _fit_to_band(
+    texts: list[str],
+    flags: list[bool],
+    look: CaptionLook,
+    style: AssStyle,
+    band: SafeBand,
+    play_w: int,
+    pop_boost: float,
+) -> tuple[list[list[str]], str]:
+    """Wrap and shrink captions, reserving room for outlines and pop animation."""
+    scales: list[float] = []
+    for text, flag in zip(texts, flags, strict=True):
+        scale = (look.emphasis_scale / 100 if flag else 1.0) * FIT_CHAR_WIDTH / CHAR_WIDTH
+        if text:
+            wide = sum(1 for c in text if c in "MW@")
+            scale *= 1 + 0.5 * wide / len(text)
+        scales.append(scale)
+
+    padding = 2 * style.outline + 8
+    max_width = max(1.0, play_w - style.margin_l - style.margin_r - padding)
+    max_height = max(1.0, band.bottom - band.top - padding)
+    lines, size = layout_lines(
+        texts,
+        max_width=max_width,
+        base_size=style.size,
+        max_height=max_height * LINE_HEIGHT / FIT_LINE_HEIGHT,
+        pop_boost=pop_boost,
+        scales=scales,
+    )
+
+    # The general layout stops shrinking at MIN_SIZE. Ensure even unusually
+    # long captions fit inside the band.
+    widest = 0.0
+    offset = 0
+    for line in lines:
+        sc = scales[offset : offset + len(line)]
+        offset += len(line)
+        if line:
+            widest = max(widest, _line_width(line, sc, size, pop_boost))
+    height = len(lines) * size * FIT_LINE_HEIGHT
+    ratio = min(
+        1.0,
+        max_width / widest if widest > 0 else 1.0,
+        max_height / height if height > 0 else 1.0,
+    )
+    if ratio < 1.0:
+        size = max(1, int(size * ratio))
+    return lines, ("" if size == style.size else f"{{\\fs{size}}}")
+
+
 def _pop_text(lines: list[list[str]], active: int, flags: list[bool], look: CaptionLook) -> str:
     hi, base = ass_color(look.highlight), ass_color(look.base)
     rest = f"{{\\1c{base}&\\fscx100\\fscy100}}"
@@ -347,6 +399,7 @@ def build_caption_ass(
     group_size: int = GROUP_SIZE,
     max_gap_s: float = MAX_GAP_S,
     emphasis: Iterable[str] | None = None,
+    fit_band: bool = False,
 ) -> str:
     """The ASS document for speech `words` (`{word, start, end[, emphasis]}`, source seconds).
 
@@ -371,6 +424,11 @@ def build_caption_ass(
         primary=look.base if pop else look.highlight,
         secondary=look.base,
     )
+    center_tag = ""
+    if fit_band:
+        style = replace(style, alignment=5, margin_v=0)
+        center_y = round((band.top + band.bottom) / 2)
+        center_tag = f"{{\\an5\\pos({round(play_w / 2)},{center_y})}}"
     eset = emphasis_set(emphasis)
     live = [w for w in words if float(w["end"]) > clip_start]
     groups = group_words(live, group_size, max_gap_s)
@@ -380,9 +438,15 @@ def build_caption_ass(
     ):
         flags = [w["emphasis"] or normalize_word(w["word"]) in eset for w in g]
         texts = [(w["word"].upper() if look.uppercase else w["word"]) for w in g]
-        lines, size_tag = _arrange(
-            texts, flags, look, style, band, play_w, POP_BOOST if pop else 0.0
-        )
+        if fit_band:
+            lines, size_tag = _fit_to_band(
+                texts, flags, look, style, band, play_w, POP_BOOST if pop else 0.0
+            )
+            size_tag = center_tag + size_tag
+        else:
+            lines, size_tag = _arrange(
+                texts, flags, look, style, band, play_w, POP_BOOST if pop else 0.0
+            )
         if pop:
             bounds = [*starts[1:], end]
             for i, (a, b) in enumerate(zip(starts, bounds, strict=True)):
