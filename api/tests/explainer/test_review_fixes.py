@@ -219,8 +219,11 @@ def test_tts_alignment_metadata(mode, reason, tmp_path, monkeypatch):
     if mode == "error":
         model.transcribe.side_effect = RuntimeError("failed")
     elif mode == "ok":
-        word = types.SimpleNamespace(word=" hello", start=0.1, end=0.5)
-        model.transcribe.return_value = ([types.SimpleNamespace(words=[word])], None)
+        words = [
+            types.SimpleNamespace(word=" hello", start=0.1, end=0.9),
+            types.SimpleNamespace(word=" world", start=1.0, end=1.9),
+        ]
+        model.transcribe.return_value = ([types.SimpleNamespace(words=words)], None)
     else:
         model.transcribe.return_value = ([], None)
     fake = None if mode == "missing" else types.SimpleNamespace(WhisperModel=whisper)

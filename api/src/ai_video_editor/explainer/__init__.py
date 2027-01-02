@@ -11,6 +11,19 @@ script JSON. The pipeline:
 
 Entry point: `uv run explainer-short --script path.json`
 
+Kokoro models: relative `explainer_kokoro_model_path` and
+`explainer_kokoro_voices_path` values are resolved against
+`explainer_base_dir`, which defaults to the repository root in an editable
+install. For non-editable installs, `explainer_base_dir` must be set with
+`EXPLAINER_BASE_DIR` to the directory containing the Kokoro model and voice
+files (by default `voices/kokoro-v1.0.onnx` and `voices/voices-v1.0.bin`).
+Absolute model and voice paths are used as given.
+
+Captions: Whisper timings are kept when at least 60% of words match the script
+and the recognized words span at least 60% of the audio. Otherwise the script
+words are spread across the whole audio in proportion to their length, and the
+manifest records `estimated_length_weighted` and the fallback reason.
+
 The module is additive: League/Valorant behavior is unchanged. Gate
 behind the `EXPLAINER_ENABLED` flag (default False) until stable.
 """

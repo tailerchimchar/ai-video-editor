@@ -17,7 +17,8 @@ ffmpeg's `ass` filter at it; nothing here touches files, ffmpeg or the clock.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 
 from .ass_core import AssEvent, AssStyle, ass_color, escape_text, render_ass
@@ -149,14 +150,30 @@ def group_words(
     return groups
 
 
-def _line_width(words: list[str], scales: list[float], size: int, pop_boost: float) -> float:
+def _line_width(
+    words: list[str],
+    scales: list[float],
+    size: int,
+    pop_boost: float,
+    measure: Callable[[str], float] | None = None,
+) -> float:
     """Estimated px width; `pop_boost` reserves room for the widest word growing."""
+    if measure is not None:
+        sized = [measure(escape_text(w)) * s for w, s in zip(words, scales, strict=True)]
+        gaps = max(0, len(words) - 1) * measure(" ")
+        extra = pop_boost * max(sized, default=0.0)
+        # Allow a small margin for font hinting and differences in shaping.
+        return (sum(sized) + gaps + extra) * size * 1.03
     sized = [len(w) * s for w, s in zip(words, scales, strict=True)]
     return (sum(sized) + len(words) - 1 + pop_boost * max(sized)) * size * CHAR_WIDTH
 
 
 def _best_split(
-    words: list[str], scales: list[float], size: int, pop_boost: float
+    words: list[str],
+    scales: list[float],
+    size: int,
+    pop_boost: float,
+    measure: Callable[[str], float] | None = None,
 ) -> list[list[int]]:
     """Two lines (as index lists): the most balanced, unless a break after punctuation
     is nearly as balanced (widest line within PUNCT_SLACK of the best), which reads better."""
@@ -164,7 +181,9 @@ def _best_split(
     splits = [[list(idx[:i]), list(idx[i:])] for i in range(1, len(words))]
 
     def width(line: list[int]) -> float:
-        return _line_width([words[i] for i in line], [scales[i] for i in line], size, pop_boost)
+        return _line_width(
+            [words[i] for i in line], [scales[i] for i in line], size, pop_boost, measure
+        )
 
     def widest(split: list[list[int]]) -> float:
         return max(width(split[0]), width(split[1]))
@@ -186,6 +205,7 @@ def layout_lines(
     max_height: float,
     pop_boost: float = 0.0,
     scales: list[float] | None = None,
+    measure: Callable[[str], float] | None = None,
 ) -> tuple[list[list[str]], int]:
     """Largest font size (<= base) at which the words fit in <= 2 lines.
 
@@ -196,7 +216,7 @@ def layout_lines(
     sc = scales or [1.0] * len(words)
 
     def fits(line: list[int], size: int) -> bool:
-        w = _line_width([words[i] for i in line], [sc[i] for i in line], size, pop_boost)
+        w = _line_width([words[i] for i in line], [sc[i] for i in line], size, pop_boost, measure)
         return w <= max_width
 
     def pick(lines: list[list[int]]) -> list[list[str]]:
@@ -208,12 +228,12 @@ def layout_lines(
         if size * LINE_HEIGHT <= max_height and fits(everyone, size):
             return [list(words)], size
         if len(words) > 1 and size * LINE_HEIGHT * MAX_LINES <= max_height:
-            lines = _best_split(words, sc, size, pop_boost)
+            lines = _best_split(words, sc, size, pop_boost, measure)
             if all(fits(line, size) for line in lines):
                 return pick(lines), size
         size -= 2
     if len(words) > 1:
-        return pick(_best_split(words, sc, MIN_SIZE, pop_boost)), MIN_SIZE
+        return pick(_best_split(words, sc, MIN_SIZE, pop_boost, measure)), MIN_SIZE
     return [list(words)], MIN_SIZE
 
 
@@ -296,10 +316,22 @@ def _fit_to_band(
     band: SafeBand,
     play_w: int,
     pop_boost: float,
+    measure: Callable[[str], float] | None = None,
 ) -> tuple[list[list[str]], str]:
     """Wrap and shrink captions, reserving room for outlines and pop animation."""
     scales: list[float] = []
+    if measure is not None:
+        try:
+            for text in [*texts, " "]:
+                value = measure(escape_text(text))
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError("Invalid caption width")
+        except Exception:
+            measure = None
     for text, flag in zip(texts, flags, strict=True):
+        if measure is not None:
+            scales.append(look.emphasis_scale / 100 if flag else 1.0)
+            continue
         scale = (look.emphasis_scale / 100 if flag else 1.0) * FIT_CHAR_WIDTH / CHAR_WIDTH
         if text:
             wide = sum(1 for c in text if c in "MW@")
@@ -316,6 +348,7 @@ def _fit_to_band(
         max_height=max_height * LINE_HEIGHT / FIT_LINE_HEIGHT,
         pop_boost=pop_boost,
         scales=scales,
+        measure=measure,
     )
 
     # The general layout stops shrinking at MIN_SIZE. Ensure even unusually
@@ -326,7 +359,7 @@ def _fit_to_band(
         sc = scales[offset : offset + len(line)]
         offset += len(line)
         if line:
-            widest = max(widest, _line_width(line, sc, size, pop_boost))
+            widest = max(widest, _line_width(line, sc, size, pop_boost, measure))
     height = len(lines) * size * FIT_LINE_HEIGHT
     ratio = min(
         1.0,
@@ -400,6 +433,7 @@ def build_caption_ass(
     max_gap_s: float = MAX_GAP_S,
     emphasis: Iterable[str] | None = None,
     fit_band: bool = False,
+    measure: Callable[[str], float] | None = None,
 ) -> str:
     """The ASS document for speech `words` (`{word, start, end[, emphasis]}`, source seconds).
 
@@ -440,7 +474,7 @@ def build_caption_ass(
         texts = [(w["word"].upper() if look.uppercase else w["word"]) for w in g]
         if fit_band:
             lines, size_tag = _fit_to_band(
-                texts, flags, look, style, band, play_w, POP_BOOST if pop else 0.0
+                texts, flags, look, style, band, play_w, POP_BOOST if pop else 0.0, measure
             )
             size_tag = center_tag + size_tag
         else:

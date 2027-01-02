@@ -174,6 +174,53 @@ def _alignment_key(word: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKC", word).casefold() if c.isalnum())
 
 
+MIN_DROPPED_WORD_S = 0.18
+MIN_ALIGNMENT_MATCH_RATIO = 0.6
+MIN_ALIGNMENT_TIME_COVERAGE = 0.6
+_NUMBER_WORDS = frozenset(
+    {
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "hundred",
+        "thousand",
+        "million",
+        "billion",
+        "trillion",
+        "point",
+        "half",
+        "percent",
+        "and",
+        "a",
+    }
+)
+
+
 def _spread_script_words(words: list[str], start: float, end: float) -> list[WordTiming]:
     """Distribute an interval across script words in proportion to their length."""
     end = max(start, end)
@@ -216,9 +263,10 @@ def _align_to_script(
             aligned[i1:i2] = _spread_script_words(script[i1:i2], start, end)
         # Extra recognized words are discarded; missing script words are filled below.
 
-    i = 0
     last_end = max(w.end_s for w in heard)
     audio_end = max(last_end, duration_s or 0.0)
+    missing = [item is None for item in aligned]
+    i = 0
     while i < len(aligned):
         if aligned[i] is not None:
             i += 1
@@ -228,15 +276,63 @@ def _align_to_script(
             j += 1
         previous = aligned[i - 1] if i > 0 else None
         following = aligned[j] if j < len(aligned) else None
-        if previous is not None:
-            start = previous.end_s
-        elif following is not None:
-            # Use the available time before the first recognized word.
-            start = max(0.0, min(following.start_s, following.start_s - 0.2 * (j - i)))
-        else:
-            start = 0.0
-        end = following.start_s if following is not None else min(audio_end, start + 0.2 * (j - i))
-        aligned[i:j] = _spread_script_words(script[i:j], start, max(start, end))
+        neighbors = [n for n in (previous, following) if n is not None]
+        neighbor_time = sum(max(0.0, n.end_s - n.start_s) for n in neighbors)
+        neighbor_weight = sum(max(1, len(_alignment_key(n.word))) for n in neighbors)
+        rate = neighbor_time / neighbor_weight if neighbor_weight else 0.08
+        desired = sum(
+            min(0.6, max(MIN_DROPPED_WORD_S, rate * max(1, len(_alignment_key(w)))))
+            for w in script[i:j]
+        )
+        required = MIN_DROPPED_WORD_S * (j - i)
+        start = previous.end_s if previous is not None else 0.0
+        end = following.start_s if following is not None else audio_end
+        end = max(start, end)
+        if end - start + 1e-9 >= required:
+            if previous is None:
+                start = max(start, end - desired)
+            elif following is None:
+                end = min(audio_end, start + desired)
+            aligned[i:j] = _spread_with_minimum(script[i:j], start, end, missing[i:j])
+            i = j
+            continue
+
+        # The gap is too short: interpolate across the neighboring words and,
+        # if those are also too short, expand to further words.
+        lo = max(0, i - 1)
+        hi = min(len(aligned), j + 1)
+        while True:
+            while hi < len(aligned) and aligned[hi - 1] is None:
+                hi += 1
+            block = [item for item in aligned[lo:hi] if item is not None]
+            block_start = min((w.start_s for w in block), default=0.0)
+            block_end = max((w.end_s for w in block), default=audio_end)
+            if i == 0 and following is not None:
+                block_start = max(0.0, min(block_start, following.start_s - desired))
+            if j == len(aligned) and previous is not None:
+                block_end = min(audio_end, max(block_end, previous.end_s + desired))
+            if block_end - block_start + 1e-9 >= MIN_DROPPED_WORD_S * (hi - lo):
+                break
+            if lo == 0 and hi == len(aligned):
+                block_start = 0.0
+                block_end = max(block_end, audio_end)
+                break
+
+            def side_time(index: int, step: int) -> float:
+                if index < 0 or index >= len(aligned):
+                    return -1.0
+                while 0 <= index < len(aligned):
+                    item = aligned[index]
+                    if item is not None:
+                        return item.end_s - item.start_s
+                    index += step
+                return 0.0
+
+            if side_time(lo - 1, -1) >= side_time(hi, 1):
+                lo -= 1
+            else:
+                hi += 1
+        aligned[lo:hi] = _spread_with_minimum(script[lo:hi], block_start, block_end, missing[lo:hi])
         i = j
 
     result: list[WordTiming] = []
@@ -245,9 +341,99 @@ def _align_to_script(
         assert item is not None
         start = max(cursor, item.start_s, 0.0)
         end = max(start, item.end_s)
+        if result and result[-1].end_s > start:
+            result[-1] = result[-1].model_copy(update={"end_s": start})
         result.append(WordTiming(word=item.word, start_s=start, end_s=end))
         cursor = start
     return result
+
+
+def _spread_with_minimum(
+    words: list[str], start: float, end: float, missing: list[bool]
+) -> list[WordTiming]:
+    """Spread words by length while giving dropped words at least the minimum duration."""
+    end = max(start, end)
+    span = end - start
+    weights = [max(1, len(_alignment_key(w))) for w in words]
+    fixed: set[int] = set()
+    total_missing = sum(missing)
+    if span < MIN_DROPPED_WORD_S * total_missing:
+        return _spread_script_words(words, start, end)
+    while True:
+        remaining = span - MIN_DROPPED_WORD_S * len(fixed)
+        weight = sum(w for k, w in enumerate(weights) if k not in fixed)
+        durations = [
+            MIN_DROPPED_WORD_S
+            if k in fixed
+            else (remaining * weights[k] / weight if weight else 0.0)
+            for k in range(len(words))
+        ]
+        short = {
+            k
+            for k in range(len(words))
+            if missing[k] and k not in fixed and durations[k] < MIN_DROPPED_WORD_S
+        }
+        if not short:
+            break
+        fixed.update(short)
+    out: list[WordTiming] = []
+    cursor = start
+    for k, (word, duration) in enumerate(zip(words, durations, strict=True)):
+        stop = end if k == len(words) - 1 else cursor + duration
+        out.append(WordTiming(word=word, start_s=cursor, end_s=stop))
+        cursor = stop
+    return out
+
+
+def _alignment_fallback_reason(text: str, heard: list[WordTiming], duration_s: float) -> str | None:
+    """Return why Whisper's alignment is unreliable, or None if it is usable."""
+    script = [key for w in text.split() if (key := _alignment_key(w))]
+    heard = [w for w in heard if _alignment_key(w.word)]
+    transcript = [_alignment_key(w.word) for w in heard]
+    if not script:
+        return None
+
+    matched_script = 0
+    matched_heard = 0
+    matcher = SequenceMatcher(None, script, transcript, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            matched_script += i2 - i1
+            matched_heard += j2 - j1
+        elif tag == "replace":
+            left = "".join(script[i1:i2])
+            right = "".join(transcript[j1:j2])
+            similarity = SequenceMatcher(None, left, right, autojunk=False).ratio()
+            numeric = (
+                any(c.isdigit() for c in right)
+                and any(c.isalpha() for c in left)
+                and all(w in _NUMBER_WORDS for w in script[i1:i2])
+            )
+            if similarity >= 0.55 or numeric:
+                matched_script += i2 - i1
+                matched_heard += j2 - j1
+            elif i2 - i1 == j2 - j1:
+                for a, b in zip(script[i1:i2], transcript[j1:j2], strict=True):
+                    if SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.55:
+                        matched_script += 1
+                        matched_heard += 1
+
+    match_ratio = (matched_script + matched_heard) / (len(script) + len(transcript))
+    if heard and duration_s > 0:
+        first = min(duration_s, max(0.0, min(w.start_s for w in heard)))
+        last = min(duration_s, max(0.0, max(w.end_s for w in heard)))
+        coverage = max(0.0, last - first) / duration_s
+    else:
+        coverage = 0.0
+    low_match = match_ratio < MIN_ALIGNMENT_MATCH_RATIO
+    low_coverage = coverage < MIN_ALIGNMENT_TIME_COVERAGE
+    if low_match and low_coverage:
+        return "low_match_ratio_and_time_coverage"
+    if low_match:
+        return "low_match_ratio"
+    if low_coverage:
+        return "low_time_coverage"
+    return None
 
 
 def _create_placeholder_audio(
@@ -467,8 +653,20 @@ def synthesize_beat(
     method = "estimated" if fallback else "whisper"
     if not fallback:
         try:
-            words = _align_to_script(text, words, duration_s)
-            method = "whisper_script"
+            audio_duration = duration_s
+            if audio_duration is None or audio_duration <= 0:
+                audio_duration = _get_audio_duration(audio_path)
+            poor_alignment = _alignment_fallback_reason(text, words, audio_duration)
+            if poor_alignment:
+                _log.warning(
+                    "Poor script alignment (%s); spreading script words over audio", poor_alignment
+                )
+                fallback.append(poor_alignment)
+                words = _spread_script_words(text.split(), 0.0, audio_duration)
+                method = "estimated_length_weighted"
+            else:
+                words = _align_to_script(text, words, audio_duration)
+                method = "whisper_script"
         except Exception as e:
             _log.warning("Script alignment failed (%s); using fallback timing", e)
             fallback.append("script_alignment_error")
