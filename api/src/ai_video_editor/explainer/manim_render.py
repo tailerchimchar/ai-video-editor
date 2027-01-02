@@ -7,7 +7,7 @@ Manim must be installed separately: `pip install manim`. The module
 detects whether Manim is available and raises an error when it's not
 (unless allow_placeholder is True).
 
-Scene files live in `WORKSPACE/explainer/scenes/` or a custom path.
+Scene files live in the bundled explainer/scenes folder or a custom path.
 The pipeline passes equation LaTeX and simulation data via environment
 variables so scenes can be written generically.
 """
@@ -92,8 +92,12 @@ def _create_placeholder_video(
         )
 
     safe_text = text.replace("'", "")[:50]
-    vf = f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
-    vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
+    vf = (
+        "drawtext=text='PLACEHOLDER':fontsize=84:fontcolor=yellow:"
+        "x=(w-text_w)/2:y=h*0.25,"
+        f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
+    )
+    vf += ":x=(w-text_w)/2:y=h*0.32"
     cmd = [
         _ffmpeg_path(),
         "-y",
@@ -139,6 +143,12 @@ def _generate_equation_scene(equation: str, scene_name: str, duration_s: float) 
                 eq = MathTex({equation!r})
                 eq.scale(1.5)
                 eq.set_color(WHITE)
+                # Keep the equation above the lower band used for equation-beat captions.
+                if eq.width > 8.2:
+                    eq.scale_to_fit_width(8.2)
+                if eq.height > 7.0:
+                    eq.scale_to_fit_height(7.0)
+                eq.move_to([0, 1.25, 0])
 
                 duration = {duration_s}
                 fade_time = min(0.5, duration * 0.1)

@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..candidates.probe import _ffprobe_path
+from ..config import settings
 from .models import WordTiming
 
 _log = logging.getLogger(__name__)
@@ -47,6 +49,8 @@ class TTSResult:
     duration_s: float
     words: list[WordTiming]
     is_placeholder: bool = False
+    alignment: str = "whisper"
+    alignment_fallback_reason: str | None = None
 
 
 def _kokoro_available() -> bool:
@@ -93,7 +97,7 @@ def _get_audio_duration(path: Path) -> float:
     try:
         r = subprocess.run(
             [
-                "ffprobe",
+                _ffprobe_path(),
                 "-v",
                 "error",
                 "-show_entries",
@@ -115,11 +119,15 @@ def _get_audio_duration(path: Path) -> float:
         raise TTSError("Could not parse duration from ffprobe output") from e
 
 
-def _transcribe_for_word_timings(audio_path: Path, text: str) -> list[WordTiming]:
+def _transcribe_for_word_timings(
+    audio_path: Path, text: str, *, fallback: list[str] | None = None
+) -> list[WordTiming]:
     """Use faster-whisper to get accurate word timings from generated audio.
 
-    Falls back to even distribution if faster-whisper is unavailable.
+    Falls back to even distribution if faster-whisper is unavailable. The reason
+    for a fallback is appended to fallback when that list is given.
     """
+    reason = "whisper_error"
     try:
         from faster_whisper import WhisperModel
 
@@ -144,12 +152,17 @@ def _transcribe_for_word_timings(audio_path: Path, text: str) -> list[WordTiming
 
         if words:
             return words
+        reason = "no_words"
         _log.warning("faster-whisper returned no words; using fallback timing")
     except ImportError:
+        reason = "whisper_unavailable"
         _log.warning("faster-whisper not available; using fallback timing")
     except Exception as e:
+        reason = "whisper_error"
         _log.warning("faster-whisper failed (%s); using fallback timing", e)
 
+    if fallback is not None:
+        fallback.append(reason)
     # Fallback to even distribution
     duration_s = _get_audio_duration(audio_path)
     return _estimate_word_timings(text, duration_s)
@@ -165,7 +178,7 @@ def _create_placeholder_audio(
         duration_s = max(1.0, len(words) / 2.5)
 
     cmd = [
-        "ffmpeg",
+        str(settings.ffmpeg_path) if settings.ffmpeg_path else "ffmpeg",
         "-y",
         "-f",
         "lavfi",
@@ -185,6 +198,8 @@ def _create_placeholder_audio(
         duration_s=duration_s,
         words=_estimate_word_timings(text, duration_s),
         is_placeholder=True,
+        alignment="estimated",
+        alignment_fallback_reason="placeholder_audio",
     )
 
 
@@ -203,11 +218,13 @@ def _synthesize_kokoro(
     import soundfile as sf
     from kokoro_onnx import Kokoro
 
-    # Default paths for kokoro models
+    # Explicit arguments override the configured settings.
     if model_path is None:
-        model_path = Path("voices/kokoro-v1.0.onnx")
+        model_path = settings.explainer_kokoro_model_path or Path("voices/kokoro-v1.0.onnx")
     if voices_path is None:
-        voices_path = Path("voices/voices-v1.0.bin")
+        voices_path = settings.explainer_kokoro_voices_path or Path("voices/voices-v1.0.bin")
+    model_path = Path(model_path).expanduser()
+    voices_path = Path(voices_path).expanduser()
 
     if not model_path.exists() or not voices_path.exists():
         raise MissingToolError(
@@ -352,9 +369,16 @@ def synthesize_beat(
     _log.debug("Synthesized beat %d with %s (%.1f s)", beat_index, tts_used, duration_s)
 
     # Get word timings via faster-whisper
-    words = _transcribe_for_word_timings(audio_path, text)
+    fallback: list[str] = []
+    words = _transcribe_for_word_timings(audio_path, text, fallback=fallback)
 
-    return TTSResult(audio_path=audio_path, duration_s=duration_s, words=words)
+    return TTSResult(
+        audio_path=audio_path,
+        duration_s=duration_s,
+        words=words,
+        alignment="estimated" if fallback else "whisper",
+        alignment_fallback_reason=fallback[0] if fallback else None,
+    )
 
 
 def synthesize_narration(

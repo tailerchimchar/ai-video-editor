@@ -48,8 +48,12 @@ def _create_placeholder_video(
         )
 
     safe_text = text.replace("'", "")[:50]
-    vf = f"drawtext=text='[3D] {safe_text}':fontsize=48:fontcolor=white"
-    vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
+    vf = (
+        "drawtext=text='PLACEHOLDER':fontsize=84:fontcolor=yellow:"
+        "x=(w-text_w)/2:y=h*0.25,"
+        f"drawtext=text='[3D] {safe_text}':fontsize=48:fontcolor=white"
+    )
+    vf += ":x=(w-text_w)/2:y=h*0.32"
     cmd = [
         _ffmpeg_path(),
         "-y",

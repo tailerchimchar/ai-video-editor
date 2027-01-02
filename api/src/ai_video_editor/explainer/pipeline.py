@@ -19,8 +19,10 @@ Known gaps (acceptable for flagged-off first cut):
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
+import math
 import re
 import subprocess
 import tempfile
@@ -136,6 +138,119 @@ def _slugify(text: str) -> str:
     return slug[:50] or "untitled"
 
 
+BUNDLED_SCENES_DIR = Path(__file__).resolve().parent / "scenes"
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_SCENE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+# Equation-beat captions sit below the center band and above the platform UI.
+_EQUATION_CAPTION_TOP = 1300
+_EQUATION_CAPTION_BOTTOM = 1620
+
+
+def _scene_class(module: Path, scene_name: str) -> ast.ClassDef | None:
+    """Find a top-level class without importing or executing the module."""
+    try:
+        tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+    except (OSError, SyntaxError, UnicodeError) as e:
+        _log.warning("Skipping unreadable scene module %s: %s", module, e)
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == scene_name:
+            return node
+    return None
+
+
+def resolve_scene_file(scene_name: str, scenes_dir: Path | None = None) -> Path | None:
+    """Resolve a scene by class name, keeping the legacy one-file-per-scene lookup."""
+    if not _SCENE_NAME.fullmatch(scene_name):
+        raise ExplainerError(f"Invalid scene name {scene_name!r}")
+    directory = BUNDLED_SCENES_DIR if scenes_dir is None else Path(scenes_dir)
+    legacy = directory / f"{scene_name}.py"
+    if legacy.is_file():
+        return legacy
+    if not directory.is_dir():
+        return None
+
+    matches = [
+        module
+        for module in sorted(directory.glob("*.py"))
+        if module.is_file() and _scene_class(module, scene_name) is not None
+    ]
+    if len(matches) > 1:
+        names = ", ".join(str(m) for m in matches)
+        raise ExplainerError(f"Scene {scene_name!r} is defined in multiple modules: {names}")
+    return matches[0] if matches else None
+
+
+def _channel_slug() -> str:
+    """Safe channel slug for output filenames."""
+    return _slugify(settings.explainer_channel_slug.strip() or settings.explainer_channel_name)
+
+
+def _vault_dir() -> Path:
+    """Resolve the vault directory; relative paths are based at the repo root."""
+    configured = Path(settings.explainer_vault_dir).expanduser()
+    if configured.is_absolute():
+        return configured
+    root = _REPO_ROOT / configured
+    if root.is_dir():
+        return root
+    cwd = Path.cwd() / configured
+    return cwd if cwd.is_dir() else root
+
+
+def _read_vault() -> dict:
+    """Read the channel's vault notes and summarize them for the manifest."""
+    vault = _vault_dir()
+    summary: dict = {"path": str(vault), "available": vault.is_dir(), "notes": []}
+    if not vault.is_dir():
+        _log.warning("Explainer vault directory not found: %s", vault)
+        return summary
+
+    for note in sorted(vault.glob("*.md")):
+        if not note.is_file():
+            continue
+        try:
+            text = note.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as e:
+            _log.warning("Could not read vault note %s: %s", note, e)
+            continue
+        status = None
+        lines = text.splitlines()
+        if lines and lines[0].strip() == "---":
+            for line in lines[1:]:
+                if line.strip() == "---":
+                    break
+                if line.startswith("status:"):
+                    status = line.split(":", 1)[1].strip()
+                    break
+        summary["notes"].append({"name": note.name, "status": status})
+    _log.info("Read %d vault notes from %s", len(summary["notes"]), vault)
+    return summary
+
+
+def _is_equation_beat(beat, scenes_dir: Path | None = None) -> bool:
+    """Whether a beat displays equations that captions must avoid."""
+    if beat.equation:
+        return True
+    visual = beat.visual
+    if visual.type.value != "manim" or not visual.scene:
+        return False
+    scene_file = resolve_scene_file(visual.scene, scenes_dir)
+    if scene_file is None:
+        return False
+    cls = _scene_class(scene_file, visual.scene)
+    if cls is None:
+        return False
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name in ("MathTex", "Tex"):
+                return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Shared encoding and helpers
 # ---------------------------------------------------------------------------
@@ -178,8 +293,12 @@ def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -
     Shared implementation for all renderers (I7 - dedupe).
     """
     safe_text = text.replace("'", "")[:50]
-    vf = f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
-    vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
+    vf = (
+        "drawtext=text='PLACEHOLDER':fontsize=84:fontcolor=yellow:"
+        "x=(w-text_w)/2:y=h*0.25,"
+        f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
+    )
+    vf += ":x=(w-text_w)/2:y=h*0.32"
     cmd = [
         _ffmpeg_path(),
         "-y",
@@ -284,6 +403,8 @@ def _create_caption_ass(
     words: list[dict],
     duration_s: float,
     output_path: Path,
+    *,
+    equation: bool = False,
 ) -> None:
     """Create ASS caption file for word-timed captions.
 
@@ -300,13 +421,12 @@ def _create_caption_ass(
     # Explicit safe band for explainer (not League HUD)
     # For 1920-high frame: middle area around y=960 (center)
     # Keep key visuals out of bottom ~15% (platform UI) and top ~20% (title area)
-    # Captions sit in the middle band: roughly y=750 to y=1150 (scaled to ref 1280)
-    # Reference height is 1280, so scale: 750*1280/1920=500, 1150*1280/1920=767
-    ref_scale = 1280 / HEIGHT
-    band = SafeBand(
-        top=round(750 * ref_scale),  # ~500 at ref height
-        bottom=round(1150 * ref_scale),  # ~767 at ref height
-    )
+    # Captions sit in the middle band: roughly y=750 to y=1150.
+    # SafeBand uses pixels of the actual output frame.
+    top, bottom = 750, 1150
+    if equation:
+        top, bottom = _EQUATION_CAPTION_TOP, _EQUATION_CAPTION_BOTTOM
+    band = SafeBand(top=top, bottom=bottom)
 
     # Convert to the format expected by build_caption_ass
     word_data = [{"word": w["word"], "start": w["start_s"], "end": w["end_s"]} for w in words]
@@ -320,6 +440,87 @@ def _create_caption_ass(
         band=band,
     )
     output_path.write_text(ass_content, encoding="utf-8")
+
+
+def _parse_ass_time(value: str) -> float:
+    h, m, sec = value.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+def _create_segmented_caption_ass(
+    words: list[dict],
+    segments: list[tuple[float, float, bool]],
+    total_duration: float,
+    output_path: Path,
+) -> None:
+    """Create captions with equation beats moved out of the center band.
+
+    segments contains (start, end, is_equation) for each beat.
+    """
+    from ..ass_core import fmt_time
+
+    if not any(is_eq for _, _, is_eq in segments):
+        _create_caption_ass(words, total_duration, output_path)
+        return
+
+    # Merge adjacent beats that use the same layout.
+    runs: list[tuple[int, int, bool]] = []
+    for i, (_, _, is_eq) in enumerate(segments):
+        if runs and runs[-1][2] == is_eq:
+            runs[-1] = (runs[-1][0], i, is_eq)
+        else:
+            runs.append((i, i, is_eq))
+
+    header: list[str] = []
+    styles: dict[str, str] = {}
+    events: list[tuple[float, str]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, (first, last, is_eq) in enumerate(runs):
+            run_words = [w for w in words if first <= w.get("beat", 0) <= last]
+            if not run_words:
+                continue
+            part = Path(tmp) / f"part_{n}.ass"
+            _create_caption_ass(run_words, total_duration, part, equation=is_eq)
+            lines = part.read_text(encoding="utf-8").splitlines()
+            if not header:
+                header = [line for line in lines if not line.startswith("Dialogue:")]
+            start, end = segments[first][0], segments[last][1]
+
+            for line in lines:
+                if line.startswith("Style:"):
+                    fields = line.split(":", 1)[1].strip()
+                    name = fields.split(",", 1)[0]
+                    new_name = f"{name}Equation" if is_eq else name
+                    styles[new_name] = "Style: " + new_name + fields[len(name) :]
+                elif line.startswith("Dialogue:"):
+                    fields = line.split(":", 1)[1].strip().split(",", 9)
+                    a = max(_parse_ass_time(fields[1]), start)
+                    b = min(_parse_ass_time(fields[2]), end)
+                    # Stay inside the beat even after ASS centisecond rounding.
+                    a_cs = math.ceil(a * 100 - 1e-6)
+                    b_cs = math.floor(b * 100 + 1e-6)
+                    if b_cs <= a_cs:
+                        continue
+                    fields[1] = fmt_time(a_cs / 100)
+                    fields[2] = fmt_time(b_cs / 100)
+                    if is_eq:
+                        fields[3] = f"{fields[3]}Equation"
+                    events.append((a_cs / 100, "Dialogue: " + ",".join(fields)))
+
+    merged: list[str] = []
+    inserted = False
+    for line in header:
+        if line.startswith("Style:"):
+            if not inserted:
+                merged.extend(styles.values())
+                inserted = True
+            continue
+        merged.append(line)
+    events.sort(key=lambda e: e[0])
+    while merged and not merged[-1]:
+        merged.pop()
+    merged.extend(line for _, line in events)
+    output_path.write_text("\n".join(merged) + "\n", encoding="utf-8")
 
 
 def _burn_captions(
@@ -452,11 +653,10 @@ def render_beat(
     visual = beat.visual
     renderer = get_renderer(visual.type.value)
 
+    scenes_dir = BUNDLED_SCENES_DIR if scenes_dir is None else Path(scenes_dir)
     scene_file = None
-    if scenes_dir and visual.scene:
-        candidate = scenes_dir / f"{visual.scene}.py"
-        if candidate.exists():
-            scene_file = candidate
+    if visual.scene:
+        scene_file = resolve_scene_file(visual.scene, scenes_dir)
 
     sim_data = None
     if visual.data:
@@ -467,6 +667,8 @@ def render_beat(
                 sim_data = scenes_dir / visual.data
             elif (work_dir / visual.data).exists():
                 sim_data = work_dir / visual.data
+            elif (_vault_dir() / visual.data).is_file():
+                sim_data = _vault_dir() / visual.data
         elif data_path.exists():
             sim_data = data_path
 
@@ -533,6 +735,9 @@ def render_explainer(
 
     # Use allow_placeholder from settings if not explicitly set
     allow_placeholder = allow_placeholder or settings.explainer_allow_placeholder
+    scenes_dir = BUNDLED_SCENES_DIR if scenes_dir is None else Path(scenes_dir)
+    vault = _read_vault()
+    channel_slug = _channel_slug()
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -605,7 +810,8 @@ def render_explainer(
     # Recalculate word timings with actual beat durations (I2)
     all_words = []
     time_offset = 0.0
-    for audio, actual_dur in zip(beat_audio, beat_durations, strict=True):
+    segments: list[tuple[float, float, bool]] = []
+    for i, (audio, actual_dur) in enumerate(zip(beat_audio, beat_durations, strict=True)):
         # Scale word timings to actual beat duration
         scale = actual_dur / audio.duration_s if audio.duration_s > 0 else 1.0
         for w in audio.words:
@@ -614,8 +820,16 @@ def render_explainer(
                     "word": w.word,
                     "start_s": w.start_s * scale + time_offset,
                     "end_s": w.end_s * scale + time_offset,
+                    "beat": i,
                 }
             )
+        segments.append(
+            (
+                time_offset,
+                time_offset + actual_dur,
+                _is_equation_beat(script.beats[i], scenes_dir),
+            )
+        )
         time_offset += actual_dur
 
     # Step 3: Concatenate all beats
@@ -628,7 +842,7 @@ def render_explainer(
     if with_captions and all_words:
         _log.info("Step 4: Adding captions...")
         ass_path = work_dir / "captions.ass"
-        _create_caption_ass(all_words, total_duration, ass_path)
+        _create_segmented_caption_ass(all_words, segments, total_duration, ass_path)
         captioned_path = work_dir / "captioned.mp4"
         _burn_captions(concat_path, ass_path, captioned_path)
         current_path = captioned_path
@@ -656,7 +870,7 @@ def render_explainer(
 
     # Step 7: Loudness normalization
     _log.info("Step 7: Normalizing loudness...")
-    final_stem = "final_placeholder" if has_placeholder else "final"
+    final_stem = f"{channel_slug}_final_placeholder" if has_placeholder else f"{channel_slug}_final"
     final_path = output_dir / f"{final_stem}.mp4"
     loudnorm_result = subprocess.run(
         _loudnorm_with_compression(str(current_path), str(final_path)),
@@ -668,7 +882,9 @@ def render_explainer(
         raise ExplainerError(f"Loudness normalization failed: {err}")
 
     # Step 8: Create TikTok version (no music)
-    tiktok_stem = "final_tiktok_placeholder" if has_placeholder else "final_tiktok"
+    tiktok_stem = f"{channel_slug}_final_tiktok"
+    if has_placeholder:
+        tiktok_stem += "_placeholder"
     tiktok_path = output_dir / f"{tiktok_stem}.mp4"
     tiktok_result = subprocess.run(
         _loudnorm_with_compression(str(music_free_path), str(tiktok_path)),
@@ -680,9 +896,20 @@ def render_explainer(
         raise ExplainerError(f"TikTok loudness normalization failed: {err}")
 
     # Write manifest
+    word_alignment = [
+        {
+            "beat": i,
+            "method": audio.alignment,
+            "fallback": audio.alignment != "whisper",
+            "reason": audio.alignment_fallback_reason,
+        }
+        for i, audio in enumerate(beat_audio)
+    ]
     manifest = {
         "title": script.title,
         "channel": script.effective_channel_name(),
+        "channel_slug": channel_slug,
+        "vault": vault,
         "duration_s": total_duration,
         "beats": len(script.beats),
         "output": str(final_path),
@@ -693,6 +920,8 @@ def render_explainer(
         "has_music": has_music,
         "is_placeholder": has_placeholder,
         "placeholders": placeholders,  # (I1) List what used placeholders
+        "alignment_fallback": any(item["fallback"] for item in word_alignment),
+        "word_alignment": word_alignment,
     }
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")

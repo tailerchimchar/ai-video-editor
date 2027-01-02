@@ -4,6 +4,8 @@ These scenes render at 1080x1920 (9:16 vertical) for YouTube Shorts/TikTok.
 Frame coordinates: x ∈ [-7.1, 7.1], y ∈ [-12.6, 12.6].
 
 Layout rules:
+- Equation scenes put visuals above y=-4; their captions sit near the bottom,
+  above the platform UI
 - Keep middle ~15% of height free for captions (y ∈ [-1.9, 1.9])
 - Keep bottom area clear for platform UI (y < -10)
 - Key visuals should be in the upper half (y > 0)
@@ -287,7 +289,7 @@ class SchwarzschildEquation(Scene):
         self.play(Write(title_eq), run_time=0.9)
 
         eq = MathTex(r"r_s", "=", r"\frac{2GM}{c^2}", font_size=190, color=WHITE).move_to(
-            [0, -4.2, 0]
+            [0, -0.5, 0]
         )
         eq[0].set_color(PINK)
         self.play(Write(eq), run_time=2.2)
@@ -314,7 +316,7 @@ class VariableExplain(Scene):
             MathTex(r"M", r"=\ \text{mass}", font_size=66),
             MathTex(r"c", r"=\ \text{speed of light}", font_size=66),
         ).arrange(DOWN, aligned_edge=LEFT, buff=0.5)
-        defs.move_to([0, -4.0, 0])
+        defs.move_to([0, 0.5, 0])
 
         for d, col in zip(defs, [CYAN, ORANGE, GOLD], strict=True):
             d[0].set_color(col)
@@ -341,7 +343,7 @@ class EarthRadius(Scene):
             "=",
             r"\frac{2G \times (5.97 \times 10^{24}\ \mathrm{kg})}{c^2}",
             font_size=88,
-        ).move_to([0, 5.0, 0])
+        ).move_to([0, 6.5, 0])
         sub[0].set_color(PINK)
         self.add(sub)
 
@@ -352,7 +354,7 @@ class EarthRadius(Scene):
             r"\approx",
             r"9\ \mathrm{mm}",
             font_size=100,
-        ).move_to([0, 2.0, 0])
+        ).move_to([0, 4.2, 0])
         res[0].set_color(PINK)
         res[2].set_color(GOLD)
         res[4].set_color(GOLD)
@@ -360,7 +362,7 @@ class EarthRadius(Scene):
         self.wait(0.5)
 
         # Scale comparison
-        comp_y = -5.0
+        comp_y = -0.6
         earth2 = make_earth([-4.0, comp_y, 0], 1.3)
         earth_lbl = label("Earth today", 36).move_to([-4.0, comp_y - 2.0, 0])
         self.play(FadeIn(earth2, scale=0.7), FadeIn(earth_lbl), run_time=0.7)

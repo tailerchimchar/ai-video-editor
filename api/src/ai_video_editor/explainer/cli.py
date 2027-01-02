@@ -40,8 +40,9 @@ def main() -> int:
     parser.add_argument(
         "--scenes",
         type=Path,
-        default=None,
-        help="Directory with custom Manim/Blender scene files",
+        default=Path(__file__).resolve().parent / "scenes",
+        help="Directory with Manim/Blender scene modules, looked up by scene class name "
+        "(default: bundled scenes)",
     )
     parser.add_argument(
         "--no-captions",
@@ -155,9 +156,19 @@ def main() -> int:
         # Check for placeholder output
         is_placeholder = manifest.get("is_placeholder", False)
         if is_placeholder:
-            print("\nWarning: Output contains placeholder content (missing tools).")
-            print("Install Kokoro/Piper (TTS) and/or Manim to render real visuals.")
-            print("Files are marked with '_placeholder' in the filename.\n")
+            print("\nWarning: Output contains placeholder audio or visuals and is not final.")
+            print(
+                "Placeholders are used when tools, models, scenes, or assets are missing, "
+                "when speech synthesis or rendering fails, or when Blender is requested "
+                "(Blender rendering is not implemented)."
+            )
+            parts = manifest.get("placeholders", [])
+            if parts:
+                print("Placeholder parts: " + ", ".join(parts))
+            print(
+                "Placeholder videos have PLACEHOLDER on the card and '_placeholder' in "
+                "the filename. See manifest.json for details.\n"
+            )
 
         print("Output files:")
         print(f"  YouTube:  {manifest['output']}")
