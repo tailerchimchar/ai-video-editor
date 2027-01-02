@@ -1,5 +1,6 @@
 """The optional weighted Valorant ranker. Synthetic rounds and fake Jev only."""
 
+import json
 import logging
 
 import pytest
@@ -303,3 +304,31 @@ def test_removed_intensity_weight_warns_and_is_ignored(caplog):
         w = ValorantRankWeights.model_validate({"intensity": 5})
     assert w == ValorantRankWeights()
     assert "intensity is no longer used" in caplog.text
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("source", ["env", "dict"])
+def test_settings_ignore_removed_intensity_and_keep_other_weights(
+    monkeypatch, tmp_path, caplog, enabled, source
+):
+    raw = {"intensity": 5, "knife": 10}
+    kwargs = {}
+    if source == "env":
+        monkeypatch.setenv("VALORANT_RANK_WEIGHTS", json.dumps(raw))
+    else:
+        kwargs["valorant_rank_weights"] = raw
+    monkeypatch.setenv("VALORANT_WEIGHTED_RANKER_ENABLED", str(enabled).lower())
+    with caplog.at_level(logging.WARNING):
+        loaded = Settings(
+            outplayed_media_dir=tmp_path, workspace_dir=tmp_path, _env_file=None, **kwargs
+        )
+    assert loaded.valorant_rank_weights == ValorantRankWeights(knife=10)
+    assert "intensity is no longer used" in caplog.text
+
+    unknown = json.dumps({"intensity": 5, "unknown": 1})
+    monkeypatch.setenv("VALORANT_RANK_WEIGHTS", unknown)
+    if enabled:
+        with pytest.raises(ValidationError):
+            _settings(tmp_path, True)
+    else:
+        assert _settings(tmp_path, False).valorant_rank_weights == ValorantRankWeights()

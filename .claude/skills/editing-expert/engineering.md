@@ -362,7 +362,7 @@ So a segment `{"style": {"preset": "tiktok", "color": "yellow"}}` renders as tik
 
 ### TikTok mode is a DATA TRANSFORMATION
 
-Not a separate code path. `explode_segments_to_words(segments, style_preset="tiktok")` at `edits.py:250-278` walks each segment, pulls per-word timings via `_segment_words_with_fallback()` (Whisper `words[]` when available, else even-split across the segment's span at `edits.py:219-247`), and emits ONE segment per word tagged with `style={"preset": style_preset}`.
+Not a separate code path. `explode_segments_to_words(segments, style_preset="tiktok")` at `edits.py:250-278` walks each segment, pulls per-word timings via `segment_words_with_fallback()` (Whisper `words[]` when available, else even-split across the segment's span at `edits.py:219-247`), and emits ONE segment per word tagged with `style={"preset": style_preset}`.
 
 The renderer treats these tagged word-segments exactly like any other segments — same `caption_filters` code path, no branching.
 
@@ -634,6 +634,6 @@ Stderr handling: ffmpeg writes a ~2KB banner FIRST and the real error message LA
 
 - **Applying an effect to more than one clip in a single mutator.** Every current mutator returns a `dirty` set of clip ids (usually just one). If you write a bulk mutator, be sure to mark ALL affected clip ids so `render_spec` re-encodes them. Missing a clip in the dirty set means the cached part serves stale content.
 
-- **Assuming word-level timings exist.** `_segment_words_with_fallback()` at `edits.py:219-247` even-splits when `seg.words` is missing. If you write new caption logic and rely on `seg.words[i].start`, guard against the empty case or route through `_segment_words_with_fallback` — pre-word-timestamps transcripts still exist in the DB.
+- **Assuming word-level timings exist.** `segment_words_with_fallback()` at `edits.py:219-247` even-splits when `seg.words` is missing. If you write new caption logic and rely on `seg.words[i].start`, guard against the empty case or route through `segment_words_with_fallback` — pre-word-timestamps transcripts still exist in the DB.
 
 - **Editing `caption_mode` directly on a persisted spec.** The current model is per-segment `style`. `caption_mode` is a LEGACY field kept alive by a migration branch at `compile.py:310-319`. Any new caption feature should tag segments with `style`, not toggle `caption_mode`. The `spec_tiktokify_clip()` mutator clears `caption_mode` explicitly (`compile.py:1204`) to keep the new model as the single source of truth going forward.

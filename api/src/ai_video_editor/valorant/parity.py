@@ -690,10 +690,38 @@ def funny_cut(
     if end - start > 35.0:
         # Keep the reactions; they take priority over extending to the round end.
         end = min(hard, max(padded, start + 35.0))
+
+    def down(x: float) -> float:
+        return math.floor(x * 100 + 1e-7) / 100
+
+    def up(x: float) -> float:
+        return math.ceil(x * 100 - 1e-7) / 100
+
+    # Round outward to keep the whole reaction, without crossing the bounds.
+    lower = max(0.0, min(starts[i], start))
+    start = max(lower, down(start))
+    end = min(up(end), hard)
+    if end - start > 35.0 + 1e-9:
+        # Move the start forward through any lead-in before the first reaction.
+        latest = max(start, down(a))
+        if latest < lower - 1e-9:
+            latest = start
+        start = max(start, min(latest, up(end - 35.0)))
+    if end - start > 35.0 + 1e-9:
+        # Trim the end padding, keeping the last reaction when it fits.
+        limit = start + 35.0
+        rounded = down(limit)
+        if rounded >= b - 1e-9:
+            end = rounded
+        elif b <= limit + 1e-9:
+            end = min(b, limit)
+        else:
+            # An exactly 35 s reaction can fall between hundredths at both ends.
+            start, end = a, min(b, a + 35.0)
     marks = [t for q in rs for t in _marks(q) if start <= t <= end]
     first = min(marks) if marks else start
     last = max(marks) if marks else end
-    return Cut(r, round(start, 2), round(end, 2), first, last)
+    return Cut(r, start, end, first, last)
 
 
 def _placed(s: dict, c: Cue, cuts: list[Cut]) -> dict | None:

@@ -1272,7 +1272,7 @@ def set_clip_captions(spec: dict, clip_idx: int, segments: list[dict]) -> tuple[
     Each segment is `{start_seconds, end_seconds, text}` plus optionally
     a `words` array. When the editor changes a segment's text, the old
     word boundaries no longer match — the renderer's
-    `_segment_words_with_fallback` will even-split the new text across
+    `segment_words_with_fallback` will even-split the new text across
     the segment duration, which is acceptable for v1.
 
     For segments whose text DIDN'T change, the caller can preserve the
