@@ -1,0 +1,65 @@
+{
+  "title": "What happens at a black hole's event horizon",
+  "channel_name": "Quantum Noodle",
+  "duration_target_s": 55,
+  "beats": [
+    {
+      "narration": "What actually happens when you cross a black hole's event horizon?",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "EventHorizonIntro"
+      }
+    },
+    {
+      "narration": "The event horizon isn't a physical surface. It's a mathematical boundary.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "BoundaryExplain"
+      }
+    },
+    {
+      "narration": "It's defined by the Schwarzschild radius, where escape velocity equals the speed of light.",
+      "equation": "r_s = \\frac{2GM}{c^2}",
+      "visual": {
+        "type": "manim",
+        "scene": "SchwarzschildEquation"
+      }
+    },
+    {
+      "narration": "G is Newton's gravitational constant. M is the black hole's mass. And c is the speed of light.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "VariableExplain"
+      }
+    },
+    {
+      "narration": "Cross this boundary, and nothing, not even light, can escape. You're falling toward the singularity.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "CrossingHorizon"
+      }
+    },
+    {
+      "narration": "But here's the strange part: you wouldn't feel anything special at the moment you cross.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "NoFeeling"
+      }
+    },
+    {
+      "narration": "To a faraway observer, you'd freeze at the horizon, redshifting into invisibility. But you'd keep falling.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "ObserverPerspective"
+      }
+    }
+  ],
+  "music_path": null,
+  "music_volume": 0.15
+}

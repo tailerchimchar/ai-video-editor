@@ -647,6 +647,18 @@ class Settings(BaseSettings):
     # upload that would push the total past it is refused.
     storage_max_total_gb: float = 100.0
 
+    # --- Explainer Shorts pipeline (explainer/, knowledge/quantum-noodle/) ---
+    # Scripted physics/ML explainer Shorts. Default off; set EXPLAINER_ENABLED=true.
+    # Uses Manim for equations, Blender (stub) for 3D, Piper for local TTS.
+    explainer_enabled: bool = False
+    # Piper TTS model (download from https://github.com/rhasspy/piper/releases).
+    # en_US-lessac-medium is a good balance of quality and CPU speed.
+    explainer_tts_model: str = "en_US-lessac-medium"
+    # Path to Piper model .onnx file (overrides model name lookup).
+    explainer_tts_model_path: Path | None = None
+    # Channel branding (configurable; the owner hasn't picked a name yet).
+    explainer_channel_name: str = "Quantum Noodle"
+
     @model_validator(mode="after")
     def _local_fonts(self):
         """A font path that does not exist here becomes this machine's equivalent."""

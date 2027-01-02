@@ -54,6 +54,7 @@ assets-push = "ai_video_editor.assets_sync:main_push"
 assets-pull = "ai_video_editor.assets_sync:main_pull"
 narration-transcribe = "ai_video_editor.narration.transcribe:main"
 machine-check = "ai_video_editor.machine_check:main"
+explainer-short = "ai_video_editor.explainer.cli:main"
 
 [dependency-groups]
 dev = [
