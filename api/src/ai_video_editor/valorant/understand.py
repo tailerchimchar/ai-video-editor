@@ -64,7 +64,9 @@ def keep_label_events(asset_id: str, key: str) -> None:
             return
         items = [
             {"type": e.type, "t_s": e.t_s, "data": "" if e.n is None else str(e.n)}
-            for e in parse_events(block["items"])
+            for e in parse_events(
+                block["items"], include_defeat=settings.valorant_final_score_fix_enabled
+            )
         ]
         path = events_path(asset_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,7 +155,12 @@ def understand_game(
         if not force:
             return frozen
     doc = find_events(asset_id, video_path, events_file)
-    events = parse_events(_block(doc)["items"])
+    events = parse_events(
+        _block(doc)["items"], include_defeat=settings.valorant_final_score_fix_enabled
+    )
+    # Preserve the existing round construction and other uses of recorded events.
+    defeat = next((e.t_s for e in events if e.type == "defeat"), None)
+    events = [e for e in events if e.type != "defeat"]
     if not events:
         raise StoryboardError("the events file holds no usable events")
     raw_notes = doc.get("rounds")
@@ -195,6 +202,7 @@ def understand_game(
         won=any(e.type == "victory" for e in events),
         events=events,
         rounds=rounds,
+        strip_defeat_s=defeat,
         **extra,
     )
     save_storyboard(board)

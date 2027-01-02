@@ -108,11 +108,19 @@ def draws_strip(short: ValorantShort) -> bool:
     return short.board is not None and short.strip
 
 
-def scoreboard_cut(short: ValorantShort) -> float:
+def scoreboard_cut(short: ValorantShort, segment: tuple[float, float] | None = None) -> float:
     """Fraction of the source height to drop from the top so the game's own
     scoreboard is not shown under the strip. 0 when no strip is drawn."""
     if not draws_strip(short):
         return 0.0
+    if segment is not None and short.board is not None:
+        from ..config import settings
+        from . import overlays
+
+        if settings.valorant_final_score_fix_enabled and not overlays.strip_has_score(
+            short.board, *segment
+        ):
+            return 0.0
     r = _regions().get("scoreboard")
     return round(r.y + r.h, 4) if r else 0.0
 
@@ -130,11 +138,17 @@ def add_overlays(graph: str, short: ValorantShort, start: float, end: float, out
     if draws_strip(short):
         from ..config import settings
 
+        fix = settings.valorant_final_score_fix_enabled
         doc = overlays.strip_ass(
-            short.board, start, end, font=font, live_kda=settings.valorant_live_kda_enabled
+            short.board,
+            start,
+            end,
+            font=font,
+            live_kda=settings.valorant_live_kda_enabled,
+            final_score_fix=fix,
         )
         strip_vf = _sidecar(out_path, ".score.ass", doc, folder)
-        if overlays.needs_live_score(short.board, start, end):
+        if not fix and overlays.needs_live_score(short.board, start, end):
             regions = _regions()
             r = regions.get("round_score") or regions["scoreboard"]
             live = HudStrip(r.x, r.y, r.w, r.h)

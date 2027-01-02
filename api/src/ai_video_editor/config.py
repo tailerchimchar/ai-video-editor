@@ -581,6 +581,8 @@ class Settings(BaseSettings):
     valorant_comms_safe_audio_enabled: bool = False
     # Between OCR reads the strip's K/D/A ticks with the recorder's events.
     valorant_live_kda_enabled: bool = False
+    # Final segment shows the match's final score; unknown scores hide the strip.
+    valorant_final_score_fix_enabled: bool = False
     # SFX one-shots, ducked under the mic, in the comms-safe Valorant mix.
     valorant_sfx_enabled: bool = False
     # One command: register, transcribe, and render montage, story and funny Shorts.

@@ -106,6 +106,7 @@ def _pinned_settings(monkeypatch):
         "valorant_montage_critic_enabled",
         "valorant_weighted_ranker_enabled",
         "valorant_live_kda_enabled",
+        "valorant_final_score_fix_enabled",
         "valorant_sfx_enabled",
         "shorts_callout_polish_enabled",
         "valorant_parity_enabled",

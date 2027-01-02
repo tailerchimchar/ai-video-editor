@@ -58,12 +58,15 @@ KNIFE_MATCH_S = 1.5
 EVENT_LAG_S = 2.0  # the recorder logs an event a little after the HUD shows it
 
 
-def parse_events(items: Iterable[dict]) -> list[Event]:
+def parse_events(items: Iterable[dict], *, include_defeat: bool = False) -> list[Event]:
     """`{type, t_s, data}` label items -> events. Unknown types and any `data`
     that is not a plain counter are dropped, so no text survives."""
     out: list[Event] = []
     for item in items or ():
-        if not isinstance(item, dict) or item.get("type") not in EVENT_TYPES:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind not in EVENT_TYPES and not (include_defeat and kind == "defeat"):
             continue
         try:
             t = float(item["t_s"])

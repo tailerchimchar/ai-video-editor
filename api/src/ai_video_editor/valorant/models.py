@@ -156,6 +156,8 @@ class Storyboard(_Model):
     ocr: bool = False  # score and K/D/A come from the HUD only
     final_score: ScoreRead | None = None
     kda_reads: list[KdaRead] = Field(default_factory=list)
+    # Kept separate so enabling the fix during analysis cannot change legacy rendering.
+    strip_defeat_s: float | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def round_at(self, t: float) -> Round | None:
         return next((r for r in self.rounds if r.start_s <= t <= r.end_s), None)
