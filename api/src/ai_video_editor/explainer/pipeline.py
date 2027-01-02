@@ -9,23 +9,27 @@ Orchestrates the full workflow:
 
 Reuses the shared engine (compile, captions, loudness) so the explainer
 pipeline benefits from existing battle-tested code.
+
+Known gaps (acceptable for flagged-off first cut):
+- No Supabase publish or ledger entry ("every stage travels")
+- No MCP tool registration
+- No machine-check entry
+- api/CLAUDE.md and root CLAUDE.md not updated
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Protocol
 
 from ..config import settings
 from ..story.render import _run_ffmpeg
-from .blender_render import render_blender_scene
-from .manim_render import render_manim_scene
-from .models import Beat, ExplainerScript, VisualType
-from .tts import TTSResult, synthesize_beat
 
 _log = logging.getLogger(__name__)
 
@@ -40,6 +44,111 @@ class ExplainerError(RuntimeError):
 
 class ExplainerDisabledError(ExplainerError):
     """The explainer pipeline is disabled."""
+
+
+# ---------------------------------------------------------------------------
+# Renderer Protocol and Registry (I7)
+# ---------------------------------------------------------------------------
+
+
+class VisualRenderer(Protocol):
+    """Protocol for visual renderers (Manim, Blender, image)."""
+
+    def render(
+        self,
+        scene_name: str,
+        output_dir: Path,
+        duration_s: float,
+        *,
+        equation: str | None = None,
+        scene_file: Path | None = None,
+        sim_data: Path | None = None,
+        allow_placeholder: bool = False,
+    ) -> tuple[Path, bool]:
+        """Render a visual to video.
+
+        Returns (video_path, is_placeholder).
+        """
+        ...
+
+
+_RENDERERS: dict[str, VisualRenderer] = {}
+
+
+def register_renderer(visual_type: str):
+    """Decorator to register a renderer for a visual type."""
+
+    def decorator(cls):
+        _RENDERERS[visual_type] = cls()
+        return cls
+
+    return decorator
+
+
+def get_renderer(visual_type: str) -> VisualRenderer:
+    """Get the renderer for a visual type."""
+    if visual_type not in _RENDERERS:
+        raise ExplainerError(f"No renderer registered for {visual_type}")
+    return _RENDERERS[visual_type]
+
+
+# ---------------------------------------------------------------------------
+# Path escaping for Windows compatibility (C1)
+# ---------------------------------------------------------------------------
+
+
+def _escape_ass_path(path: str) -> str:
+    """Escape a path for use in ffmpeg's ass= filter.
+
+    On Windows, paths like C:\\Users\\... need escaping:
+    - Backslashes become forward slashes
+    - Colons are escaped as \\:
+    """
+    return path.replace("\\", "/").replace(":", r"\:")
+
+
+def _ass_filter(ass_path: Path, fonts_dir: Path | None = None) -> str:
+    """Build the ass= filter string with proper escaping."""
+    escaped = _escape_ass_path(str(ass_path))
+    if fonts_dir:
+        fonts_escaped = _escape_ass_path(str(fonts_dir))
+        return f"ass='{escaped}':fontsdir='{fonts_escaped}'"
+    return f"ass='{escaped}'"
+
+
+# ---------------------------------------------------------------------------
+# Output directory slugification (C4)
+# ---------------------------------------------------------------------------
+
+
+def _slugify(text: str) -> str:
+    """Convert text to a safe directory name slug.
+
+    Only allows [a-z0-9_-], which is safe on all platforms.
+    """
+    # Lowercase and replace spaces/special chars
+    slug = text.lower()
+    slug = re.sub(r"['\"`?:/<>|*\\]", "", slug)  # Remove problematic chars
+    slug = re.sub(r"[\s_]+", "_", slug)  # Spaces to underscores
+    slug = re.sub(r"[^a-z0-9_-]", "", slug)  # Remove anything else
+    slug = re.sub(r"_+", "_", slug)  # Collapse multiple underscores
+    slug = slug.strip("_-")
+    return slug[:50] or "untitled"
+
+
+# ---------------------------------------------------------------------------
+# Shared encoding and helpers
+# ---------------------------------------------------------------------------
+
+
+def _ffmpeg_path() -> str:
+    """Get configured ffmpeg path (I8)."""
+    return str(settings.ffmpeg_path) if settings.ffmpeg_path else "ffmpeg"
+
+
+def _ffprobe_path() -> str:
+    """Get configured ffprobe path (I8)."""
+    return str(settings.ffprobe_path) if settings.ffprobe_path else "ffprobe"
 
 
 def _encode_opts() -> list[str]:
@@ -63,6 +172,44 @@ def _encode_opts() -> list[str]:
     ]
 
 
+def _create_placeholder_video(output_path: Path, duration_s: float, text: str) -> Path:
+    """Create a placeholder video with text overlay.
+
+    Shared implementation for all renderers (I7 - dedupe).
+    """
+    safe_text = text.replace("'", "")[:50]
+    vf = f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
+    vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
+    cmd = [
+        _ffmpeg_path(),
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=0x1a1a2e:s={WIDTH}x{HEIGHT}:d={duration_s}:r={FPS}",
+        "-vf",
+        vf,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(output_path),
+    ]
+    r = subprocess.run(cmd, capture_output=True, timeout=60)
+    if r.returncode != 0:
+        raise ExplainerError(f"ffmpeg placeholder failed: {r.stderr.decode()[:200]}")
+
+    # Mark as placeholder in filename
+    placeholder_path = output_path.with_name(f"{output_path.stem}_placeholder.mp4")
+    output_path.rename(placeholder_path)
+    return placeholder_path
+
+
+# ---------------------------------------------------------------------------
+# Audio/video processing
+# ---------------------------------------------------------------------------
+
+
 def _merge_audio_video(
     video_path: Path,
     audio_path: Path,
@@ -72,7 +219,7 @@ def _merge_audio_video(
 ) -> None:
     """Merge audio track onto video, adjusting video duration if needed."""
     cmd = [
-        "ffmpeg",
+        _ffmpeg_path(),
         "-y",
         "-i",
         str(video_path),
@@ -92,6 +239,47 @@ def _merge_audio_video(
         raise ExplainerError(f"Audio-video merge failed: {err}")
 
 
+def _normalize_beat(
+    video_path: Path,
+    audio_path: Path,
+    output_path: Path,
+    target_duration: float,
+) -> None:
+    """Normalize a beat to exact duration with padding (I2).
+
+    Pads video and audio to match target duration, ensuring consistent
+    timing for caption offsets.
+    """
+    # Pad video to target duration, pad audio to match
+    vf = f"tpad=stop_mode=clone:stop_duration={target_duration}"
+    af = f"apad=whole_dur={target_duration}"
+
+    cmd = [
+        _ffmpeg_path(),
+        "-y",
+        "-i",
+        str(video_path),
+        "-i",
+        str(audio_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-t",
+        str(target_duration),
+        "-vf",
+        f"fps={FPS},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,{vf}",
+        "-af",
+        af,
+        *_encode_opts(),
+        str(output_path),
+    ]
+
+    ok, err = _run_ffmpeg(cmd, timeout=120)
+    if not ok:
+        raise ExplainerError(f"Beat normalization failed: {err}")
+
+
 def _create_caption_ass(
     words: list[dict],
     duration_s: float,
@@ -99,14 +287,25 @@ def _create_caption_ass(
 ) -> None:
     """Create ASS caption file for word-timed captions.
 
-    Uses the existing caption_ass module for consistent styling with
-    the gaming Shorts.
+    Uses explicit SafeBand for explainer content (I9), not League HUD.
+    Captions are centered vertically per prototype learnings.
     """
-    from ..caption_ass import CaptionLook, build_caption_ass
+    from ..caption_ass import CaptionLook, SafeBand, build_caption_ass
 
     look = CaptionLook(
-        size=72,  # slightly smaller for vertical
+        size=72,
         margin_x=60,
+    )
+
+    # Explicit safe band for explainer (not League HUD)
+    # For 1920-high frame: middle area around y=960 (center)
+    # Keep key visuals out of bottom ~15% (platform UI) and top ~20% (title area)
+    # Captions sit in the middle band: roughly y=750 to y=1150 (scaled to ref 1280)
+    # Reference height is 1280, so scale: 750*1280/1920=500, 1150*1280/1920=767
+    ref_scale = 1280 / HEIGHT
+    band = SafeBand(
+        top=round(750 * ref_scale),  # ~500 at ref height
+        bottom=round(1150 * ref_scale),  # ~767 at ref height
     )
 
     # Convert to the format expected by build_caption_ass
@@ -118,6 +317,7 @@ def _create_caption_ass(
         play_w=WIDTH,
         play_h=HEIGHT,
         look=look,
+        band=band,
     )
     output_path.write_text(ass_content, encoding="utf-8")
 
@@ -127,14 +327,16 @@ def _burn_captions(
     ass_path: Path,
     output_path: Path,
 ) -> None:
-    """Burn ASS captions into video."""
+    """Burn ASS captions into video with Windows-safe path escaping (C1)."""
+    # Use proper escaping for Windows paths
+    filter_str = _ass_filter(ass_path)
     cmd = [
-        "ffmpeg",
+        _ffmpeg_path(),
         "-y",
         "-i",
         str(video_path),
         "-vf",
-        f"ass={ass_path}",
+        filter_str,
         *_encode_opts(),
         str(output_path),
     ]
@@ -158,7 +360,7 @@ def _add_title_banner(
     ass_content = build_title_ass(
         spec,
         duration=duration_s,
-        bottom=200,  # below title area
+        bottom=200,
         play_w=WIDTH,
         play_h=HEIGHT,
         look=look,
@@ -198,15 +400,13 @@ def _concat_clips(parts: list[Path], output_path: Path) -> None:
 
 
 def _loudnorm_with_compression(input_path: str, output_path: str) -> list[str]:
-    """Build loudnorm command with light compression before loudnorm.
+    """Build loudnorm command with light compression.
 
     Applies light compression to reach about -14 LUFS with a -1 dBTP peak,
     which sounds better for voice-over content on mobile platforms.
     """
-    # Light compression: 3:1 ratio, -18 dB threshold, 10ms attack, 100ms release
-    # Then EBU R128 loudnorm to -14 LUFS with -1 dBTP true peak
     return [
-        "ffmpeg",
+        _ffmpeg_path(),
         "-y",
         "-i",
         input_path,
@@ -218,108 +418,85 @@ def _loudnorm_with_compression(input_path: str, output_path: str) -> list[str]:
     ]
 
 
+# ---------------------------------------------------------------------------
+# Beat rendering
+# ---------------------------------------------------------------------------
+
+
 def render_beat(
-    beat: Beat,
+    beat,  # Beat model
     beat_index: int,
-    audio_result: TTSResult,
+    audio_result,  # TTSResult
     work_dir: Path,
     scenes_dir: Path | None = None,
     *,
     allow_placeholder: bool = False,
-) -> tuple[Path, bool]:
+) -> tuple[Path, bool, float]:
     """Render one beat: visual + audio merged.
 
-    Returns (video_path, is_placeholder).
+    Returns (video_path, is_placeholder, actual_duration).
     """
+
     beat_dir = work_dir / f"beat_{beat_index:02d}"
     beat_dir.mkdir(parents=True, exist_ok=True)
 
+    # Use audio duration as the beat duration (I2 - time visuals to narration)
     duration_s = audio_result.duration_s
     if beat.duration_override_s:
-        duration_s = beat.duration_override_s
+        duration_s = max(duration_s, beat.duration_override_s)
 
     is_placeholder = audio_result.is_placeholder
     video_path: Path
 
-    # Render visual based on type
+    # Use renderer registry (I7)
     visual = beat.visual
-    if visual.type == VisualType.MANIM:
-        scene_file = None
-        if scenes_dir and visual.scene:
-            candidate = scenes_dir / f"{visual.scene}.py"
-            if candidate.exists():
-                scene_file = candidate
+    renderer = get_renderer(visual.type.value)
 
-        sim_data = Path(visual.data) if visual.data else None
+    scene_file = None
+    if scenes_dir and visual.scene:
+        candidate = scenes_dir / f"{visual.scene}.py"
+        if candidate.exists():
+            scene_file = candidate
 
-        video_path = render_manim_scene(
-            visual.scene or f"Beat{beat_index}",
-            beat_dir,
-            duration_s,
-            equation=beat.equation,
-            scene_file=scene_file,
-            sim_data=sim_data,
-            allow_placeholder=allow_placeholder,
-        )
-        if "_placeholder" in video_path.name:
-            is_placeholder = True
+    sim_data = None
+    if visual.data:
+        # Resolve relative paths against scenes_dir or work_dir
+        data_path = Path(visual.data)
+        if not data_path.is_absolute():
+            if scenes_dir and (scenes_dir / visual.data).exists():
+                sim_data = scenes_dir / visual.data
+            elif (work_dir / visual.data).exists():
+                sim_data = work_dir / visual.data
+        elif data_path.exists():
+            sim_data = data_path
 
-    elif visual.type == VisualType.BLENDER:
-        script_file = None
-        if scenes_dir and visual.scene:
-            candidate = scenes_dir / f"{visual.scene}.py"
-            if candidate.exists():
-                script_file = candidate
+    video_path, render_placeholder = renderer.render(
+        visual.scene or f"Beat{beat_index}",
+        beat_dir,
+        duration_s,
+        equation=beat.equation,
+        scene_file=scene_file,
+        sim_data=sim_data,
+        allow_placeholder=allow_placeholder,
+    )
 
-        sim_data = Path(visual.data) if visual.data else None
+    if render_placeholder:
+        is_placeholder = True
 
-        video_path = render_blender_scene(
-            visual.scene or f"Beat{beat_index}",
-            beat_dir,
-            duration_s,
-            script_file=script_file,
-            sim_data=sim_data,
-            allow_placeholder=allow_placeholder,
-        )
-        if "_placeholder" in video_path.name:
-            is_placeholder = True
-
-    elif visual.type == VisualType.IMAGE:
-        # Create video from static image
-        image_path = visual.image
-        if not image_path or not Path(image_path).exists():
-            raise ExplainerError(f"Image not found: {image_path}")
-
-        video_path = beat_dir / "image_clip.mp4"
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            str(image_path),
-            "-t",
-            str(duration_s),
-            "-vf",
-            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2",
-            *_encode_opts(),
-            str(video_path),
-        ]
-        ok, err = _run_ffmpeg(cmd, timeout=60)
-        if not ok:
-            raise ExplainerError(f"Image-to-video failed: {err}")
-    else:
-        raise ExplainerError(f"Unknown visual type: {visual.type}")
-
-    # Merge audio onto video
+    # Normalize beat to exact duration (I2)
     merged_path = beat_dir / "merged.mp4"
-    _merge_audio_video(video_path, audio_result.audio_path, merged_path)
+    _normalize_beat(video_path, audio_result.audio_path, merged_path, duration_s)
 
-    return merged_path, is_placeholder
+    return merged_path, is_placeholder, duration_s
+
+
+# ---------------------------------------------------------------------------
+# Main pipeline
+# ---------------------------------------------------------------------------
 
 
 def render_explainer(
-    script: ExplainerScript,
+    script,  # ExplainerScript
     output_dir: Path,
     *,
     scenes_dir: Path | None = None,
@@ -346,6 +523,8 @@ def render_explainer(
         ExplainerDisabledError: When explainer_enabled is False.
         ExplainerError: When rendering fails.
     """
+    from .tts import synthesize_beat
+
     # Check if explainer pipeline is enabled
     if not settings.explainer_enabled:
         raise ExplainerDisabledError(
@@ -362,13 +541,14 @@ def render_explainer(
 
     _log.info("Rendering explainer: %s (%d beats)", script.title, len(script.beats))
 
-    # Track whether any component used a placeholder
+    # Track placeholders
     has_placeholder = False
+    placeholders: list[str] = []  # Track what used placeholders (I1)
 
     # Step 1: Synthesize all narration
     _log.info("Step 1: Synthesizing narration...")
     tts_dir = work_dir / "tts"
-    beat_audio: list[TTSResult] = []
+    beat_audio: list = []
     all_words: list[dict] = []
     time_offset = 0.0
 
@@ -387,6 +567,7 @@ def render_explainer(
         beat_audio.append(result)
         if result.is_placeholder:
             has_placeholder = True
+            placeholders.append(f"beat_{i}_tts")
 
         # Accumulate words with global timing
         for w in result.words:
@@ -405,14 +586,37 @@ def render_explainer(
     # Step 2: Render each beat's visual
     _log.info("Step 2: Rendering visuals...")
     beat_clips: list[Path] = []
+    beat_durations: list[float] = []
+
     for i, (beat, audio) in enumerate(zip(script.beats, beat_audio, strict=True)):
         _log.info("  Rendering beat %d/%d: %s", i + 1, len(script.beats), beat.visual.type)
-        clip_path, is_placeholder = render_beat(
+        clip_path, is_placeholder, actual_duration = render_beat(
             beat, i, audio, work_dir, scenes_dir, allow_placeholder=allow_placeholder
         )
         beat_clips.append(clip_path)
+        beat_durations.append(actual_duration)
         if is_placeholder:
             has_placeholder = True
+            placeholders.append(f"beat_{i}_visual")
+
+    # Recalculate total duration from actual beat durations (I2)
+    total_duration = sum(beat_durations)
+
+    # Recalculate word timings with actual beat durations (I2)
+    all_words = []
+    time_offset = 0.0
+    for audio, actual_dur in zip(beat_audio, beat_durations, strict=True):
+        # Scale word timings to actual beat duration
+        scale = actual_dur / audio.duration_s if audio.duration_s > 0 else 1.0
+        for w in audio.words:
+            all_words.append(
+                {
+                    "word": w.word,
+                    "start_s": w.start_s * scale + time_offset,
+                    "end_s": w.end_s * scale + time_offset,
+                }
+            )
+        time_offset += actual_dur
 
     # Step 3: Concatenate all beats
     _log.info("Step 3: Concatenating beats...")
@@ -420,6 +624,7 @@ def render_explainer(
     _concat_clips(beat_clips, concat_path)
 
     # Step 4: Add captions
+    current_path = concat_path
     if with_captions and all_words:
         _log.info("Step 4: Adding captions...")
         ass_path = work_dir / "captions.ass"
@@ -427,8 +632,6 @@ def render_explainer(
         captioned_path = work_dir / "captioned.mp4"
         _burn_captions(concat_path, ass_path, captioned_path)
         current_path = captioned_path
-    else:
-        current_path = concat_path
 
     # Step 5: Add title banner
     if with_title:
@@ -438,16 +641,21 @@ def render_explainer(
         current_path = titled_path
 
     # Step 6: Mix background music (YouTube version)
-    music_free_path = current_path  # save pre-music version for TikTok
-    if with_music and script.music_path and Path(script.music_path).exists():
-        _log.info("Step 6: Mixing music...")
-        with_music_path = work_dir / "with_music.mp4"
-        _mix_music(current_path, Path(script.music_path), with_music_path, script.music_volume)
-        current_path = with_music_path
+    music_free_path = current_path
+    has_music = False
+    if with_music and script.music_path:
+        music_p = Path(script.music_path)
+        if music_p.exists():
+            _log.info("Step 6: Mixing music...")
+            with_music_path = work_dir / "with_music.mp4"
+            _mix_music(current_path, music_p, with_music_path, script.music_volume)
+            current_path = with_music_path
+            has_music = True
+        else:
+            _log.warning("Music file not found: %s", script.music_path)
 
-    # Step 7: Loudness normalization (with light compression for voice clarity)
+    # Step 7: Loudness normalization
     _log.info("Step 7: Normalizing loudness...")
-    # Mark placeholder in filename if any component used placeholder
     final_stem = "final_placeholder" if has_placeholder else "final"
     final_path = output_dir / f"{final_stem}.mp4"
     loudnorm_result = subprocess.run(
@@ -482,11 +690,70 @@ def render_explainer(
         "rendered_at": datetime.now(timezone.utc).isoformat(),
         "has_captions": with_captions,
         "has_title": with_title,
-        "has_music": with_music and script.music_path is not None,
+        "has_music": has_music,
         "is_placeholder": has_placeholder,
+        "placeholders": placeholders,  # (I1) List what used placeholders
     }
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     _log.info("Done! Output: %s%s", final_path, " (placeholder)" if has_placeholder else "")
     return manifest
+
+
+# ---------------------------------------------------------------------------
+# Register built-in renderers (done at import time)
+# ---------------------------------------------------------------------------
+
+
+def _init_renderers():
+    """Initialize the renderer registry with built-in renderers."""
+    # Import renderers to trigger registration
+    from . import blender_render, manim_render  # noqa: F401
+    from .models import VisualType
+
+    # Register image renderer inline (simple)
+    @register_renderer(VisualType.IMAGE.value)
+    class ImageRenderer:
+        def render(
+            self,
+            scene_name: str,
+            output_dir: Path,
+            duration_s: float,
+            *,
+            equation: str | None = None,
+            scene_file: Path | None = None,
+            sim_data: Path | None = None,
+            allow_placeholder: bool = False,
+            image_path: str | None = None,
+        ) -> tuple[Path, bool]:
+            if not image_path or not Path(image_path).exists():
+                if allow_placeholder:
+                    return _create_placeholder_video(
+                        output_dir / f"{scene_name}.mp4", duration_s, "Missing image"
+                    ), True
+                raise ExplainerError(f"Image not found: {image_path}")
+
+            video_path = output_dir / "image_clip.mp4"
+            cmd = [
+                _ffmpeg_path(),
+                "-y",
+                "-loop",
+                "1",
+                "-i",
+                str(image_path),
+                "-t",
+                str(duration_s),
+                "-vf",
+                f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+                f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2",
+                *_encode_opts(),
+                str(video_path),
+            ]
+            ok, err = _run_ffmpeg(cmd, timeout=60)
+            if not ok:
+                raise ExplainerError(f"Image-to-video failed: {err}")
+            return video_path, False
+
+
+_init_renderers()

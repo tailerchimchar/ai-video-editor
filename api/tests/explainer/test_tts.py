@@ -1,14 +1,15 @@
-"""Tests for TTS integration (stub mode, no Kokoro/Piper required)."""
+"""Tests for TTS integration (fully offline, no real subprocess calls)."""
 
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from ai_video_editor.explainer.tts import (
     MissingToolError,
     _estimate_word_timings,
+    _get_audio_duration,
     synthesize_beat,
     synthesize_narration,
 )
@@ -40,15 +41,38 @@ class TestEstimateWordTimings:
         assert timings[2].end_s == 3.0
 
 
+class TestGetAudioDuration:
+    def test_parses_ffprobe_output(self):
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="5.123\n", stderr="")
+            duration = _get_audio_duration(Path("/fake/path.wav"))
+            assert duration == pytest.approx(5.123)
+
+    def test_raises_on_ffprobe_failure(self):
+        from ai_video_editor.explainer.tts import TTSError
+
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="error")
+            with pytest.raises(TTSError):
+                _get_audio_duration(Path("/fake/path.wav"))
+
+
 class TestSynthesizeBeat:
-    def test_stub_mode_creates_files(self):
+    def test_placeholder_when_no_tts_available(self):
         """Without TTS installed, should create placeholder audio when allowed."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            # Mock both Kokoro and Piper as unavailable
             with (
-                patch("ai_video_editor.explainer.tts._kokoro_available", return_value=False),
-                patch("ai_video_editor.explainer.tts._piper_available", return_value=False),
+                patch(
+                    "ai_video_editor.explainer.tts._kokoro_available",
+                    return_value=False,
+                ),
+                patch(
+                    "ai_video_editor.explainer.tts._piper_available",
+                    return_value=False,
+                ),
+                patch("subprocess.run") as mock_run,
             ):
+                mock_run.return_value = MagicMock(returncode=0)
                 result = synthesize_beat(
                     "Hello world test",
                     Path(tmpdir),
@@ -81,9 +105,17 @@ class TestSynthesizeBeat:
         """Word timings should cover the full duration."""
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
-                patch("ai_video_editor.explainer.tts._kokoro_available", return_value=False),
-                patch("ai_video_editor.explainer.tts._piper_available", return_value=False),
+                patch(
+                    "ai_video_editor.explainer.tts._kokoro_available",
+                    return_value=False,
+                ),
+                patch(
+                    "ai_video_editor.explainer.tts._piper_available",
+                    return_value=False,
+                ),
+                patch("subprocess.run") as mock_run,
             ):
+                mock_run.return_value = MagicMock(returncode=0)
                 result = synthesize_beat(
                     "One two three four",
                     Path(tmpdir),
@@ -95,10 +127,39 @@ class TestSynthesizeBeat:
                 assert result.words[0].start_s == 0.0
                 assert result.words[-1].end_s == pytest.approx(result.duration_s, rel=0.1)
 
+    def test_placeholder_ffmpeg_command(self):
+        """Verify the ffmpeg command for placeholder audio."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with (
+                patch(
+                    "ai_video_editor.explainer.tts._kokoro_available",
+                    return_value=False,
+                ),
+                patch(
+                    "ai_video_editor.explainer.tts._piper_available",
+                    return_value=False,
+                ),
+                patch("subprocess.run") as mock_run,
+            ):
+                mock_run.return_value = MagicMock(returncode=0)
+                synthesize_beat(
+                    "Test text",
+                    Path(tmpdir),
+                    0,
+                    allow_placeholder=True,
+                )
+
+            # Check ffmpeg was called with correct args
+            mock_run.assert_called_once()
+            cmd = mock_run.call_args[0][0]
+            assert "ffmpeg" in cmd[0] or cmd[0] == "ffmpeg"
+            assert "-f" in cmd
+            assert "lavfi" in cmd
+
 
 class TestSynthesizeNarration:
     def test_multiple_beats(self):
-        """Should synthesize all beats and accumulate timings."""
+        """Should synthesize all beats."""
         texts = [
             "First sentence here.",
             "Second sentence follows.",
@@ -107,9 +168,17 @@ class TestSynthesizeNarration:
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch("ai_video_editor.explainer.tts._kokoro_available", return_value=False),
-            patch("ai_video_editor.explainer.tts._piper_available", return_value=False),
+            patch(
+                "ai_video_editor.explainer.tts._kokoro_available",
+                return_value=False,
+            ),
+            patch(
+                "ai_video_editor.explainer.tts._piper_available",
+                return_value=False,
+            ),
+            patch("subprocess.run") as mock_run,
         ):
+            mock_run.return_value = MagicMock(returncode=0)
             results = synthesize_narration(texts, Path(tmpdir), allow_placeholder=True)
 
         assert len(results) == 3

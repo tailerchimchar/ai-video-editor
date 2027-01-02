@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 from pathlib import Path
 from textwrap import dedent
+
+from ..config import settings
 
 _log = logging.getLogger(__name__)
 
@@ -34,6 +37,9 @@ QUALITY_MAP = {
     "production": "-qp",  # 1440p
 }
 
+# Valid scene name pattern (I4 - validate to prevent code injection)
+SCENE_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 
 class ManimError(RuntimeError):
     """Manim rendering failed."""
@@ -41,6 +47,24 @@ class ManimError(RuntimeError):
 
 class MissingToolError(ManimError):
     """Manim is not installed."""
+
+
+def _validate_scene_name(name: str) -> str:
+    """Validate scene name is a valid Python identifier (I4).
+
+    Raises ManimError if invalid.
+    """
+    if not SCENE_NAME_PATTERN.match(name):
+        raise ManimError(
+            f"Invalid scene name {name!r}: must be a valid Python identifier "
+            "(letters, numbers, underscores, starting with letter or underscore)"
+        )
+    return name
+
+
+def _ffmpeg_path() -> str:
+    """Get configured ffmpeg path."""
+    return str(settings.ffmpeg_path) if settings.ffmpeg_path else "ffmpeg"
 
 
 def _manim_available() -> bool:
@@ -67,11 +91,11 @@ def _create_placeholder_video(
             "EXPLAINER_ALLOW_PLACEHOLDER=true to use placeholder videos."
         )
 
-    safe_text = text.replace("'", "'\\''")[:50]  # escape and truncate
+    safe_text = text.replace("'", "")[:50]
     vf = f"drawtext=text='{safe_text}':fontsize=48:fontcolor=white"
     vf += ":x=(w-text_w)/2:y=(h-text_h)/2"
     cmd = [
-        "ffmpeg",
+        _ffmpeg_path(),
         "-y",
         "-f",
         "lavfi",
@@ -95,17 +119,15 @@ def _create_placeholder_video(
     return placeholder_path
 
 
-def _generate_equation_scene(equation: str, scene_name: str) -> str:
+def _generate_equation_scene(equation: str, scene_name: str, duration_s: float) -> str:
     """Generate a Manim scene file that displays an equation.
 
-    Returns the Python source code for a scene that:
-    1. Fades in the equation
-    2. Holds for a moment
-    3. Fades out
+    Uses repr() for the equation string to avoid escaping issues (C3).
+    The scene times itself to the narration duration (I2).
     """
-    # Escape backslashes for Python string
-    escaped_eq = equation.replace("\\", "\\\\")
-    return dedent(f'''
+    _validate_scene_name(scene_name)
+    # Use repr() for safe string embedding (C3 - no double escaping)
+    return dedent(f"""
         from manim import *
 
         class {scene_name}(Scene):
@@ -114,22 +136,28 @@ def _generate_equation_scene(equation: str, scene_name: str) -> str:
                 self.camera.frame_width = 9
                 self.camera.frame_height = 16
 
-                eq = MathTex(r"{escaped_eq}")
+                eq = MathTex({equation!r})
                 eq.scale(1.5)
                 eq.set_color(WHITE)
 
-                self.play(FadeIn(eq), run_time=0.5)
-                self.wait(2)
-                self.play(FadeOut(eq), run_time=0.5)
-    ''').strip()
+                duration = {duration_s}
+                fade_time = min(0.5, duration * 0.1)
+                hold_time = duration - 2 * fade_time
+
+                self.play(FadeIn(eq), run_time=fade_time)
+                self.wait(hold_time)
+                self.play(FadeOut(eq), run_time=fade_time)
+    """).strip()
 
 
-def _generate_sim_scene(data_path: str, scene_name: str) -> str:
+def _generate_sim_scene(data_path: Path, scene_name: str, duration_s: float) -> str:
     """Generate a Manim scene that animates simulation data.
 
-    The scene reads trajectory data from JSON and animates body positions.
+    Uses environment variable for data path to avoid escaping issues (I4).
     """
-    return dedent(f'''
+    _validate_scene_name(scene_name)
+    # Use environment variable for path to avoid escaping issues (I4)
+    return dedent(f"""
         from manim import *
         import json
         import os
@@ -139,20 +167,25 @@ def _generate_sim_scene(data_path: str, scene_name: str) -> str:
                 self.camera.frame_width = 9
                 self.camera.frame_height = 16
 
-                data_path = os.environ.get("EXPLAINER_SIM_DATA", "{data_path}")
+                data_path = os.environ.get("EXPLAINER_SIM_DATA")
+                if not data_path:
+                    self.add(Text("No simulation data", font_size=36))
+                    self.wait({duration_s})
+                    return
+
                 try:
                     with open(data_path) as f:
                         data = json.load(f)
                 except FileNotFoundError:
                     self.add(Text("Simulation data not found", font_size=36))
-                    self.wait(3)
+                    self.wait({duration_s})
                     return
 
                 bodies = {{b["id"]: b for b in data.get("bodies", [])}}
                 frames = data.get("frames", [])
                 if not frames:
                     self.add(Text("No simulation frames", font_size=36))
-                    self.wait(3)
+                    self.wait({duration_s})
                     return
 
                 # Create dots for each body
@@ -162,8 +195,13 @@ def _generate_sim_scene(data_path: str, scene_name: str) -> str:
                     dots[bid] = Dot(color=color, radius=0.1)
                     self.add(dots[bid])
 
+                # Frame duration from meta or calculate
+                meta_dt = data.get("meta", {{}}).get("frame_dt", 0.033)  # ~30fps default
+                target_duration = {duration_s}
+                actual_frames = len(frames)
+                frame_time = target_duration / actual_frames if actual_frames else meta_dt
+
                 # Animate through frames
-                dt = data.get("meta", {{}}).get("dt", 0.01)
                 for frame in frames:
                     positions = frame.get("positions", {{}})
                     for bid, pos in positions.items():
@@ -171,8 +209,8 @@ def _generate_sim_scene(data_path: str, scene_name: str) -> str:
                             # Scale positions to fit frame
                             x, y = pos[0] * 2, pos[1] * 2
                             dots[bid].move_to([x, y, 0])
-                    self.wait(dt)
-    ''').strip()
+                    self.wait(frame_time)
+    """).strip()
 
 
 def render_manim_scene(
@@ -191,7 +229,7 @@ def render_manim_scene(
     Args:
         scene_name: Name of the Manim Scene class.
         output_dir: Directory to write output video.
-        duration_s: Target duration (used for placeholder if Manim unavailable).
+        duration_s: Target duration for the scene.
         equation: LaTeX equation to display (generates a scene if no scene_file).
         scene_file: Path to existing .py file with the scene.
         sim_data: Path to simulation data JSON for animation.
@@ -205,6 +243,7 @@ def render_manim_scene(
         MissingToolError: When Manim is not installed and allow_placeholder is False.
         ManimError: When rendering fails.
     """
+    _validate_scene_name(scene_name)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{scene_name}.mp4"
@@ -219,9 +258,8 @@ def render_manim_scene(
     if scene_file and scene_file.exists():
         py_file = scene_file
     elif equation:
-        # Generate a temporary scene file for the equation
         py_file = output_dir / f"{scene_name}.py"
-        py_file.write_text(_generate_equation_scene(equation, scene_name))
+        py_file.write_text(_generate_equation_scene(equation, scene_name, duration_s))
     elif sim_data:
         if not sim_data.exists():
             if not allow_placeholder:
@@ -230,15 +268,17 @@ def render_manim_scene(
                 output_path, duration_s, "Missing sim data", allow_placeholder=True
             )
         py_file = output_dir / f"{scene_name}.py"
-        py_file.write_text(_generate_sim_scene(str(sim_data), scene_name))
+        py_file.write_text(_generate_sim_scene(sim_data, scene_name, duration_s))
     else:
         if not allow_placeholder:
-            raise ManimError("No scene_file, equation, or sim_data provided")
+            raise ManimError(
+                f"No scene_file, equation, or sim_data provided for scene {scene_name}"
+            )
         return _create_placeholder_video(
             output_path, duration_s, scene_name, allow_placeholder=True
         )
 
-    # Build Manim command - use -r for resolution (Manim 0.22+ syntax)
+    # Build Manim command - use -r for resolution (Manim 0.22+ syntax) (C2)
     quality_flag = QUALITY_MAP.get(quality, "-qm")
     cmd = [
         "manim",
@@ -299,3 +339,36 @@ def render_manim_scene(
         raise ManimError(f"Manim did not produce output: {output_path}")
 
     return output_path
+
+
+# Register with the renderer registry
+def _register():
+    from .pipeline import register_renderer
+
+    @register_renderer("manim")
+    class ManimRenderer:
+        def render(
+            self,
+            scene_name: str,
+            output_dir: Path,
+            duration_s: float,
+            *,
+            equation: str | None = None,
+            scene_file: Path | None = None,
+            sim_data: Path | None = None,
+            allow_placeholder: bool = False,
+        ) -> tuple[Path, bool]:
+            path = render_manim_scene(
+                scene_name,
+                output_dir,
+                duration_s,
+                equation=equation,
+                scene_file=scene_file,
+                sim_data=sim_data,
+                allow_placeholder=allow_placeholder,
+            )
+            is_placeholder = "_placeholder" in path.name
+            return path, is_placeholder
+
+
+_register()

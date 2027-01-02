@@ -104,13 +104,15 @@ def main() -> int:
     log.info("Target duration: %.0f s", script.duration_target_s)
     log.info("Total narration words: %d", script.total_narration_words())
 
-    # Determine output directory
+    # Determine output directory (C4 - slugify to avoid special chars)
     if args.output:
         output_dir = args.output
     else:
         from datetime import datetime, timezone
 
-        slug = script.title.lower().replace(" ", "_")[:30]
+        from .pipeline import _slugify
+
+        slug = _slugify(script.title)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         output_dir = settings.workspace_dir / "explainer" / f"{slug}_{ts}"
 
@@ -140,12 +142,14 @@ def main() -> int:
             elapsed = time.perf_counter() - start
             log.info("Benchmark: total render time %.1f s", elapsed)
             # Write benchmark to file
+            duration = manifest["duration_s"]
+            time_per_sec = elapsed / duration if duration > 0 else 0
             bench_path = output_dir / "benchmark.txt"
             bench_path.write_text(
                 f"Total render time: {elapsed:.1f} s\n"
                 f"Beats: {len(script.beats)}\n"
-                f"Duration: {manifest['duration_s']:.1f} s\n"
-                f"Time per second of output: {elapsed / manifest['duration_s']:.2f} s\n"
+                f"Duration: {duration:.1f} s\n"
+                f"Time per second of output: {time_per_sec:.2f} s\n"
             )
 
         # Check for placeholder output
