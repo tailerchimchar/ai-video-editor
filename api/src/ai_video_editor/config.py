@@ -647,6 +647,32 @@ class Settings(BaseSettings):
     # upload that would push the total past it is refused.
     storage_max_total_gb: float = 100.0
 
+    # --- Explainer Shorts pipeline (explainer/, knowledge/quantum-noodle/) ---
+    # Scripted physics/ML explainer Shorts. Default off; set EXPLAINER_ENABLED=true.
+    # Uses Kokoro/Piper for TTS, Manim for equations, Blender (stub) for 3D.
+    explainer_enabled: bool = False
+    # Allow placeholder output when Manim/Kokoro/Piper/Blender are missing. Default
+    # off; when off, missing tools raise an error. Set via --placeholder CLI flag.
+    explainer_allow_placeholder: bool = False
+    # Kokoro TTS voice (default, better quality than Piper). Requires kokoro-onnx.
+    # am_adam is a natural American male voice good for educational content.
+    explainer_tts_voice: str = "am_adam"
+    # Path to Kokoro model .onnx file (relative to the working directory by default).
+    explainer_kokoro_model_path: Path | None = Path("voices/kokoro-v1.0.onnx")
+    # Path to Kokoro voices.bin file (relative to the working directory by default).
+    explainer_kokoro_voices_path: Path | None = Path("voices/voices-v1.0.bin")
+    # Piper TTS model (fallback if Kokoro unavailable).
+    explainer_tts_model: str = "en_US-lessac-medium"
+    # Path to Piper model .onnx file (overrides model name lookup).
+    explainer_tts_model_path: Path | None = None
+    # Channel branding (configurable; the owner hasn't picked a name yet).
+    explainer_channel_name: str = "Quantum Noodle"
+    # URL-safe slug for output filenames (derived from channel_name if empty).
+    explainer_channel_slug: str = "quantum-noodle"
+    # Directory for vault notes (absolute or relative to repo root). The pipeline
+    # reads its Markdown notes and records them in the manifest.
+    explainer_vault_dir: str = "knowledge/quantum-noodle"
+
     @model_validator(mode="after")
     def _local_fonts(self):
         """A font path that does not exist here becomes this machine's equivalent."""

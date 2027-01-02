@@ -1,0 +1,64 @@
+{
+  "title": "What happens at a black hole's event horizon",
+  "duration_target_s": 56,
+  "beats": [
+    {
+      "narration": "What if Earth became a black hole? Squeeze it down to a marble, and that's all it takes.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "EarthSqueeze"
+      }
+    },
+    {
+      "narration": "The event horizon isn't a wall. It's a point of no return. Cross it, and nothing gets back out. Not even light.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "EventHorizon"
+      }
+    },
+    {
+      "narration": "The Schwarzschild radius marks that boundary. Where escape velocity equals the speed of light.",
+      "equation": "r_s = \\frac{2GM}{c^2}",
+      "visual": {
+        "type": "manim",
+        "scene": "SchwarzschildEquation"
+      }
+    },
+    {
+      "narration": "G is Newton's gravitational constant. M is the black hole's mass. And c is the speed of light.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "VariableExplain"
+      }
+    },
+    {
+      "narration": "For Earth's mass, the radius is about nine millimeters. About the size of a dime.",
+      "equation": "r_s \\approx 8.9\\ \\mathrm{mm}",
+      "visual": {
+        "type": "manim",
+        "scene": "EarthRadius"
+      }
+    },
+    {
+      "narration": "But here's the strange part. If you fell through, you wouldn't feel anything special at the horizon. Nothing to bump into.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "CrossingHorizon"
+      }
+    },
+    {
+      "narration": "To someone far away, you'd freeze at the edge, redshifting into invisibility. But you'd keep falling. Every path leads inward.",
+      "equation": null,
+      "visual": {
+        "type": "manim",
+        "scene": "ObserverView"
+      }
+    }
+  ],
+  "music_path": null,
+  "music_volume": 0.15
+}

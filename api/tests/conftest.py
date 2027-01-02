@@ -109,8 +109,10 @@ def _pinned_settings(monkeypatch):
         "valorant_sfx_enabled",
         "shorts_callout_polish_enabled",
         "valorant_parity_enabled",
+        "explainer_enabled",
     ):
         monkeypatch.setattr(settings, flag, False)
+    monkeypatch.setattr(settings, "explainer_allow_placeholder", False)
     monkeypatch.setattr(settings, "shorts_title_seconds", None)
     monkeypatch.setattr(settings, "shorts_title_font_path", "")
 
